@@ -13,6 +13,7 @@ toml.workspace = true
 trash.workspace = true
 open.workspace = true
 unicode-normalization.workspace = true
+sys-locale.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -7,6 +7,7 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
 > quickly, and each pane can be sorted by name, extension, size or time.
+> Messages, dialogs and the help screen are in English or Japanese.
 
 ## Build and run
 
@@ -180,6 +181,26 @@ picks the highlighted answer (for permanent deletion and conflicts that is
 the safe one) and `Esc` cancels. Text fields accept `Left`/`Right`,
 `Home`/`End`, `Backspace`/`Delete` and `Ctrl+u`.
 
+### Language
+
+Explanations on screen (the help screen, dialogs, status messages, the sort
+menu and progress) are shown in English or Japanese. Key names and short
+labels such as `Name ↑` stay in English. By default wfiler follows the OS
+language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux (for
+example `ja_JP.UTF-8`), the display language on Windows. Anything other
+than Japanese shows English. To choose explicitly, set `language` in the
+config file:
+
+```toml
+language = "ja"      # en | ja | auto (default)
+```
+
+画面上の説明（ヘルプ、確認ダイアログ、ステータス表示、並べ替えメニュー、
+進捗表示）は英語と日本語を切り替えられます。キー名や `Name ↑` のような短い
+ラベルは英語のままです。既定では OS の言語に従います（Linux は `LANG` などの
+環境変数、Windows は表示言語）。設定ファイルで `language = "ja"` または
+`"en"` を指定すると固定できます。
+
 ## Configuration
 
 wfiler reads a TOML file from `$WFILER_CONFIG`, or else from
@@ -188,6 +209,7 @@ on Windows. Pick a preset and override any action:
 
 ```toml
 preset = "fd"        # or "vim"
+language = "ja"      # en | ja | auto (default: the OS language)
 show_hidden = false
 delete_to_trash = true   # false: "d" deletes for good
 editor = "code --wait"   # default: $VISUAL, $EDITOR, then the OS default
@@ -214,7 +236,8 @@ notation and every option.
 crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
-                 filter matching, sorting, key notation and keymap config
+                 filter matching, sorting, key notation and keymap config,
+                 messages in English and Japanese (lang.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

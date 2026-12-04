@@ -14,7 +14,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::dialog::Choice;
+use crate::lang::{Lang, Text};
 use crate::ops::{self, Monitor, Transfer};
+use crate::tr;
 
 /// What a background job does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,22 +31,25 @@ pub enum JobKind {
 
 impl JobKind {
     /// "Copying", "Moving", ... for progress displays.
-    pub fn present(self) -> &'static str {
-        match self {
-            JobKind::Copy => "Copying",
-            JobKind::Move => "Moving",
-            JobKind::Trash => "Moving to trash",
-            JobKind::Delete => "Deleting",
-        }
+    pub fn present(self, lang: Lang) -> &'static str {
+        let t = match self {
+            JobKind::Copy => Text::new("Copying", "コピー中"),
+            JobKind::Move => Text::new("Moving", "移動中"),
+            JobKind::Trash => Text::new("Moving to trash", "ごみ箱へ移動中"),
+            JobKind::Delete => Text::new("Deleting", "削除中"),
+        };
+        t.get(lang)
     }
 
-    fn past(self) -> &'static str {
-        match self {
-            JobKind::Copy => "Copied",
-            JobKind::Move => "Moved",
-            JobKind::Trash => "Moved to trash:",
-            JobKind::Delete => "Deleted",
-        }
+    /// The operation as a noun phrase, e.g. "copying" / "コピー".
+    pub fn noun(self, lang: Lang) -> &'static str {
+        let t = match self {
+            JobKind::Copy => Text::new("copying", "コピー"),
+            JobKind::Move => Text::new("moving", "移動"),
+            JobKind::Trash => Text::new("moving to trash", "ごみ箱への移動"),
+            JobKind::Delete => Text::new("deleting", "削除"),
+        };
+        t.get(lang)
     }
 
     fn transfer(self) -> Option<Transfer> {
@@ -126,46 +131,88 @@ pub(crate) struct Summary {
     pub skipped: usize,
     pub errors: Vec<String>,
     pub cancelled: bool,
+    /// The worker thread went away without reporting.
+    pub lost: bool,
 }
 
 impl Summary {
     /// The status-bar message, and whether it reports a failure.
-    pub fn message(&self, kind: JobKind, dest_dir: Option<&Path>) -> (String, bool) {
+    pub fn message(&self, kind: JobKind, dest_dir: Option<&Path>, lang: Lang) -> (String, bool) {
+        if self.lost {
+            let msg = tr!(
+                lang,
+                "{}: the operation stopped unexpectedly",
+                "{}: 処理が途中で止まりました",
+                kind.noun(lang)
+            );
+            return (msg, true);
+        }
         let mut msg = String::new();
         if self.cancelled {
-            msg.push_str("Cancelled. ");
+            msg.push_str(lang.pick("Cancelled. ", "中止しました。"));
         }
-        if kind == JobKind::Delete && !self.errors.is_empty() {
-            msg.push_str(&format!("Deleted {} of {}", self.done, self.total));
-        } else {
-            msg.push_str(&format!("{} {}", kind.past(), items(self.done)));
-        }
-        if let Some(dir) = dest_dir {
-            msg.push_str(&format!(" to {}", dir.display()));
-        }
+        let (done, total) = (self.done, self.total);
+        let n = items(done, lang);
+        msg.push_str(&match (kind, lang) {
+            (JobKind::Delete, Lang::En) if !self.errors.is_empty() => {
+                format!("Deleted {done} of {total}")
+            }
+            (JobKind::Delete, Lang::Ja) if !self.errors.is_empty() => {
+                format!("{total} 個中 {done} 個を削除しました")
+            }
+            (JobKind::Copy, _) => match dest_dir {
+                Some(d) => tr!(
+                    lang,
+                    "Copied {n} to {}",
+                    "{n}を {} へコピーしました",
+                    d.display()
+                ),
+                None => tr!(lang, "Copied {n}", "{n}をコピーしました"),
+            },
+            (JobKind::Move, _) => match dest_dir {
+                Some(d) => tr!(
+                    lang,
+                    "Moved {n} to {}",
+                    "{n}を {} へ移動しました",
+                    d.display()
+                ),
+                None => tr!(lang, "Moved {n}", "{n}を移動しました"),
+            },
+            (JobKind::Trash, _) => tr!(lang, "Moved to trash: {n}", "{n}をごみ箱へ移動しました"),
+            (JobKind::Delete, _) => tr!(lang, "Deleted {n}", "{n}を削除しました"),
+        });
         if self.skipped > 0 {
-            msg.push_str(&format!(", {} skipped", self.skipped));
+            let k = self.skipped;
+            msg.push_str(&tr!(lang, ", {k} skipped", "（{k} 個スキップ）"));
         }
         let Some(first) = self.errors.first() else {
             return (msg, false);
         };
         let more = match self.errors.len() {
             1 => String::new(),
-            n => format!(" (+{} more errors)", n - 1),
+            n => tr!(lang, " (+{} more errors)", "（ほか {} 件のエラー）", n - 1),
         };
-        msg.push_str(&format!("; failed: {first}{more}"));
+        msg.push_str(&tr!(
+            lang,
+            "; failed: {first}{more}",
+            "。失敗: {first}{more}"
+        ));
         if kind == JobKind::Trash {
-            msg.push_str(" (delete_permanently deletes without the trash)");
+            msg.push_str(lang.pick(
+                " (delete_permanently deletes without the trash)",
+                "（delete_permanently ならごみ箱を使わずに削除できます）",
+            ));
         }
         (msg, true)
     }
 }
 
-pub(crate) fn items(n: usize) -> String {
-    if n == 1 {
-        "1 item".into()
-    } else {
-        format!("{n} items")
+/// "1 item", "3 items", "3 個".
+pub(crate) fn items(n: usize, lang: Lang) -> String {
+    match lang {
+        Lang::En if n == 1 => "1 item".into(),
+        Lang::En => format!("{n} items"),
+        Lang::Ja => format!("{n} 個"),
     }
 }
 
@@ -268,7 +315,7 @@ impl Job {
     pub fn poll(&self, wait: Option<Duration>) -> Option<Event> {
         let lost = || {
             Event::Done(Summary {
-                errors: vec!["the operation stopped unexpectedly".into()],
+                lost: true,
                 ..Summary::default()
             })
         };

@@ -16,8 +16,10 @@ dirs = "7"
 open = { version = "5", features = ["shellexecute-on-windows"] }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
+sys-locale = "0.3"
 tempfile = "3"
 toml = "1"
+unicode-width = "0.2"
 trash = "5"
 unicode-normalization = "0.1"
 

@@ -6,9 +6,10 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
+use unicode_width::UnicodeWidthChar;
 use wfiler_core::{
-    Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, LineInput, Progress,
-    Prompt, PromptKind, Side,
+    tr, Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, Lang, LineInput,
+    Progress, Prompt, PromptKind, Side, Text,
 };
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
@@ -19,6 +20,7 @@ pub fn draw(
     keymap: &Keymap,
     help: Option<&mut HelpView>,
 ) -> usize {
+    let lang = filer.lang();
     let progress = filer.job_progress();
     let progress_h = if progress.is_some() { 2 } else { 0 };
     let [main, progress_area, status] = Layout::vertical([
@@ -37,23 +39,23 @@ pub fn draw(
         draw_pane(frame, filer, side, side == active, area);
     }
     if let Some(p) = &progress {
-        draw_progress(frame, p, keymap, progress_area);
+        draw_progress(frame, p, keymap, progress_area, lang);
     }
     match filer.prompt() {
-        Some(prompt) => draw_prompt(frame, prompt, status),
+        Some(prompt) => draw_prompt(frame, prompt, status, lang),
         None => draw_status(frame, filer, keymap, status),
     }
     if let Some(help) = help {
-        draw_help(frame, help, main);
+        draw_help(frame, help, main, lang);
     }
     if let Some(dialog) = filer.dialog() {
-        draw_dialog(frame, dialog, frame.area());
+        draw_dialog(frame, dialog, frame.area(), lang);
     }
     rows
 }
 
 /// The key list in a large centered box over the panes.
-fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect) {
+fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) {
     let keys_w = help.keys_width().max(8);
     let desc_w = help
         .lines()
@@ -77,7 +79,10 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect) {
     let block = Block::new()
         .borders(Borders::ALL)
         .border_style(accent)
-        .title(Span::styled(" Keys ", accent.add_modifier(Modifier::BOLD)));
+        .title(Span::styled(
+            lang.pick(" Keys ", " キー一覧 "),
+            accent.add_modifier(Modifier::BOLD),
+        ));
     let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
     help.set_height(inner.height as usize);
     let total = help.lines().len();
@@ -121,7 +126,7 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect) {
 }
 
 /// A centered box with the dialog's title, body and options (or text field).
-fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect) {
+fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect, lang: Lang) {
     let accent = if dialog.danger {
         Color::Red
     } else {
@@ -132,7 +137,7 @@ fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect) {
     if input.is_some() {
         lines.push(Line::raw(""));
         lines.push(Line::styled(
-            "Enter: OK   Esc: cancel",
+            lang.pick("Enter: OK   Esc: cancel", "Enter: 決定   Esc: キャンセル"),
             Style::new().fg(Color::DarkGray),
         ));
     } else {
@@ -146,7 +151,7 @@ fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect) {
                     style = style.add_modifier(Modifier::REVERSED);
                 }
                 [
-                    Span::styled(format!("[{}] {}", o.key, o.label), style),
+                    Span::styled(format!("[{}] {}", o.key, o.label(lang)), style),
                     Span::raw("  "),
                 ]
             })
@@ -227,7 +232,8 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
     };
     let mut title = format!(" {} ", pane.cwd().display());
     if pane.marked_count() > 0 {
-        title.push_str(&format!("[{} marked] ", pane.marked_count()));
+        let n = pane.marked_count();
+        title.push_str(&tr!(filer.lang(), "[{n} marked] ", "[{n} 個マーク] "));
     }
     let mut block = Block::new()
         .borders(Borders::ALL)
@@ -238,10 +244,11 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         border,
     ));
     if let Some(filter) = pane.filter() {
-        let text = format!(
-            " Filter: {filter}  {}/{} ",
-            pane.shown_count(),
-            pane.total_count()
+        let (shown, total) = (pane.shown_count(), pane.total_count());
+        let text = tr!(
+            filer.lang(),
+            " Filter: {filter}  {shown}/{total} ",
+            " 絞り込み: {filter}  {shown}/{total} "
         );
         block = block.title_bottom(
             Line::styled(
@@ -328,19 +335,11 @@ fn human_size(n: u64) -> String {
     }
 }
 
-/// Rough terminal width: CJK and other wide characters take two columns.
+/// Terminal columns of a character: two for CJK and other wide
+/// characters. Uses the same table as ratatui, so our padding agrees with
+/// what it draws. Control characters count as one (they are shown as is).
 fn char_width(c: char) -> usize {
-    let cp = c as u32;
-    let wide = matches!(cp,
-        0x1100..=0x115F | 0x2E80..=0x303E | 0x3041..=0x33FF | 0x3400..=0x4DBF |
-        0x4E00..=0x9FFF | 0xA000..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF |
-        0xFE30..=0xFE4F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1F64F |
-        0x1F900..=0x1F9FF | 0x20000..=0x3FFFD);
-    if wide {
-        2
-    } else {
-        1
-    }
+    c.width().unwrap_or(1)
 }
 
 fn display_width(s: &str) -> usize {
@@ -368,26 +367,26 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 /// Two rows: a bar with counts, then the current file and the cancel key.
-fn draw_progress(frame: &mut Frame, p: &Progress, keymap: &Keymap, area: Rect) {
+fn draw_progress(frame: &mut Frame, p: &Progress, keymap: &Keymap, area: Rect, lang: Lang) {
     let [bar, info] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
     frame.render_widget(
         Gauge::default()
             .ratio(p.fraction())
-            .label(progress_label(p))
+            .label(progress_label(p, lang))
             .use_unicode(true)
             .gauge_style(Style::new().fg(Color::Cyan).bg(Color::Black)),
         bar,
     );
 
     let state = if p.cancelling {
-        "Cancelling"
+        lang.pick("Cancelling", "中止しています")
     } else if p.waiting {
-        "Waiting for answer"
+        lang.pick("Waiting for answer", "回答待ち")
     } else {
-        p.kind.present()
+        p.kind.present(lang)
     };
     let hint = match keymap.keys_for(Action::CancelJob).first() {
-        Some(k) if !p.cancelling => format!(" {k}:cancel "),
+        Some(k) if !p.cancelling => tr!(lang, " {k}:cancel ", " {k}:中止 "),
         _ => String::new(),
     };
     let current = p
@@ -410,19 +409,21 @@ fn draw_progress(frame: &mut Frame, p: &Progress, keymap: &Keymap, area: Rect) {
 }
 
 /// "42%  12/340 files  1.2G/4.5G  35M/s"
-fn progress_label(p: &Progress) -> String {
+fn progress_label(p: &Progress, lang: Lang) -> String {
     if p.scanning {
-        return format!(
-            "Counting... {} files  {}",
-            p.files_total,
-            human_size(p.bytes_total)
+        let (n, size) = (p.files_total, human_size(p.bytes_total));
+        return tr!(
+            lang,
+            "Counting... {n} files  {size}",
+            "数えています... {n} ファイル  {size}"
         );
     }
-    let mut s = format!(
-        "{:.0}%  {}/{} files",
-        p.fraction() * 100.0,
-        p.files_done.min(p.files_total),
-        p.files_total
+    let percent = p.fraction() * 100.0;
+    let (done, total) = (p.files_done.min(p.files_total), p.files_total);
+    let mut s = tr!(
+        lang,
+        "{percent:.0}%  {done}/{total} files",
+        "{percent:.0}%  {done}/{total} ファイル"
     );
     if p.bytes_total > 0 {
         s.push_str(&format!(
@@ -460,13 +461,16 @@ fn truncate_start(s: &str, max: usize) -> String {
 
 /// The search / filter line in place of the status bar:
 /// `/ query          3/12  Enter:ok Esc:cancel Up/Down:prev/next`.
-fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect) {
+fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect, lang: Lang) {
     let label = match prompt.kind {
         PromptKind::Search => " / ",
-        PromptKind::Filter => " Filter: ",
+        PromptKind::Filter => lang.pick(" Filter: ", " 絞り込み: "),
     };
     let (info, info_style) = if prompt.no_match() {
-        (" no match ".to_string(), Style::new().fg(Color::Red))
+        (
+            lang.pick(" no match ", " 一致なし ").to_string(),
+            Style::new().fg(Color::Red),
+        )
     } else if prompt.input().text().is_empty() {
         (String::new(), Style::new())
     } else if prompt.kind == PromptKind::Search {
@@ -480,7 +484,10 @@ fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect) {
             Style::new().fg(Color::Green),
         )
     };
-    let hint = " Enter:ok Esc:cancel Up/Down:prev/next ";
+    let hint = lang.pick(
+        " Enter:ok Esc:cancel Up/Down:prev/next ",
+        " Enter:確定 Esc:取消 Up/Down:前/次 ",
+    );
     let width = area.width as usize;
     let label_w = display_width(label);
     // Drop the hint first, then the match info, on narrow terminals.
@@ -514,6 +521,24 @@ fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(right)), right_area);
 }
 
+/// Keys shown in the status bar when there is no message. Help comes
+/// first so it stays visible on narrow terminals.
+const STATUS_HINTS: &[(Action, Text)] = &[
+    (Action::Help, Text::new("help", "ヘルプ")),
+    (Action::SwitchPane, Text::new("pane", "切替")),
+    (Action::ToggleMark, Text::new("mark", "マーク")),
+    (Action::Search, Text::new("search", "検索")),
+    (Action::Filter, Text::new("filter", "絞込")),
+    (Action::Sort, Text::new("sort", "並替")),
+    (Action::Copy, Text::new("copy", "コピー")),
+    (Action::Move, Text::new("move", "移動")),
+    (Action::Delete, Text::new("del", "削除")),
+    (Action::Rename, Text::new("rename", "改名")),
+    (Action::MakeDir, Text::new("mkdir", "作成")),
+    (Action::ToggleHidden, Text::new("hidden", "隠し")),
+    (Action::Quit, Text::new("quit", "終了")),
+];
+
 fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
     let line = match filer.status() {
         Some(msg) if filer.status_is_error() => {
@@ -521,29 +546,14 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
         }
         Some(msg) => Line::styled(msg.to_string(), Style::new().fg(Color::Green)),
         None => {
-            // Help comes first so it stays visible on narrow terminals.
-            let hints = [
-                (Action::Help, "help"),
-                (Action::SwitchPane, "pane"),
-                (Action::ToggleMark, "mark"),
-                (Action::Search, "search"),
-                (Action::Filter, "filter"),
-                (Action::Sort, "sort"),
-                (Action::Copy, "copy"),
-                (Action::Move, "move"),
-                (Action::Delete, "del"),
-                (Action::Rename, "rename"),
-                (Action::MakeDir, "mkdir"),
-                (Action::ToggleHidden, "hidden"),
-                (Action::Quit, "quit"),
-            ];
-            let spans: Vec<Span> = hints
+            let lang = filer.lang();
+            let spans: Vec<Span> = STATUS_HINTS
                 .iter()
                 .filter_map(|(a, label)| {
                     keymap
                         .keys_for(*a)
                         .first()
-                        .map(|k| Span::raw(format!(" {k}:{label} ")))
+                        .map(|k| Span::raw(format!(" {k}:{} ", label.get(lang))))
                 })
                 .collect();
             Line::from(spans).style(Style::new().fg(Color::DarkGray))
@@ -582,16 +592,24 @@ mod help_tests {
     use ratatui::Terminal;
     use wfiler_core::{Config, HelpOutcome};
 
+    /// The screen as text. The cell after a wide character is skipped, so
+    /// "報告" reads as it is shown, not as "報 告".
     fn screen(term: &Terminal<TestBackend>) -> String {
         let buf = term.backend().buffer();
         (0..buf.area.height)
-            .map(|y| {
-                (0..buf.area.width)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-                    + "\n"
-            })
+            .map(|y| row_text(buf, y) + "\n")
             .collect()
+    }
+
+    fn row_text(buf: &ratatui::buffer::Buffer, y: u16) -> String {
+        let mut out = String::new();
+        let mut x = 0;
+        while x < buf.area.width {
+            let sym = buf[(x, y)].symbol();
+            out.push_str(sym);
+            x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+        }
+        out
     }
 
     #[test]
@@ -599,7 +617,7 @@ mod help_tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
         let cfg = Config::from_toml("[keys]\ncursor_up = [\"Up\", \"Ctrl+p\"]").unwrap();
-        let mut help = HelpView::new(&cfg.keymap);
+        let mut help = HelpView::new(&cfg.keymap, Lang::En);
         let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
         term.draw(|f| {
             draw(f, &mut filer, &cfg.keymap, Some(&mut help));
@@ -706,5 +724,74 @@ mod help_tests {
         assert!(s.contains(" Time ↓ "), "{s}");
         assert!(s.contains(" Name ↑ "), "the other pane keeps its order");
         assert!(s.contains("Sort: Time, newest first"));
+    }
+
+    #[test]
+    fn japanese_screens() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["報告書.txt", "memo.txt"] {
+            std::fs::write(tmp.path().join(n), "").unwrap();
+        }
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        filer.set_lang(Lang::Ja);
+        let cfg = Config::default();
+        // A fresh terminal each time: TestBackend does not clear the second
+        // half of a wide character that a later frame overwrites, as a real
+        // terminal does, so leftovers would show up in the text.
+        let render = |filer: &mut Filer, help: Option<&mut HelpView>| {
+            let mut term = Terminal::new(TestBackend::new(90, 24)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, help);
+            })
+            .unwrap();
+            let buf = term.backend().buffer().clone();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            (s, buf)
+        };
+        let (s, _) = render(&mut filer, None);
+        assert!(s.contains("?:ヘルプ"), "{s}");
+
+        // Each box keeps its right border in line, wide text or not.
+        let right_border_aligned = |buf: &ratatui::buffer::Buffer, top: &str| {
+            let rows: Vec<u16> = (0..buf.area.height).collect();
+            let y0 = rows
+                .iter()
+                .copied()
+                .find(|&y| row_text(buf, y).contains(top))
+                .expect("box title");
+            let x_end = (0..buf.area.width)
+                .rev()
+                .find(|&x| ["┐", "╮"].contains(&buf[(x, y0)].symbol()))
+                .expect("top right corner");
+            let mut y = y0 + 1;
+            while !["┘", "╯"].contains(&buf[(x_end, y)].symbol()) {
+                assert_eq!(buf[(x_end, y)].symbol(), "│", "row {y}");
+                y += 1;
+            }
+        };
+
+        filer.apply(Action::Sort, 10);
+        let (s, buf) = render(&mut filer, None);
+        assert!(s.contains("現在: 名前、昇順、フォルダが先"), "{s}");
+        assert!(s.contains("[t] 日時"));
+        right_border_aligned(&buf, " 並べ替え ");
+        filer.choose(wfiler_core::Choice::Cancel);
+
+        filer.apply(Action::MarkAll, 10);
+        filer.apply(Action::Delete, 10);
+        let (s, buf) = render(&mut filer, None);
+        assert!(s.contains("2 個をごみ箱へ移動しますか？"), "{s}");
+        assert!(s.contains("[y] はい"));
+        right_border_aligned(&buf, "ごみ箱へ移動しますか");
+        filer.choose(wfiler_core::Choice::No);
+
+        let mut help = HelpView::new(&cfg.keymap, filer.lang());
+        let (s, buf) = render(&mut filer, Some(&mut help));
+        assert!(s.contains(" キー一覧 "));
+        assert!(s.contains("カーソルを下へ"));
+        right_border_aligned(&buf, " キー一覧 ");
     }
 }
