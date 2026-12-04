@@ -82,6 +82,10 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                     }
                     continue;
                 }
+                if filer.prompt().is_some() {
+                    input::prompt_key(filer, key);
+                    continue;
+                }
                 let Some(chord) = input::to_chord(key) else {
                     continue;
                 };

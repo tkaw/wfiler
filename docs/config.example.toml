@@ -40,8 +40,12 @@ delete_to_trash = true
 # delete = ["d", "Delete", "F8"]
 # delete_permanently = ["D", "Shift+Delete"]
 # rename = ["r", "F2"]
-# cancel_job = ["Esc", "Ctrl+c"]
+# cancel_job = ["Esc", "Ctrl+c"]  # with nothing running: clears the filter
 # help = ["?", "F1"]
+# search = ["/", "Ctrl+s"]   # incremental search
+# search_next = ["n"]
+# search_prev = ["N"]
+# filter = ["f"]             # show only matching names (*.txt, ...)
 
 # Checks before "open" hands a file to its default app. When one matches,
 # wfiler asks first (default answer: No).

@@ -18,6 +18,7 @@ pub mod launch;
 pub mod ops;
 pub mod pane;
 pub mod safety;
+pub mod search;
 
 pub use action::Action;
 pub use config::Config;
@@ -28,3 +29,4 @@ pub use help::{HelpEntry, HelpLine, HelpOutcome, HelpSection, HelpView};
 pub use job::{JobKind, Progress};
 pub use keymap::{Key, KeyChord, Keymap, Preset};
 pub use pane::Pane;
+pub use search::{Matcher, Prompt, PromptKind};

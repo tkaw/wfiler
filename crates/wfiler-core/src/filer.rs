@@ -11,6 +11,7 @@ use crate::launch;
 use crate::ops;
 use crate::pane::Pane;
 use crate::safety::{self, OpenPolicy};
+use crate::search::{Matcher, Prompt, PromptKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -89,6 +90,10 @@ pub struct Filer {
     ask: Option<(PathBuf, PathBuf)>,
     open_policy: OpenPolicy,
     opener: Opener,
+    /// The search or filter line being typed.
+    prompt: Option<Prompt>,
+    /// The last finished search, for next / previous.
+    last_search: Option<Matcher>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -115,6 +120,8 @@ impl Filer {
             ask: None,
             open_policy: OpenPolicy::default(),
             opener: launch::open_with_default_app,
+            prompt: None,
+            last_search: None,
         })
     }
 
@@ -245,9 +252,163 @@ impl Filer {
         }
     }
 
+    /// The search or filter line being typed, if any. While it is open,
+    /// [`Filer::apply`] does nothing; send keys with [`Filer::edit_prompt`],
+    /// [`Filer::prompt_next`], [`Filer::prompt_accept`] and
+    /// [`Filer::prompt_cancel`].
+    pub fn prompt(&self) -> Option<&Prompt> {
+        self.prompt.as_ref()
+    }
+
+    fn open_prompt(&mut self, kind: PromptKind) {
+        let pane = self.active_pane();
+        let prev_filter = pane.filter().map(str::to_string);
+        let text = match kind {
+            // Start from the filter in effect so it can be edited.
+            PromptKind::Filter => prev_filter.clone().unwrap_or_default(),
+            PromptKind::Search => String::new(),
+        };
+        let mut prompt = Prompt {
+            kind,
+            input: LineInput::new(&text),
+            start: pane.cursor(),
+            origin: pane.cursor(),
+            prev_filter,
+            prev_name: pane.current().map(|e| e.name.clone()),
+            matches: 0,
+            position: 0,
+        };
+        let matcher = Matcher::new(&text);
+        if let Some(m) = &matcher {
+            (prompt.matches, prompt.position) = pane.match_stats(m);
+        }
+        self.prompt = Some(prompt);
+    }
+
+    /// Edit the prompt's text; the cursor (search) or the listing (filter)
+    /// follows right away.
+    pub fn edit_prompt(&mut self, f: impl FnOnce(&mut LineInput)) {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        let before = prompt.input.text();
+        f(&mut prompt.input);
+        if prompt.input.text() != before {
+            self.update_prompt();
+        }
+    }
+
+    fn update_prompt(&mut self) {
+        let Some(mut prompt) = self.prompt.take() else {
+            return;
+        };
+        let text = prompt.input.text();
+        let matcher = Matcher::new(&text);
+        let pane = self.active_pane_mut();
+        match prompt.kind {
+            PromptKind::Search => match &matcher {
+                None => pane.set_cursor(prompt.origin),
+                Some(m) => {
+                    if let Some(i) = pane.find(m, prompt.origin, true, true) {
+                        pane.set_cursor(i);
+                    }
+                }
+            },
+            PromptKind::Filter => pane.set_filter(Some(&text)),
+        }
+        (prompt.matches, prompt.position) = match &matcher {
+            Some(m) => pane.match_stats(m),
+            None => (0, 0),
+        };
+        self.prompt = Some(prompt);
+    }
+
+    /// Move to the next (or previous) match of the text being typed.
+    pub fn prompt_next(&mut self, forward: bool) {
+        let Some(prompt) = self.prompt.as_mut() else {
+            return;
+        };
+        let Some(m) = Matcher::new(&prompt.input.text()) else {
+            return;
+        };
+        let pane = &mut self.panes[self.active.index()];
+        if let Some(i) = pane.find(&m, pane.cursor(), forward, false) {
+            pane.set_cursor(i);
+            prompt.origin = i;
+        }
+        (prompt.matches, prompt.position) = pane.match_stats(&m);
+    }
+
+    /// Finish typing: keep the cursor where it is (search) or keep the
+    /// filter (an empty filter shows everything again).
+    pub fn prompt_accept(&mut self) {
+        let Some(prompt) = self.prompt.take() else {
+            return;
+        };
+        let text = prompt.input.text();
+        match prompt.kind {
+            PromptKind::Search => {
+                if let Some(m) = Matcher::new(&text) {
+                    if prompt.matches == 0 {
+                        self.set_status(format!("Not found: {text}"));
+                    }
+                    self.last_search = Some(m);
+                }
+            }
+            PromptKind::Filter => {
+                let pane = self.active_pane();
+                let msg = if pane.filter().is_some() {
+                    format!(
+                        "Filter {text}: {} of {} shown",
+                        pane.shown_count(),
+                        pane.total_count()
+                    )
+                } else if prompt.prev_filter.is_some() {
+                    "Filter cleared".to_string()
+                } else {
+                    return;
+                };
+                self.info(msg);
+            }
+        }
+    }
+
+    /// Close the prompt and go back to where the cursor (and the filter)
+    /// was before it opened.
+    pub fn prompt_cancel(&mut self) {
+        let Some(prompt) = self.prompt.take() else {
+            return;
+        };
+        let pane = self.active_pane_mut();
+        if prompt.kind == PromptKind::Filter {
+            pane.set_filter(prompt.prev_filter.as_deref());
+        }
+        let back = prompt.prev_name.as_deref().is_some_and(|n| pane.select(n));
+        if !back {
+            pane.set_cursor(prompt.start);
+        }
+    }
+
+    /// Jump to the next / previous match of the last search.
+    fn search_again(&mut self, forward: bool) {
+        let Some(m) = self.last_search.clone() else {
+            self.set_status("No search yet: press the search key first");
+            return;
+        };
+        let pane = self.active_pane_mut();
+        match pane.find(&m, pane.cursor(), forward, false) {
+            Some(i) => {
+                pane.set_cursor(i);
+                let (count, pos) = pane.match_stats(&m);
+                self.info(format!("/{}  {pos}/{count}", m.query()));
+            }
+            None => self.set_status(format!("Not found: {}", m.query())),
+        }
+    }
+
     /// Run one action. `page` is the number of visible rows, used for paging.
     pub fn apply(&mut self, action: Action, page: usize) -> Outcome {
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.prompt.is_some() {
             return Outcome::Continue;
         }
         self.status = None;
@@ -352,6 +513,22 @@ impl Filer {
                     .try_for_each(|p| p.set_show_hidden(show))
             }
             Action::Refresh => self.panes.iter_mut().try_for_each(Pane::refresh),
+            Action::Search => {
+                self.open_prompt(PromptKind::Search);
+                Ok(())
+            }
+            Action::Filter => {
+                self.open_prompt(PromptKind::Filter);
+                Ok(())
+            }
+            Action::SearchNext => {
+                self.search_again(true);
+                Ok(())
+            }
+            Action::SearchPrev => {
+                self.search_again(false);
+                Ok(())
+            }
             Action::Copy => {
                 self.start_transfer(JobKind::Copy);
                 Ok(())
@@ -377,8 +554,14 @@ impl Filer {
                 self.pending = Some(Pending::MakeDir);
                 Ok(())
             }
-            // Nothing to cancel.
-            Action::CancelJob => Ok(()),
+            // No job: clear the filter, if any.
+            Action::CancelJob => {
+                if pane.filter().is_some() {
+                    pane.set_filter(None);
+                    self.info("Filter cleared");
+                }
+                Ok(())
+            }
         };
         if let Err(e) = result {
             self.set_status(format!("{action}: {e}"));
@@ -1044,5 +1227,149 @@ mod tests {
         assert!(f.status().unwrap().contains("is a directory"));
         f.active_pane_mut().cursor_top(); // ".."
         assert_eq!(f.apply(Action::Edit, 10), Outcome::Continue);
+    }
+
+    fn cur(f: &Filer) -> String {
+        f.active_pane().current().unwrap().name.clone()
+    }
+
+    fn type_text(f: &mut Filer, s: &str) {
+        for c in s.chars() {
+            f.edit_prompt(|i| i.insert(c));
+        }
+    }
+
+    /// [.., dir, alpha.txt, alpha2.md, beta.md, 報告書.txt]
+    fn search_setup() -> (tempfile::TempDir, Filer) {
+        let a = tempfile::tempdir().unwrap();
+        fs::create_dir(a.path().join("dir")).unwrap();
+        for n in ["alpha.txt", "beta.md", "報告書.txt", "alpha2.md"] {
+            fs::write(a.path().join(n), "").unwrap();
+        }
+        let f = Filer::new(a.path(), a.path(), false).unwrap();
+        (a, f)
+    }
+
+    #[test]
+    fn incremental_search_jumps_and_cycles() {
+        let (_a, mut f) = search_setup();
+        f.apply(Action::Search, 10);
+        assert!(f.prompt().is_some());
+        // Other actions wait while typing.
+        f.apply(Action::CursorBottom, 10);
+        assert_eq!(cur(&f), "..");
+        type_text(&mut f, "al");
+        assert_eq!(cur(&f), "alpha.txt");
+        let p = f.prompt().unwrap();
+        assert_eq!((p.match_count(), p.match_position()), (2, 1));
+        f.prompt_next(true);
+        assert_eq!(cur(&f), "alpha2.md");
+        f.prompt_next(true); // wraps
+        assert_eq!(cur(&f), "alpha.txt");
+        f.prompt_next(false);
+        assert_eq!(cur(&f), "alpha2.md");
+        // Typing more searches on from the current match.
+        type_text(&mut f, "pha2");
+        assert_eq!(cur(&f), "alpha2.md");
+        f.edit_prompt(|i| i.clear_to_start());
+        type_text(&mut f, "報告");
+        assert_eq!(cur(&f), "報告書.txt");
+        f.prompt_accept();
+        assert!(f.prompt().is_none());
+        assert_eq!(cur(&f), "報告書.txt");
+
+        // n / N repeat the last search.
+        f.apply(Action::CursorTop, 10);
+        f.apply(Action::SearchNext, 10);
+        assert_eq!(cur(&f), "報告書.txt");
+        f.apply(Action::SearchPrev, 10);
+        assert_eq!(cur(&f), "報告書.txt");
+        assert!(!f.status_is_error());
+    }
+
+    #[test]
+    fn search_cancel_returns_and_no_match_reports() {
+        let (_a, mut f) = search_setup();
+        f.apply(Action::CursorDown, 10); // dir
+        f.apply(Action::Search, 10);
+        type_text(&mut f, "beta");
+        assert_eq!(cur(&f), "beta.md");
+        f.prompt_cancel();
+        assert_eq!(cur(&f), "dir");
+
+        f.apply(Action::SearchNext, 10);
+        assert!(f.status_is_error(), "no search yet");
+
+        f.apply(Action::Search, 10);
+        type_text(&mut f, "zzz");
+        assert!(f.prompt().unwrap().no_match());
+        assert_eq!(cur(&f), "dir");
+        f.prompt_accept();
+        assert!(f.status().unwrap().contains("Not found"));
+    }
+
+    #[test]
+    fn filter_live_accept_cancel_and_clear() {
+        let (_a, mut f) = search_setup();
+        let shown = |f: &Filer| f.active_pane().shown_count();
+        f.apply(Action::Filter, 10);
+        type_text(&mut f, "*.md");
+        assert_eq!(shown(&f), 2);
+        assert_eq!(cur(&f), "alpha2.md");
+        f.prompt_accept();
+        assert_eq!(f.active_pane().filter(), Some("*.md"));
+        assert!(f.status().unwrap().contains("2 of 5"));
+
+        // Mark all only marks what is shown.
+        f.apply(Action::MarkAll, 10);
+        assert_eq!(f.active_pane().targets().len(), 2);
+        f.apply(Action::MarkAll, 10);
+
+        // Editing the filter then cancelling restores the previous one.
+        f.apply(Action::Filter, 10);
+        assert_eq!(f.prompt().unwrap().input().text(), "*.md");
+        f.edit_prompt(|i| i.clear_to_start());
+        type_text(&mut f, "alpha");
+        assert_eq!(shown(&f), 2);
+        f.prompt_cancel();
+        assert_eq!(f.active_pane().filter(), Some("*.md"));
+        assert_eq!(cur(&f), "alpha2.md");
+
+        // The other pane is not affected.
+        assert_eq!(f.pane(Side::Right).shown_count(), 5);
+
+        // Esc (cancel_job) with no job running clears the filter.
+        f.apply(Action::CancelJob, 10);
+        assert_eq!(f.active_pane().filter(), None);
+        assert_eq!(shown(&f), 5);
+        assert_eq!(cur(&f), "alpha2.md");
+
+        // An empty filter + Enter also shows everything.
+        f.apply(Action::Filter, 10);
+        type_text(&mut f, "beta");
+        f.prompt_accept();
+        f.apply(Action::Filter, 10);
+        f.edit_prompt(|i| i.clear_to_start());
+        f.prompt_accept();
+        assert_eq!(f.active_pane().filter(), None);
+        assert_eq!(f.status(), Some("Filter cleared"));
+    }
+
+    #[test]
+    fn filter_survives_operations_but_not_chdir() {
+        let (a, mut f) = search_setup();
+        f.apply(Action::Filter, 10);
+        type_text(&mut f, "alpha");
+        f.prompt_accept();
+        f.apply(Action::Copy, 10); // alpha.txt to the same dir: conflict
+        if f.dialog().is_some() {
+            f.choose(Choice::Cancel);
+        }
+        f.wait_for_job();
+        fs::write(a.path().join("alpha3"), "").unwrap();
+        f.apply(Action::Refresh, 10);
+        assert_eq!(f.active_pane().shown_count(), 3);
+        f.apply(Action::Parent, 10);
+        assert_eq!(f.active_pane().filter(), None);
     }
 }

@@ -7,7 +7,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
 use wfiler_core::{
-    Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, LineInput, Progress, Side,
+    Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, LineInput, Progress,
+    Prompt, PromptKind, Side,
 };
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
@@ -38,7 +39,10 @@ pub fn draw(
     if let Some(p) = &progress {
         draw_progress(frame, p, keymap, progress_area);
     }
-    draw_status(frame, filer, keymap, status);
+    match filer.prompt() {
+        Some(prompt) => draw_prompt(frame, prompt, status),
+        None => draw_status(frame, filer, keymap, status),
+    }
     if let Some(help) = help {
         draw_help(frame, help, main);
     }
@@ -225,10 +229,24 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
     if pane.marked_count() > 0 {
         title.push_str(&format!("[{} marked] ", pane.marked_count()));
     }
-    let block = Block::new()
+    let mut block = Block::new()
         .borders(Borders::ALL)
         .border_style(border)
         .title(Span::styled(title, border.add_modifier(Modifier::BOLD)));
+    if let Some(filter) = pane.filter() {
+        let text = format!(
+            " Filter: {filter}  {}/{} ",
+            pane.shown_count(),
+            pane.total_count()
+        );
+        block = block.title_bottom(
+            Line::styled(
+                text,
+                Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            )
+            .right_aligned(),
+        );
+    }
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -436,6 +454,62 @@ fn truncate_start(s: &str, max: usize) -> String {
     std::iter::once('~').chain(kept.into_iter().rev()).collect()
 }
 
+/// The search / filter line in place of the status bar:
+/// `/ query          3/12  Enter:ok Esc:cancel Up/Down:prev/next`.
+fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect) {
+    let label = match prompt.kind {
+        PromptKind::Search => " / ",
+        PromptKind::Filter => " Filter: ",
+    };
+    let (info, info_style) = if prompt.no_match() {
+        (" no match ".to_string(), Style::new().fg(Color::Red))
+    } else if prompt.input().text().is_empty() {
+        (String::new(), Style::new())
+    } else if prompt.kind == PromptKind::Search {
+        (
+            format!(" {}/{} ", prompt.match_position(), prompt.match_count()),
+            Style::new().fg(Color::Green),
+        )
+    } else {
+        (
+            format!(" {} ", prompt.match_count()),
+            Style::new().fg(Color::Green),
+        )
+    };
+    let hint = " Enter:ok Esc:cancel Up/Down:prev/next ";
+    let width = area.width as usize;
+    let label_w = display_width(label);
+    // Drop the hint first, then the match info, on narrow terminals.
+    let mut right = vec![Span::styled(info.clone(), info_style)];
+    if width >= label_w + 12 + display_width(&info) + display_width(hint) {
+        right.push(Span::styled(hint, Style::new().fg(Color::DarkGray)));
+    } else if width < label_w + 12 + display_width(&info) {
+        right.clear();
+    }
+    let right_w: usize = right.iter().map(|s| display_width(&s.content)).sum();
+    let field_w = width.saturating_sub(label_w + right_w) as u16;
+    let [label_area, field, right_area] = Layout::horizontal([
+        Constraint::Length(label_w as u16),
+        Constraint::Length(field_w),
+        Constraint::Length(right_w as u16),
+    ])
+    .areas(area);
+    let accent = if prompt.no_match() {
+        Color::Red
+    } else {
+        Color::Cyan
+    };
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            label,
+            Style::new().fg(accent).add_modifier(Modifier::BOLD),
+        )),
+        label_area,
+    );
+    draw_input(frame, prompt.input(), field);
+    frame.render_widget(Paragraph::new(Line::from(right)), right_area);
+}
+
 fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
     let line = match filer.status() {
         Some(msg) if filer.status_is_error() => {
@@ -448,6 +522,8 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
                 (Action::Help, "help"),
                 (Action::SwitchPane, "pane"),
                 (Action::ToggleMark, "mark"),
+                (Action::Search, "search"),
+                (Action::Filter, "filter"),
                 (Action::Copy, "copy"),
                 (Action::Move, "move"),
                 (Action::Delete, "del"),
@@ -545,6 +621,54 @@ mod help_tests {
         if std::env::var_os("WFILER_PRINT_HELP").is_some() {
             println!("{s}");
         }
-        assert!(s.contains("Show this help"));
+        assert!(s.contains("In this help"));
+    }
+
+    #[test]
+    fn search_line_and_filter_title() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["報告書.txt", "memo.txt", "photo.jpg"] {
+            std::fs::write(tmp.path().join(n), "").unwrap();
+        }
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut render = |filer: &mut Filer| {
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            s
+        };
+
+        filer.apply(Action::Search, 10);
+        for c in "報告".chars() {
+            filer.edit_prompt(|i| i.insert(c));
+        }
+        let s = render(&mut filer);
+        let last = s.lines().last().unwrap();
+        assert!(last.starts_with(" / 報"), "{last}");
+        assert!(last.contains("1/1"), "{last}");
+        filer.prompt_accept();
+
+        filer.apply(Action::Filter, 10);
+        for c in "*.txt".chars() {
+            filer.edit_prompt(|i| i.insert(c));
+        }
+        let s = render(&mut filer);
+        assert!(s.lines().last().unwrap().starts_with(" Filter: *.txt"));
+        assert!(
+            s.contains("Filter: *.txt  2/3"),
+            "pane title shows the filter"
+        );
+        assert!(!s.contains("photo.jpg") || s.matches("photo.jpg").count() == 1);
+
+        filer.edit_prompt(|i| i.insert('x'));
+        let s = render(&mut filer);
+        assert!(s.contains("no match"));
     }
 }

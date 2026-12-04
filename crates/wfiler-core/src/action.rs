@@ -28,6 +28,13 @@ pub enum Action {
     MarkAll,
     ToggleHidden,
     Refresh,
+    /// Incremental search: type to jump to the first matching name.
+    Search,
+    /// Jump to the next / previous match of the last search.
+    SearchNext,
+    SearchPrev,
+    /// Type to show only matching names (wildcards allowed).
+    Filter,
     Copy,
     Move,
     /// Delete the targets (to the trash by default; see config).
@@ -62,6 +69,10 @@ impl Action {
         (Action::MarkAll, "mark_all"),
         (Action::ToggleHidden, "toggle_hidden"),
         (Action::Refresh, "refresh"),
+        (Action::Search, "search"),
+        (Action::SearchNext, "search_next"),
+        (Action::SearchPrev, "search_prev"),
+        (Action::Filter, "filter"),
         (Action::Copy, "copy"),
         (Action::Move, "move"),
         (Action::Delete, "delete"),
@@ -103,13 +114,17 @@ impl Action {
             Action::MarkAll => "Mark all / clear marks",
             Action::ToggleHidden => "Show / hide hidden files",
             Action::Refresh => "Refresh both panes",
+            Action::Search => "Search: jump to names as you type",
+            Action::SearchNext => "Next match of the last search",
+            Action::SearchPrev => "Previous match of the last search",
+            Action::Filter => "Filter: show only matching names (*.txt)",
             Action::Copy => "Copy to the other pane",
             Action::Move => "Move to the other pane",
             Action::Delete => "Delete (to the trash by default)",
             Action::DeletePermanently => "Delete permanently",
             Action::Rename => "Rename",
             Action::MakeDir => "Make directory",
-            Action::CancelJob => "Cancel the running copy / move / delete",
+            Action::CancelJob => "Cancel the running copy / move / delete, or clear the filter",
             Action::Help => "Show this help",
             Action::Quit => "Quit",
         }

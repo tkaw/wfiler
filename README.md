@@ -5,7 +5,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > Status: early development. Browsing, copy / move / delete (to the trash) /
 > rename / make directory work. Copy, move and delete run in the background
 > with a progress bar and can be cancelled. Files open in their default app
-> or in your text editor.
+> or in your text editor. Incremental search and a name filter find files
+> quickly.
 
 ## Build and run
 
@@ -36,11 +37,14 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `a` | Mark all / clear marks |
 | `.` | Show / hide hidden files |
 | `Ctrl+r`, `F5` | Refresh |
+| `/` | Incremental search: the cursor jumps to matching names as you type |
+| `n` / `N` | Next / previous match of the last search |
+| `f` | Filter: show only matching names (`*.txt` and other wildcards work) |
 | `c` / `m` | Copy / move the marked files (or the one under the cursor) to the other pane |
 | `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
 | `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
-| `Esc` | Cancel the running copy / move / delete (asks first) |
+| `Esc` | Cancel the running copy / move / delete (asks first), or clear the filter |
 | `?`, `F1` | Show the key list |
 | `q` | Quit |
 
@@ -53,6 +57,42 @@ effect, so it shows your preset and any overrides from the config file
 (an action with no key shows `(none)`). Scroll with `Up`/`Down`, `j`/`k`,
 `PageUp`/`PageDown`, `Space`, `Home`/`End` or your own cursor keys, and close
 it with `Esc`, `q`, `?` or `F1`.
+
+### Search and filter
+
+`/` opens a search line at the bottom. As you type, the cursor jumps to the
+first matching name at or below where it was; the line shows which match
+you are on (`2/5`) or `no match`. `Down`/`Up` (or `Ctrl+n`/`Ctrl+p`, `Tab`)
+move to the next / previous match, wrapping around. `Enter` keeps the
+cursor there, `Esc` goes back to where you started. Afterwards `n` and `N`
+jump to the next / previous match of that search.
+
+`f` opens a filter line: the pane shows only the names that match, live,
+and the pane border shows the filter and how many entries are shown
+(`Filter: *.txt  12/340`). `Enter` keeps the filter, `Esc` puts back the
+previous one. While a filter is on, marking all (`a`) and copy / move /
+delete act only on the entries you can see; marks on entries that get
+hidden are dropped. The filter stays when the pane refreshes and is
+cleared when you change directory, when you press `Esc`, or when you
+accept an empty filter (`f`, `Ctrl+u`, `Enter`).
+
+How names match, for both:
+
+- Any part of the name matches (`rep` finds `report.txt`). With `*` or
+  `?` the query is a wildcard pattern for the whole name (`*.txt`,
+  `IMG_????.jpg`).
+- Case is ignored unless the query has an upper-case letter (smart case).
+- Full-width and half-width letters are the same (`ＡＢＣ` = `ABC`, `ｶﾅ` =
+  `カナ`), and so are composed and decomposed characters, so a `が` in a
+  file name that came from macOS matches the `が` you type.
+- When case is ignored, hiragana and katakana are the same too
+  (`ふぁいる` finds `ファイル.txt`).
+- Japanese typed through an IME works: the text is matched once it is
+  committed.
+
+While typing, the line editing keys of dialogs work (`Left`/`Right`,
+`Home`/`End`, `Backspace`/`Delete`, `Ctrl+u`), and every letter goes into
+the text, so letters bound to commands never fire by accident.
 
 ### Opening and editing files
 
@@ -135,8 +175,8 @@ notation and every option.
 ```
 crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
-                 marks, actions, file operations, dialogs, key notation
-                 and keymap config
+                 marks, actions, file operations, dialogs, search and
+                 filter matching, key notation and keymap config
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
