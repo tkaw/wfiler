@@ -6,11 +6,18 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
-use wfiler_core::{Action, Dialog, Entry, EntryKind, Filer, Keymap, LineInput, Progress, Side};
+use wfiler_core::{
+    Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, LineInput, Progress, Side,
+};
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
 /// caller uses as the page size.
-pub fn draw(frame: &mut Frame, filer: &mut Filer, keymap: &Keymap) -> usize {
+pub fn draw(
+    frame: &mut Frame,
+    filer: &mut Filer,
+    keymap: &Keymap,
+    help: Option<&mut HelpView>,
+) -> usize {
     let progress = filer.job_progress();
     let progress_h = if progress.is_some() { 2 } else { 0 };
     let [main, progress_area, status] = Layout::vertical([
@@ -32,10 +39,81 @@ pub fn draw(frame: &mut Frame, filer: &mut Filer, keymap: &Keymap) -> usize {
         draw_progress(frame, p, keymap, progress_area);
     }
     draw_status(frame, filer, keymap, status);
+    if let Some(help) = help {
+        draw_help(frame, help, main);
+    }
     if let Some(dialog) = filer.dialog() {
         draw_dialog(frame, dialog, frame.area());
     }
     rows
+}
+
+/// The key list in a large centered box over the panes.
+fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect) {
+    let keys_w = help.keys_width().max(8);
+    let desc_w = help
+        .lines()
+        .iter()
+        .map(|l| match l {
+            HelpLine::Entry(e) => display_width(&e.description),
+            HelpLine::Heading(t) => display_width(t).saturating_sub(keys_w + 2),
+            HelpLine::Blank => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    let w = (keys_w + 2 + desc_w + 4).max(40).min(area.width as usize) as u16;
+    let h = (help.lines().len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let accent = Style::new().fg(Color::Cyan);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(accent)
+        .title(Span::styled(" Keys ", accent.add_modifier(Modifier::BOLD)));
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    help.set_height(inner.height as usize);
+    let total = help.lines().len();
+    let block = if total > inner.height as usize {
+        let first = help.offset() + 1;
+        let last = (help.offset() + inner.height as usize).min(total);
+        block
+            .title_bottom(Line::styled(format!(" {first}-{last}/{total} "), accent).right_aligned())
+    } else {
+        block
+    };
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+
+    let desc_room = (inner.width as usize).saturating_sub(keys_w + 2);
+    let lines: Vec<Line> = help
+        .lines()
+        .iter()
+        .skip(help.offset())
+        .take(inner.height as usize)
+        .map(|l| match l {
+            HelpLine::Heading(t) => Line::styled(t.clone(), accent.add_modifier(Modifier::BOLD)),
+            HelpLine::Blank => Line::raw(""),
+            HelpLine::Entry(e) => {
+                let keys = e.keys_text();
+                let key_style = if e.keys.is_empty() {
+                    Style::new().fg(Color::DarkGray)
+                } else {
+                    Style::new().fg(Color::Yellow)
+                };
+                let pad = keys_w.saturating_sub(display_width(&keys));
+                Line::from(vec![
+                    Span::styled(format!("{keys}{}", " ".repeat(pad)), key_style),
+                    Span::raw("  "),
+                    Span::raw(truncate(&e.description, desc_room)),
+                ])
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
 /// A centered box with the dialog's title, body and options (or text field).
@@ -365,7 +443,9 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
         }
         Some(msg) => Line::styled(msg.to_string(), Style::new().fg(Color::Green)),
         None => {
+            // Help comes first so it stays visible on narrow terminals.
             let hints = [
+                (Action::Help, "help"),
                 (Action::SwitchPane, "pane"),
                 (Action::ToggleMark, "mark"),
                 (Action::Copy, "copy"),
@@ -411,5 +491,60 @@ mod tests {
         assert_eq!(truncate_start("abcdef", 4), "~def");
         assert_eq!(truncate_start("abc", 4), "abc");
         assert_eq!(display_width(&truncate_start("ファイル", 5)), 5);
+    }
+}
+
+#[cfg(test)]
+mod help_tests {
+    use super::*;
+    use ratatui::backend::TestBackend;
+    use ratatui::Terminal;
+    use wfiler_core::{Config, HelpOutcome};
+
+    fn screen(term: &Terminal<TestBackend>) -> String {
+        let buf = term.backend().buffer();
+        (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect()
+    }
+
+    #[test]
+    fn help_shows_configured_keys_and_scrolls() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::from_toml("[keys]\ncursor_up = [\"Up\", \"Ctrl+p\"]").unwrap();
+        let mut help = HelpView::new(&cfg.keymap);
+        let mut term = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut filer, &cfg.keymap, Some(&mut help));
+        })
+        .unwrap();
+        let s = screen(&term);
+        if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+            println!("{s}");
+        }
+        assert!(s.contains(" Keys "));
+        assert!(s.contains("Up Ctrl+p"));
+        assert!(s.contains("Cursor up"));
+        assert!(s.contains("/"), "scroll position shown when it overflows");
+
+        assert_eq!(
+            help.handle_key("End".parse().unwrap(), &cfg.keymap),
+            HelpOutcome::Continue
+        );
+        term.draw(|f| {
+            draw(f, &mut filer, &cfg.keymap, Some(&mut help));
+        })
+        .unwrap();
+        let s = screen(&term);
+        if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+            println!("{s}");
+        }
+        assert!(s.contains("Show this help"));
     }
 }

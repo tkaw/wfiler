@@ -36,6 +36,9 @@ impl Side {
 pub enum Outcome {
     Continue,
     Quit,
+    /// The user asked for the key list; the front end shows a
+    /// [`HelpView`](crate::HelpView) built from its keymap.
+    ShowHelp,
 }
 
 /// What a dialog's answer will act on.
@@ -257,6 +260,7 @@ impl Filer {
         let pane = self.active_pane_mut();
         let result: io::Result<()> = match action {
             Action::Quit => return Outcome::Quit,
+            Action::Help => return Outcome::ShowHelp,
             Action::CursorUp => {
                 pane.move_cursor(-1);
                 Ok(())

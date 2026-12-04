@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::DefaultTerminal;
-use wfiler_core::{Config, Filer, Outcome};
+use wfiler_core::{Config, Filer, HelpOutcome, HelpView, Outcome};
 
 const USAGE: &str = "\
 Usage: wfiler [LEFT_DIR] [RIGHT_DIR]
@@ -60,10 +60,11 @@ fn main() -> Result<()> {
 
 fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Result<()> {
     let mut page = 1;
+    let mut help: Option<HelpView> = None;
     loop {
         // Pick up questions and results from a background job.
         filer.tick();
-        terminal.draw(|frame| page = ui::draw(frame, filer, &config.keymap))?;
+        terminal.draw(|frame| page = ui::draw(frame, filer, &config.keymap, help.as_mut()))?;
         // Redraw often while a job runs so its progress moves.
         let timeout = if filer.is_busy() { 100 } else { 500 };
         if !event::poll(Duration::from_millis(timeout))? {
@@ -81,9 +82,17 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                 let Some(chord) = input::to_chord(key) else {
                     continue;
                 };
+                if let Some(view) = help.as_mut() {
+                    if view.handle_key(chord, &config.keymap) == HelpOutcome::Close {
+                        help = None;
+                    }
+                    continue;
+                }
                 if let Some(action) = config.keymap.get(&chord) {
-                    if filer.apply(action, page) == Outcome::Quit {
-                        return Ok(());
+                    match filer.apply(action, page) {
+                        Outcome::Quit => return Ok(()),
+                        Outcome::ShowHelp => help = Some(HelpView::new(&config.keymap)),
+                        Outcome::Continue => {}
                     }
                 }
             }

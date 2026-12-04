@@ -38,9 +38,18 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
 | `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
 | `Esc` | Cancel the running copy / move / delete (asks first) |
+| `?`, `F1` | Show the key list |
 | `q` | Quit |
 
 A `vim` preset (hjkl movement) is also built in.
+
+### Help screen
+
+`?` or `F1` opens a list of every key. It is built from the bindings in
+effect, so it shows your preset and any overrides from the config file
+(an action with no key shows `(none)`). Scroll with `Up`/`Down`, `j`/`k`,
+`PageUp`/`PageDown`, `Space`, `Home`/`End` or your own cursor keys, and close
+it with `Esc`, `q`, `?` or `F1`.
 
 ### Background operations
 

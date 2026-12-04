@@ -1,0 +1,337 @@
+//! The help screen: a scrollable list of the key bindings in effect.
+//!
+//! The list is built from the live [`Keymap`], so it reflects the chosen
+//! preset and every override from the config file. Only the keys that are
+//! fixed by design (dialog answers and scrolling inside this screen) are
+//! written here by hand.
+
+use crate::action::Action;
+use crate::keymap::{Key, KeyChord, Keymap};
+
+/// One row of the help screen: the keys and what they do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpEntry {
+    /// Keys as shown to the user, e.g. `["d", "Delete"]`. Empty when the
+    /// action has no key.
+    pub keys: Vec<String>,
+    pub description: String,
+}
+
+impl HelpEntry {
+    /// The keys joined for display, or `"(none)"` when unbound.
+    pub fn keys_text(&self) -> String {
+        if self.keys.is_empty() {
+            "(none)".to_string()
+        } else {
+            self.keys.join(" ")
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelpSection {
+    pub title: String,
+    pub entries: Vec<HelpEntry>,
+}
+
+/// Actions grouped for display. Every [`Action`] appears exactly once.
+const GROUPS: &[(&str, &[Action])] = &[
+    (
+        "Move",
+        &[
+            Action::CursorUp,
+            Action::CursorDown,
+            Action::PageUp,
+            Action::PageDown,
+            Action::CursorTop,
+            Action::CursorBottom,
+            Action::Enter,
+            Action::Parent,
+            Action::SwitchPane,
+            Action::SyncOtherPane,
+        ],
+    ),
+    (
+        "Select and view",
+        &[
+            Action::ToggleMark,
+            Action::MarkAll,
+            Action::ToggleHidden,
+            Action::Refresh,
+        ],
+    ),
+    (
+        "File operations",
+        &[
+            Action::Copy,
+            Action::Move,
+            Action::Delete,
+            Action::DeletePermanently,
+            Action::Rename,
+            Action::MakeDir,
+            Action::CancelJob,
+        ],
+    ),
+    ("Other", &[Action::Help, Action::Quit]),
+];
+
+fn fixed(keys: &[&str], description: &str) -> HelpEntry {
+    HelpEntry {
+        keys: keys.iter().map(|k| k.to_string()).collect(),
+        description: description.to_string(),
+    }
+}
+
+/// Build the help sections from the keymap in effect.
+pub fn sections(keymap: &Keymap) -> Vec<HelpSection> {
+    let mut out: Vec<HelpSection> = GROUPS
+        .iter()
+        .map(|(title, actions)| HelpSection {
+            title: title.to_string(),
+            entries: actions
+                .iter()
+                .map(|a| HelpEntry {
+                    keys: keymap.keys_for(*a).iter().map(|k| k.to_string()).collect(),
+                    description: a.description().to_string(),
+                })
+                .collect(),
+        })
+        .collect();
+    out.push(HelpSection {
+        title: "In dialogs".into(),
+        entries: vec![
+            fixed(&["Enter"], "Highlighted answer / OK"),
+            fixed(&["Esc", "Ctrl+c"], "Cancel"),
+            fixed(&["[letter]"], "Pick the answer shown with that letter"),
+        ],
+    });
+    out.push(HelpSection {
+        title: "In this help".into(),
+        entries: vec![
+            fixed(&["Up", "Down", "j", "k"], "Scroll"),
+            fixed(&["PageUp", "PageDown", "Space"], "Scroll a page"),
+            fixed(&["Home", "End", "g", "G"], "Top / bottom"),
+            fixed(&["Esc", "q", "?", "F1"], "Close"),
+        ],
+    });
+    out
+}
+
+/// One line of the rendered help.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HelpLine {
+    Heading(String),
+    Entry(HelpEntry),
+    Blank,
+}
+
+/// What the front end should do after a key in the help screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HelpOutcome {
+    Continue,
+    Close,
+}
+
+/// State of an open help screen: its lines and the scroll position.
+#[derive(Debug, Clone)]
+pub struct HelpView {
+    lines: Vec<HelpLine>,
+    offset: usize,
+    /// Visible rows, as last reported by the front end.
+    height: usize,
+}
+
+impl HelpView {
+    pub fn new(keymap: &Keymap) -> Self {
+        let mut lines = Vec::new();
+        for (i, section) in sections(keymap).into_iter().enumerate() {
+            if i > 0 {
+                lines.push(HelpLine::Blank);
+            }
+            lines.push(HelpLine::Heading(section.title));
+            lines.extend(section.entries.into_iter().map(HelpLine::Entry));
+        }
+        HelpView {
+            lines,
+            offset: 0,
+            height: 1,
+        }
+    }
+
+    pub fn lines(&self) -> &[HelpLine] {
+        &self.lines
+    }
+
+    /// Index of the first visible line.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Display width (in characters) of the widest key column.
+    pub fn keys_width(&self) -> usize {
+        self.lines
+            .iter()
+            .filter_map(|l| match l {
+                HelpLine::Entry(e) => Some(e.keys_text().chars().count()),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Tell the view how many rows it has; keeps the offset in range.
+    pub fn set_height(&mut self, rows: usize) {
+        self.height = rows.max(1);
+        self.offset = self.offset.min(self.max_offset());
+    }
+
+    fn max_offset(&self) -> usize {
+        self.lines.len().saturating_sub(self.height)
+    }
+
+    pub fn scroll_by(&mut self, delta: isize) {
+        let target = self.offset as isize + delta;
+        self.offset = target.clamp(0, self.max_offset() as isize) as usize;
+    }
+
+    pub fn scroll_to_top(&mut self) {
+        self.offset = 0;
+    }
+
+    pub fn scroll_to_bottom(&mut self) {
+        self.offset = self.max_offset();
+    }
+
+    /// Handle a key. The user's own bindings for movement, help and quit
+    /// work here too, so a remapped cursor key scrolls and the help key
+    /// closes the screen; common scrolling keys work regardless.
+    pub fn handle_key(&mut self, chord: KeyChord, keymap: &Keymap) -> HelpOutcome {
+        let page = self.height.saturating_sub(1).max(1) as isize;
+        if let Some(action) = keymap.get(&chord) {
+            match action {
+                Action::CursorUp => return self.scrolled(-1),
+                Action::CursorDown => return self.scrolled(1),
+                Action::PageUp => return self.scrolled(-page),
+                Action::PageDown => return self.scrolled(page),
+                Action::CursorTop => {
+                    self.scroll_to_top();
+                    return HelpOutcome::Continue;
+                }
+                Action::CursorBottom => {
+                    self.scroll_to_bottom();
+                    return HelpOutcome::Continue;
+                }
+                Action::Help | Action::Quit | Action::CancelJob => return HelpOutcome::Close,
+                _ => {}
+            }
+        }
+        if chord.ctrl || chord.alt {
+            return HelpOutcome::Continue;
+        }
+        match chord.key {
+            Key::Up | Key::Char('k') => self.scroll_by(-1),
+            Key::Down | Key::Char('j') => self.scroll_by(1),
+            Key::PageUp | Key::Char('b') => self.scroll_by(-page),
+            Key::PageDown | Key::Char(' ') => self.scroll_by(page),
+            Key::Home | Key::Char('g') => self.scroll_to_top(),
+            Key::End | Key::Char('G') => self.scroll_to_bottom(),
+            Key::Esc | Key::Char('q' | '?') | Key::F(1) | Key::Enter => return HelpOutcome::Close,
+            _ => {}
+        }
+        HelpOutcome::Continue
+    }
+
+    fn scrolled(&mut self, delta: isize) -> HelpOutcome {
+        self.scroll_by(delta);
+        HelpOutcome::Continue
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::keymap::Preset;
+
+    fn chord(s: &str) -> KeyChord {
+        s.parse().unwrap()
+    }
+
+    fn entry_for<'a>(sections: &'a [HelpSection], description: &str) -> &'a HelpEntry {
+        sections
+            .iter()
+            .flat_map(|s| &s.entries)
+            .find(|e| e.description == description)
+            .unwrap()
+    }
+
+    #[test]
+    fn every_action_listed_once() {
+        for (action, name) in Action::ALL {
+            let n = GROUPS
+                .iter()
+                .flat_map(|(_, a)| a.iter())
+                .filter(|a| **a == *action)
+                .count();
+            assert_eq!(n, 1, "{name}");
+        }
+    }
+
+    #[test]
+    fn reflects_preset() {
+        let fd = sections(&Keymap::from_preset(Preset::Fd));
+        assert_eq!(entry_for(&fd, "Cursor down").keys, ["Down"]);
+        assert_eq!(entry_for(&fd, "Show this help").keys, ["?", "F1"]);
+        let vim = sections(&Keymap::from_preset(Preset::Vim));
+        assert_eq!(entry_for(&vim, "Cursor down").keys, ["j", "Down"]);
+    }
+
+    #[test]
+    fn reflects_overrides() {
+        let cfg = Config::from_toml("[keys]\nquit = [\"Ctrl+q\"]\nmake_dir = []").unwrap();
+        let s = sections(&cfg.keymap);
+        assert_eq!(entry_for(&s, "Quit").keys, ["Ctrl+q"]);
+        let mkdir = entry_for(&s, "Make directory");
+        assert!(mkdir.keys.is_empty());
+        assert_eq!(mkdir.keys_text(), "(none)");
+    }
+
+    #[test]
+    fn scrolls_and_closes() {
+        let km = Keymap::from_preset(Preset::Fd);
+        let mut v = HelpView::new(&km);
+        v.set_height(5);
+        let max = v.lines().len() - 5;
+        assert_eq!(v.handle_key(chord("Up"), &km), HelpOutcome::Continue);
+        assert_eq!(v.offset(), 0);
+        v.handle_key(chord("j"), &km);
+        v.handle_key(chord("Down"), &km);
+        assert_eq!(v.offset(), 2);
+        v.handle_key(chord("End"), &km);
+        assert_eq!(v.offset(), max);
+        v.handle_key(chord("PageDown"), &km);
+        assert_eq!(v.offset(), max);
+        v.handle_key(chord("g"), &km);
+        assert_eq!(v.offset(), 0);
+        // A taller window pulls the offset back into range.
+        v.scroll_to_bottom();
+        v.set_height(1000);
+        assert_eq!(v.offset(), 0);
+        for k in ["Esc", "q", "?", "F1"] {
+            assert_eq!(v.handle_key(chord(k), &km), HelpOutcome::Close, "{k}");
+        }
+    }
+
+    #[test]
+    fn user_bindings_work_inside_help() {
+        let cfg = Config::from_toml("[keys]\nhelp = \"Ctrl+h\"\ncursor_down = \"Ctrl+n\"").unwrap();
+        let mut v = HelpView::new(&cfg.keymap);
+        v.set_height(3);
+        v.handle_key(chord("Ctrl+n"), &cfg.keymap);
+        assert_eq!(v.offset(), 1);
+        assert_eq!(
+            v.handle_key(chord("Ctrl+h"), &cfg.keymap),
+            HelpOutcome::Close
+        );
+    }
+}

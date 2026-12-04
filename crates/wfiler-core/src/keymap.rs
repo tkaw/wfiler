@@ -213,6 +213,8 @@ impl Preset {
                 ("r", Rename),
                 ("k", MakeDir),
                 ("Esc", CancelJob),
+                ("?", Help),
+                ("F1", Help),
                 ("q", Quit),
             ],
             Preset::Vim => &[
@@ -248,6 +250,8 @@ impl Preset {
                 ("r", Rename),
                 ("K", MakeDir),
                 ("Esc", CancelJob),
+                ("?", Help),
+                ("F1", Help),
                 ("q", Quit),
             ],
         }
