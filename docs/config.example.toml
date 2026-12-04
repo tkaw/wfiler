@@ -48,6 +48,8 @@ mouse = true
 [keys]
 # open = ["Enter"]          # enter a directory / open a file with its app
 # enter = ["Right"]         # enter a directory only
+# history_back = ["Alt+Left", "["]     # previous directory of this pane
+# history_forward = ["Alt+Right", "]"]
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]
