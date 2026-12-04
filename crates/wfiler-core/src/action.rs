@@ -25,7 +25,10 @@ pub enum Action {
     Refresh,
     Copy,
     Move,
+    /// Delete the targets (to the trash by default; see config).
     Delete,
+    /// Delete the targets for good, bypassing the trash.
+    DeletePermanently,
     Rename,
     MakeDir,
     Quit,
@@ -51,6 +54,7 @@ impl Action {
         (Action::Copy, "copy"),
         (Action::Move, "move"),
         (Action::Delete, "delete"),
+        (Action::DeletePermanently, "delete_permanently"),
         (Action::Rename, "rename"),
         (Action::MakeDir, "make_dir"),
         (Action::Quit, "quit"),

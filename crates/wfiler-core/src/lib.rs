@@ -8,13 +8,16 @@
 
 pub mod action;
 pub mod config;
+pub mod dialog;
 pub mod entry;
 pub mod filer;
 pub mod keymap;
+pub mod ops;
 pub mod pane;
 
 pub use action::Action;
 pub use config::Config;
+pub use dialog::{Choice, Dialog, DialogKind, DialogOption, LineInput};
 pub use entry::{Entry, EntryKind};
 pub use filer::{Filer, Outcome, Side};
 pub use keymap::{Key, KeyChord, Keymap, Preset};

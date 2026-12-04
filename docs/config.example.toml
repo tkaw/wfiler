@@ -11,6 +11,10 @@ preset = "fd"
 # Show dotfiles (and, on Windows, files with the hidden attribute).
 show_hidden = false
 
+# "delete" sends files to the trash (Recycle Bin on Windows). Set to false
+# to delete for good instead. "delete_permanently" never uses the trash.
+delete_to_trash = true
+
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
 #
@@ -23,3 +27,5 @@ show_hidden = false
 # move = ["m", "F6"]
 # make_dir = ["k", "F7"]
 # delete = ["d", "Delete", "F8"]
+# delete_permanently = ["D", "Shift+Delete"]
+# rename = ["r", "F2"]

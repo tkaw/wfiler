@@ -155,19 +155,33 @@ impl Pane {
     }
 
     /// Re-read the current directory, keeping the cursor on the same name
-    /// and keeping marks that still exist.
+    /// (or at the same position if that entry is gone) and keeping marks
+    /// that still exist.
     pub fn refresh(&mut self) -> io::Result<()> {
         let keep = self.current().map(|e| e.name.clone());
+        self.reload(keep.as_deref())
+    }
+
+    /// Re-read the current directory and put the cursor on `select` if it is
+    /// listed, otherwise keep the cursor position.
+    pub fn reload(&mut self, select: Option<&str>) -> io::Result<()> {
         let marked = std::mem::take(&mut self.marked);
-        let offset = self.offset;
+        let (offset, cursor) = (self.offset, self.cursor);
         let cwd = self.cwd.clone();
-        self.chdir(cwd, keep.as_deref())?;
+        self.chdir(cwd, select)?;
+        if !select.is_some_and(|n| self.entries.iter().any(|e| e.name == n)) {
+            self.cursor = cursor.min(self.entries.len().saturating_sub(1));
+        }
         self.marked = marked
             .into_iter()
             .filter(|p| self.entries.iter().any(|e| &e.path == p))
             .collect();
         self.offset = offset;
         Ok(())
+    }
+
+    pub fn clear_marks(&mut self) {
+        self.marked.clear();
     }
 
     pub fn toggle_mark(&mut self) {
@@ -294,6 +308,16 @@ mod tests {
         assert_eq!(pane.marked_count(), 2);
         pane.mark_all();
         assert_eq!(pane.marked_count(), 0);
+    }
+
+    #[test]
+    fn refresh_keeps_position_when_entry_vanishes() {
+        let tmp = setup();
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        pane.cursor_bottom(); // file.txt
+        fs::remove_file(tmp.path().join("file.txt")).unwrap();
+        pane.refresh().unwrap();
+        assert_eq!(pane.current().unwrap().name, "sub");
     }
 
     #[test]

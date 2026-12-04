@@ -1,11 +1,12 @@
 //! Rendering. Pure function of the core state.
 
+use ratatui::layout::Position;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 use ratatui::Frame;
-use wfiler_core::{Action, Entry, EntryKind, Filer, Keymap, Side};
+use wfiler_core::{Action, Dialog, Entry, EntryKind, Filer, Keymap, LineInput, Side};
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
 /// caller uses as the page size.
@@ -22,7 +23,108 @@ pub fn draw(frame: &mut Frame, filer: &mut Filer, keymap: &Keymap) -> usize {
         draw_pane(frame, filer, side, side == active, area);
     }
     draw_status(frame, filer, keymap, status);
+    if let Some(dialog) = filer.dialog() {
+        draw_dialog(frame, dialog, frame.area());
+    }
     rows
+}
+
+/// A centered box with the dialog's title, body and options (or text field).
+fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect) {
+    let accent = if dialog.danger {
+        Color::Red
+    } else {
+        Color::Cyan
+    };
+    let mut lines: Vec<Line> = dialog.lines.iter().map(|l| Line::raw(l.clone())).collect();
+    let input = dialog.input();
+    if input.is_some() {
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(
+            "Enter: OK   Esc: cancel",
+            Style::new().fg(Color::DarkGray),
+        ));
+    } else {
+        let default = dialog.default_choice();
+        let spans: Vec<Span> = dialog
+            .options()
+            .iter()
+            .flat_map(|o| {
+                let mut style = Style::new().fg(accent);
+                if o.choice == default {
+                    style = style.add_modifier(Modifier::REVERSED);
+                }
+                [
+                    Span::styled(format!("[{}] {}", o.key, o.label), style),
+                    Span::raw("  "),
+                ]
+            })
+            .collect();
+        lines.push(Line::raw(""));
+        lines.push(Line::from(spans));
+    }
+
+    let content_w = lines
+        .iter()
+        .map(|l| {
+            l.spans
+                .iter()
+                .map(|s| display_width(&s.content))
+                .sum::<usize>()
+        })
+        .chain([display_width(&dialog.title) + 2, 40])
+        .max()
+        .unwrap_or(40);
+    let w = (content_w as u16 + 4).min(area.width);
+    // Input dialogs get one extra row for the text field.
+    let h = (lines.len() as u16 + 2 + u16::from(input.is_some())).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    frame.render_widget(Clear, rect);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(Style::new().fg(accent))
+        .title(Span::styled(
+            format!(" {} ", dialog.title),
+            Style::new().fg(accent).add_modifier(Modifier::BOLD),
+        ));
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    frame.render_widget(block, rect);
+
+    let mut body = inner;
+    if let Some(input) = input {
+        let field = Rect { height: 1, ..inner };
+        draw_input(frame, input, field);
+        body.y += 1;
+        body.height = body.height.saturating_sub(1);
+    }
+    frame.render_widget(Paragraph::new(lines), body);
+}
+
+/// A one-line text field that scrolls horizontally to keep the cursor visible.
+fn draw_input(frame: &mut Frame, input: &LineInput, area: Rect) {
+    let width = area.width as usize;
+    let chars: Vec<char> = input.text().chars().collect();
+    let before: usize = chars[..input.cursor()].iter().map(|c| char_width(*c)).sum();
+    // Skip leading characters until the cursor fits.
+    let mut skip = 0;
+    let mut skipped_w = 0;
+    while before - skipped_w + 1 > width && skip < chars.len() {
+        skipped_w += char_width(chars[skip]);
+        skip += 1;
+    }
+    let visible: String = chars[skip..].iter().collect();
+    frame.render_widget(
+        Paragraph::new(truncate(&visible, width))
+            .style(Style::new().bg(Color::DarkGray).fg(Color::White)),
+        area,
+    );
+    let x = area.x + (before - skipped_w).min(width.saturating_sub(1)) as u16;
+    frame.set_cursor_position(Position::new(x, area.y));
 }
 
 fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: Rect) {
@@ -158,7 +260,10 @@ fn truncate(s: &str, max: usize) -> String {
 
 fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
     let line = match filer.status() {
-        Some(msg) => Line::styled(msg.to_string(), Style::new().fg(Color::Red)),
+        Some(msg) if filer.status_is_error() => {
+            Line::styled(msg.to_string(), Style::new().fg(Color::Red))
+        }
+        Some(msg) => Line::styled(msg.to_string(), Style::new().fg(Color::Green)),
         None => {
             let hints = [
                 (Action::SwitchPane, "pane"),
@@ -166,6 +271,8 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
                 (Action::Copy, "copy"),
                 (Action::Move, "move"),
                 (Action::Delete, "del"),
+                (Action::Rename, "rename"),
+                (Action::MakeDir, "mkdir"),
                 (Action::ToggleHidden, "hidden"),
                 (Action::Quit, "quit"),
             ];
