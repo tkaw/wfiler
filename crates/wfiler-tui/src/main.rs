@@ -1,14 +1,17 @@
 //! Terminal front end for wfiler.
 
 mod input;
+mod mouse;
 mod ui;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
+};
 use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
 use wfiler_core::{launch, tr, Action, Config, Filer, HelpOutcome, HelpView, Lang, Outcome};
@@ -58,60 +61,90 @@ fn main() -> Result<()> {
         filer.set_status(err);
     }
 
+    if config.mouse {
+        // Runs after ratatui's own hook has restored the screen.
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            set_mouse(false);
+            hook(info);
+        }));
+    }
     let mut terminal = ratatui::init();
+    if config.mouse {
+        set_mouse(true);
+    }
     let result = run(&mut terminal, &mut filer, &config);
+    if config.mouse {
+        set_mouse(false);
+    }
     ratatui::restore();
     result
 }
 
+/// Turn mouse reporting on or off. While on, the terminal sends clicks and
+/// the wheel to us; most terminals still select text with Shift+drag.
+fn set_mouse(on: bool) {
+    let mut out = std::io::stdout();
+    let _ = if on {
+        execute!(out, EnableMouseCapture)
+    } else {
+        execute!(out, DisableMouseCapture)
+    };
+}
+
 fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Result<()> {
-    let mut page = 1;
+    let mut hits = ui::HitMap::default();
     let mut help: Option<HelpView> = None;
+    let mut clicks = mouse::Clicks::default();
     loop {
         // Pick up questions and results from a background job.
         filer.tick();
-        terminal.draw(|frame| page = ui::draw(frame, filer, &config.keymap, help.as_mut()))?;
+        terminal.draw(|frame| hits = ui::draw(frame, filer, &config.keymap, help.as_mut()))?;
+        let page = hits.rows;
         // Redraw often while a job runs so its progress moves.
         let timeout = if filer.is_busy() { 100 } else { 500 };
         if !event::poll(Duration::from_millis(timeout))? {
             continue;
         }
-        match event::read()? {
+        let outcome = match event::read()? {
             // Windows reports key releases too; act on presses only.
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if filer.dialog().is_some() {
-                    if input::dialog_key(filer, key) == Outcome::Quit {
-                        return Ok(());
-                    }
-                    continue;
-                }
-                if filer.prompt().is_some() {
+                    input::dialog_key(filer, key)
+                } else if filer.prompt().is_some() {
                     input::prompt_key(filer, key);
-                    continue;
-                }
-                let Some(chord) = input::to_chord(key) else {
-                    continue;
-                };
-                if let Some(view) = help.as_mut() {
-                    if view.handle_key(chord, &config.keymap) == HelpOutcome::Close {
-                        help = None;
-                    }
-                    continue;
-                }
-                if let Some(action) = config.keymap.get(&chord) {
-                    match filer.apply(action, page) {
-                        Outcome::Quit => return Ok(()),
-                        Outcome::ShowHelp => {
-                            help = Some(HelpView::new(&config.keymap, filer.lang()))
+                    Outcome::Continue
+                } else if let Some(chord) = input::to_chord(key) {
+                    if let Some(view) = help.as_mut() {
+                        if view.handle_key(chord, &config.keymap) == HelpOutcome::Close {
+                            help = None;
                         }
-                        Outcome::Edit(path) => {
-                            edit(terminal, filer, config, &path, page);
-                        }
-                        Outcome::Continue => {}
+                        Outcome::Continue
+                    } else if let Some(action) = config.keymap.get(&chord) {
+                        filer.apply(action, page)
+                    } else {
+                        Outcome::Continue
                     }
+                } else {
+                    Outcome::Continue
                 }
             }
-            _ => {}
+            Event::Mouse(ev) if config.mouse => {
+                mouse::handle(filer, ev, &hits, &mut help, &mut clicks, Instant::now())
+            }
+            _ => Outcome::Continue,
+        };
+        match outcome {
+            Outcome::Quit => return Ok(()),
+            Outcome::ShowHelp => {
+                help = Some(HelpView::with_mouse(
+                    &config.keymap,
+                    filer.lang(),
+                    config.mouse,
+                ))
+            }
+            Outcome::Edit(path) => edit(terminal, filer, config, &path, page),
+            Outcome::Continue => {}
         }
     }
 }
@@ -137,7 +170,7 @@ fn edit(
     };
     let lang = filer.lang();
     let (file, program) = (path.display(), &editor[0]);
-    let result = suspend(terminal, || {
+    let result = suspend(terminal, config.mouse, || {
         // Shown while a GUI editor (e.g. notepad) keeps the terminal idle.
         println!(
             "{}",
@@ -168,15 +201,22 @@ fn edit(
 /// Leave the TUI (main screen, cooked mode), run `f`, and come back.
 fn suspend<T>(
     terminal: &mut DefaultTerminal,
+    mouse: bool,
     f: impl FnOnce() -> std::io::Result<T>,
 ) -> std::io::Result<T> {
     let mut out = std::io::stdout();
+    if mouse {
+        set_mouse(false);
+    }
     let _ = terminal::disable_raw_mode();
     let _ = execute!(out, terminal::LeaveAlternateScreen, cursor::Show);
     let _ = out.flush();
     let result = f();
     let _ = terminal::enable_raw_mode();
     let _ = execute!(out, terminal::EnterAlternateScreen, cursor::Hide);
+    if mouse {
+        set_mouse(true);
+    }
     let _ = terminal.clear();
     result
 }

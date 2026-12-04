@@ -215,6 +215,33 @@ picks the highlighted answer (for permanent deletion and conflicts that is
 the safe one) and `Esc` cancels. Text fields accept `Left`/`Right`,
 `Home`/`End`, `Backspace`/`Delete` and `Ctrl+u`.
 
+### Mouse
+
+The keyboard is the main way to use wfiler, but the mouse works too:
+
+| Mouse | Action |
+|-------|--------|
+| Click | Make that pane active and put the cursor on the item |
+| Double-click | Same as `Enter`: enter a directory, `..` goes up, a file opens with its app (after the same safety questions as the keyboard) |
+| Right-click | Mark / unmark the item |
+| Wheel | Move the cursor in the pane under the pointer |
+| Click in a dialog | Pick that answer (`[y] Yes`, `Enter: OK`, ...); clicks elsewhere do nothing |
+| Click outside the help | Close the help |
+
+While wfiler takes the mouse, the terminal no longer selects text with a
+plain drag. Hold `Shift` while dragging to select text (Windows Terminal,
+GNOME Terminal, Konsole, xterm and most others; iTerm2 uses `Option`). To
+leave the mouse to the terminal altogether, set `mouse = false` in the config
+file.
+
+キーボード操作が基本ですが、マウスも使えます。クリックでペインと項目を選択、
+ダブルクリックで `Enter` と同じ動作（フォルダに入る、`..` で上の階層へ、
+ファイルはキー操作と同じ安全確認を経て関連付けアプリで開く）、右クリックで
+マーク、ホイールでポインタの下のペインを移動、ダイアログは答えをクリックして
+選べます（それ以外の場所のクリックは無視）。マウスを使っている間は、端末で
+文字列を選択するときに `Shift` を押しながらドラッグしてください。
+設定ファイルで `mouse = false` にすると、マウスは端末に任せます（従来どおり）。
+
 ### Language
 
 Explanations on screen (the help screen, dialogs, status messages, the sort
@@ -247,6 +274,7 @@ language = "ja"      # en | ja | auto (default: the OS language)
 show_hidden = false
 delete_to_trash = true   # false: "d" deletes for good
 editor = "code --wait"   # default: $VISUAL, $EDITOR, then the OS default
+mouse = true             # false: leave the mouse to the terminal (plain-drag text selection)
 
 [sort]
 by = "time"          # name | ext | size | time
@@ -274,14 +302,17 @@ crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
                  filter matching, sorting, size / time columns, key notation and keymap config,
-                 messages in English and Japanese (lang.rs)
+                 messages in English and Japanese (lang.rs), double-click
+                 detection (mouse.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
 
 The core crate has no terminal dependency, so another front end (for
 example a GUI) can reuse it: translate input into `KeyChord`s, look them up
-in a `Keymap`, and pass the resulting `Action`s to `Filer::apply`.
+in a `Keymap`, and pass the resulting `Action`s to `Filer::apply`. Mouse
+input goes to `Filer::click`, `Filer::click_mark` and `Filer::scroll`; a
+double click is `Filer::click` followed by `Action::Open`.
 
 ## License
 

@@ -97,6 +97,47 @@ fn fixed(lang: Lang, keys: &[&str], en: &str, ja: &str) -> HelpEntry {
     }
 }
 
+/// What the mouse does (when it is turned on).
+pub fn mouse_section(lang: Lang) -> HelpSection {
+    let l = lang;
+    HelpSection {
+        title: l.pick("Mouse", "マウス").into(),
+        entries: vec![
+            fixed(
+                l,
+                &["Click"],
+                "Select the pane and the item",
+                "ペインと項目を選ぶ",
+            ),
+            fixed(
+                l,
+                &["Double-click"],
+                "Open (same as Enter; .. goes up)",
+                "開く（Enter と同じ。.. で上の階層へ）",
+            ),
+            fixed(l, &["Right-click"], "Mark / unmark", "マークする / 外す"),
+            fixed(
+                l,
+                &["Wheel"],
+                "Move in the pane under the pointer",
+                "ポインタの下のペインでカーソル移動",
+            ),
+            fixed(
+                l,
+                &["Click"],
+                "Dialog: pick that answer / outside this help: close it",
+                "ダイアログ: その答えを選ぶ / このヘルプの外側: 閉じる",
+            ),
+            fixed(
+                l,
+                &["Shift+drag"],
+                "Select text (in most terminals)",
+                "文字列の選択（多くの端末で）",
+            ),
+        ],
+    }
+}
+
 /// Build the help sections from the keymap in effect.
 pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
     let mut out: Vec<HelpSection> = GROUPS
@@ -229,8 +270,19 @@ pub struct HelpView {
 
 impl HelpView {
     pub fn new(keymap: &Keymap, lang: Lang) -> Self {
+        Self::with_mouse(keymap, lang, false)
+    }
+
+    /// Like [`HelpView::new`], with a section on the mouse when `mouse`
+    /// is on.
+    pub fn with_mouse(keymap: &Keymap, lang: Lang, mouse: bool) -> Self {
+        let mut all = sections(keymap, lang);
+        if mouse {
+            // Before the per-mode sections (search line, dialogs, ...).
+            all.insert(GROUPS.len(), mouse_section(lang));
+        }
         let mut lines = Vec::new();
-        for (i, section) in sections(keymap, lang).into_iter().enumerate() {
+        for (i, section) in all.into_iter().enumerate() {
             if i > 0 {
                 lines.push(HelpLine::Blank);
             }
@@ -385,6 +437,20 @@ mod tests {
                 assert_eq!(j.keys, e.keys);
             }
         }
+    }
+
+    #[test]
+    fn mouse_section_only_when_on() {
+        let km = Keymap::from_preset(Preset::Fd);
+        let has_mouse = |v: &HelpView| {
+            v.lines()
+                .iter()
+                .any(|l| *l == HelpLine::Heading("Mouse".into()))
+        };
+        assert!(!has_mouse(&HelpView::new(&km, Lang::En)));
+        assert!(has_mouse(&HelpView::with_mouse(&km, Lang::En, true)));
+        let (en, ja) = (mouse_section(Lang::En), mouse_section(Lang::Ja));
+        assert_eq!(en.entries.len(), ja.entries.len());
     }
 
     #[test]
