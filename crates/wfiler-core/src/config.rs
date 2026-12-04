@@ -6,6 +6,7 @@
 //! show_hidden = false
 //! delete_to_trash = true # false: "delete" removes files for good
 //! editor = "code --wait" # default: $VISUAL, $EDITOR, then the OS default
+//! mouse = true           # false: leave the mouse to the terminal (text selection)
 //!
 //! [sort]                 # how panes are sorted at start
 //! by = "time"            # name | ext | size | time
@@ -52,6 +53,9 @@ pub struct Config {
     pub language: Option<Lang>,
     /// Detail columns after the name, in screen order.
     pub columns: Vec<Column>,
+    /// Whether the front end takes mouse input (click, double click,
+    /// wheel). Off leaves the mouse to the terminal, e.g. for selecting text.
+    pub mouse: bool,
 }
 
 impl Default for Config {
@@ -65,6 +69,7 @@ impl Default for Config {
             sort: SortOrder::default(),
             language: None,
             columns: Column::DEFAULT.to_vec(),
+            mouse: true,
         }
     }
 }
@@ -77,6 +82,7 @@ struct RawConfig {
     show_hidden: Option<bool>,
     delete_to_trash: Option<bool>,
     editor: Option<OneOrMany>,
+    mouse: Option<bool>,
     #[serde(default)]
     open: RawOpen,
     #[serde(default)]
@@ -203,6 +209,7 @@ impl Config {
             sort,
             language,
             columns,
+            mouse: raw.mouse.unwrap_or(true),
         })
     }
 
@@ -225,6 +232,21 @@ mod tests {
         assert!(cfg.delete_to_trash);
         let cfg = Config::from_toml("delete_to_trash = false").unwrap();
         assert!(!cfg.delete_to_trash);
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let src = include_str!("../../../docs/config.example.toml");
+        let cfg = Config::from_toml(src).unwrap();
+        assert!(cfg.mouse);
+    }
+
+    #[test]
+    fn mouse_is_on_unless_turned_off() {
+        assert!(Config::default().mouse);
+        assert!(Config::from_toml("").unwrap().mouse);
+        assert!(!Config::from_toml("mouse = false").unwrap().mouse);
+        assert!(Config::from_toml("mouse = \"no\"").is_err());
     }
 
     #[test]

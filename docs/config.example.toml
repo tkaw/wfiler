@@ -30,6 +30,15 @@ delete_to_trash = true
 # editor = '"C:\Program Files\Notepad++\notepad++.exe" -multiInst -notabbar'
 # editor = ["code", "--wait"]
 
+# Mouse: click to select, double-click to open (same as Enter, with the same
+# safety questions), right-click to mark, wheel to move, click dialog answers.
+# While on, select text in the terminal with Shift+drag. Set to false to leave
+# the mouse to the terminal (plain-drag selection, wheel as the terminal does).
+# マウス操作（クリックで選択、ダブルクリックで開く、右クリックでマーク、
+# ホイールで移動）。オンの間、端末の文字列選択は Shift+ドラッグで行います。
+# false にするとマウスは端末に任せます。
+mouse = true
+
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
 #

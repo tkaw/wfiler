@@ -9,18 +9,53 @@ use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
 use wfiler_core::columns::{self, human_size};
 use wfiler_core::{
-    tr, Action, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, Lang,
-    LineInput, Progress, Prompt, PromptKind, Side, Text,
+    tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap,
+    Lang, LineInput, Progress, Prompt, PromptKind, Side, Text,
 };
 
-/// Draw the whole screen. Returns the number of list rows per pane, which the
-/// caller uses as the page size.
+/// Where things were drawn, so mouse clicks can be matched to them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HitMap {
+    /// Rows of the file list in each pane; also the page size.
+    pub rows: usize,
+    /// Each pane: its whole box and the list inside it.
+    pub panes: Vec<(Side, Rect, Rect)>,
+    /// The help box, while it is shown.
+    pub help: Option<Rect>,
+    /// The dialog box and its clickable answers, while one is shown.
+    pub dialog: Option<Rect>,
+    pub buttons: Vec<(Rect, Choice)>,
+}
+
+impl HitMap {
+    /// The pane at `pos`, and the list row there (0 = top visible row)
+    /// when `pos` is on the list.
+    pub fn pane_at(&self, pos: Position) -> Option<(Side, Option<usize>)> {
+        self.panes
+            .iter()
+            .find(|(_, area, _)| area.contains(pos))
+            .map(|(side, _, list)| {
+                let row = list.contains(pos).then(|| (pos.y - list.y) as usize);
+                (*side, row)
+            })
+    }
+
+    pub fn button_at(&self, pos: Position) -> Option<Choice> {
+        self.buttons
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, c)| *c)
+    }
+}
+
+/// Draw the whole screen. Returns where things went (see [`HitMap`]);
+/// its `rows` is the page size.
 pub fn draw(
     frame: &mut Frame,
     filer: &mut Filer,
     keymap: &Keymap,
     help: Option<&mut HelpView>,
-) -> usize {
+) -> HitMap {
     let lang = filer.lang();
     let progress = filer.job_progress();
     let progress_h = if progress.is_some() { 2 } else { 0 };
@@ -34,10 +69,15 @@ pub fn draw(
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(main);
 
     let rows = main.height.saturating_sub(2) as usize;
+    let mut hits = HitMap {
+        rows,
+        ..HitMap::default()
+    };
     let active = filer.active();
     for (side, area) in [(Side::Left, left), (Side::Right, right)] {
         filer.pane_mut(side).scroll_into_view(rows);
-        draw_pane(frame, filer, side, side == active, area);
+        let list = draw_pane(frame, filer, side, side == active, area);
+        hits.panes.push((side, area, list));
     }
     if let Some(p) = &progress {
         draw_progress(frame, p, keymap, progress_area, lang);
@@ -47,16 +87,19 @@ pub fn draw(
         None => draw_status(frame, filer, keymap, status),
     }
     if let Some(help) = help {
-        draw_help(frame, help, main, lang);
+        hits.help = Some(draw_help(frame, help, main, lang));
     }
     if let Some(dialog) = filer.dialog() {
-        draw_dialog(frame, dialog, frame.area(), lang);
+        let (rect, buttons) = draw_dialog(frame, dialog, frame.area(), lang);
+        hits.dialog = Some(rect);
+        hits.buttons = buttons;
     }
-    rows
+    hits
 }
 
 /// The key list in a large centered box over the panes.
-fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) {
+/// Returns the box drawn.
+fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) -> Rect {
     let keys_w = help.keys_width().max(8);
     let desc_w = help
         .lines()
@@ -124,10 +167,17 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) {
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+    rect
 }
 
 /// A centered box with the dialog's title, body and options (or text field).
-fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect, lang: Lang) {
+/// Returns the box and where each answer was drawn.
+fn draw_dialog(
+    frame: &mut Frame,
+    dialog: &Dialog,
+    area: Rect,
+    lang: Lang,
+) -> (Rect, Vec<(Rect, Choice)>) {
     let accent = if dialog.danger {
         Color::Red
     } else {
@@ -135,31 +185,37 @@ fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect, lang: Lang) {
     };
     let mut lines: Vec<Line> = dialog.lines.iter().map(|l| Line::raw(l.clone())).collect();
     let input = dialog.input();
+    // The last line holds the answers: (text, choice) pairs, two spaces apart.
+    let mut answers: Vec<(Span, Choice)> = Vec::new();
     if input.is_some() {
-        lines.push(Line::raw(""));
-        lines.push(Line::styled(
-            lang.pick("Enter: OK   Esc: cancel", "Enter: 決定   Esc: キャンセル"),
-            Style::new().fg(Color::DarkGray),
+        let hint = Style::new().fg(Color::DarkGray);
+        answers.push((
+            Span::styled(lang.pick("Enter: OK", "Enter: 決定"), hint),
+            Choice::Yes,
+        ));
+        answers.push((
+            Span::styled(lang.pick(" Esc: cancel", " Esc: キャンセル"), hint),
+            Choice::Cancel,
         ));
     } else {
         let default = dialog.default_choice();
-        let spans: Vec<Span> = dialog
-            .options()
-            .iter()
-            .flat_map(|o| {
-                let mut style = Style::new().fg(accent);
-                if o.choice == default {
-                    style = style.add_modifier(Modifier::REVERSED);
-                }
-                [
-                    Span::styled(format!("[{}] {}", o.key, o.label(lang)), style),
-                    Span::raw("  "),
-                ]
-            })
-            .collect();
-        lines.push(Line::raw(""));
-        lines.push(Line::from(spans));
+        for o in dialog.options() {
+            let mut style = Style::new().fg(accent);
+            if o.choice == default {
+                style = style.add_modifier(Modifier::REVERSED);
+            }
+            answers.push((
+                Span::styled(format!("[{}] {}", o.key, o.label(lang)), style),
+                o.choice,
+            ));
+        }
     }
+    let spans: Vec<Span> = answers
+        .iter()
+        .flat_map(|(s, _)| [s.clone(), Span::raw("  ")])
+        .collect();
+    lines.push(Line::raw(""));
+    lines.push(Line::from(spans));
 
     let content_w = lines
         .iter()
@@ -199,7 +255,21 @@ fn draw_dialog(frame: &mut Frame, dialog: &Dialog, area: Rect, lang: Lang) {
         body.y += 1;
         body.height = body.height.saturating_sub(1);
     }
+    let answers_y = body.y + lines.len() as u16 - 1;
     frame.render_widget(Paragraph::new(lines), body);
+
+    // Clickable areas of the answers, clipped to what is visible.
+    let mut buttons = Vec::new();
+    let mut x = body.x;
+    for (span, choice) in &answers {
+        let w = display_width(&span.content) as u16;
+        let r = Rect::new(x, answers_y, w, 1).intersection(body);
+        if !r.is_empty() {
+            buttons.push((r, *choice));
+        }
+        x = x.saturating_add(w + 2);
+    }
+    (rect, buttons)
 }
 
 /// A one-line text field that scrolls horizontally to keep the cursor visible.
@@ -224,7 +294,8 @@ fn draw_input(frame: &mut Frame, input: &LineInput, area: Rect) {
     frame.set_cursor_position(Position::new(x, area.y));
 }
 
-fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: Rect) {
+/// Returns the area of the list inside the box.
+fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: Rect) -> Rect {
     let pane = filer.pane(side);
     let border = if focused {
         Style::new().fg(Color::Cyan)
@@ -288,6 +359,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
+    inner
 }
 
 fn entry_style(e: &Entry) -> Style {

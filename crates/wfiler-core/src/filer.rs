@@ -436,6 +436,57 @@ impl Filer {
         }
     }
 
+    /// Mouse: a press on `side`'s list at `row` (0 = the top visible row;
+    /// `None` = on the pane but not on its list, e.g. the border). Makes
+    /// the pane active and, on an entry, puts the cursor there. Returns
+    /// whether it hit an entry.
+    ///
+    /// Ignored while a dialog is open. An open search or filter line is
+    /// finished first, as if Enter was pressed.
+    pub fn click(&mut self, side: Side, row: Option<usize>) -> bool {
+        if self.dialog.is_some() {
+            return false;
+        }
+        if self.prompt.is_some() {
+            self.prompt_accept();
+        }
+        self.active = side;
+        let pane = self.pane_mut(side);
+        match row
+            .map(|r| pane.offset() + r)
+            .filter(|&i| i < pane.entries().len())
+        {
+            Some(i) => {
+                pane.set_cursor(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Mouse: like [`Filer::click`], then mark or unmark the entry (the
+    /// cursor stays on it).
+    pub fn click_mark(&mut self, side: Side, row: Option<usize>) -> bool {
+        if !self.click(side, row) {
+            return false;
+        }
+        let pane = self.pane_mut(side);
+        let at = pane.cursor();
+        pane.toggle_mark();
+        pane.set_cursor(at);
+        true
+    }
+
+    /// Mouse wheel: move the cursor of `side` by `delta` rows without
+    /// changing the active pane. Ignored while a dialog or the search /
+    /// filter line is open.
+    pub fn scroll(&mut self, side: Side, delta: isize) {
+        if self.dialog.is_some() || self.prompt.is_some() {
+            return;
+        }
+        self.pane_mut(side).move_cursor(delta);
+    }
+
     /// Jump to the next / previous match of the last search.
     fn search_again(&mut self, forward: bool) {
         let Some(m) = self.last_search.clone() else {
@@ -1614,5 +1665,77 @@ mod tests {
         assert_eq!(f.active_pane().shown_count(), 3);
         f.apply(Action::Parent, 10);
         assert_eq!(f.active_pane().filter(), None);
+    }
+
+    #[test]
+    fn mouse_click_selects_marks_and_scrolls() {
+        let (_a, _b, mut f) = setup();
+        let row_of = |f: &Filer, name: &str| {
+            f.active_pane()
+                .entries()
+                .iter()
+                .position(|e| e.name == name)
+                .unwrap()
+        };
+        let one = row_of(&f, "one.txt");
+        // A click on the other pane's border only activates it.
+        assert!(!f.click(Side::Right, None));
+        assert_eq!(f.active(), Side::Right);
+        // Below the last entry: active, cursor unchanged.
+        assert!(!f.click(Side::Left, Some(99)));
+        assert_eq!(f.active(), Side::Left);
+        assert!(f.click(Side::Left, Some(one)));
+        assert_eq!(f.active_pane().current().unwrap().name, "one.txt");
+
+        assert!(f.click_mark(Side::Left, Some(one)));
+        assert_eq!(f.active_pane().current().unwrap().name, "one.txt");
+        assert_eq!(f.active_pane().marked_count(), 1);
+        f.click_mark(Side::Left, Some(one));
+        assert_eq!(f.active_pane().marked_count(), 0);
+
+        // The wheel moves the cursor of the pane under the pointer only.
+        f.scroll(Side::Left, 1);
+        assert_eq!(f.active_pane().current().unwrap().name, "two.txt");
+        f.scroll(Side::Left, -99);
+        assert_eq!(f.active_pane().cursor(), 0);
+        f.scroll(Side::Right, 3);
+        assert_eq!(f.active(), Side::Left);
+
+        // With a dialog open, clicks do nothing.
+        f.apply(Action::MakeDir, 10);
+        assert!(!f.click(Side::Right, Some(0)));
+        assert_eq!(f.active(), Side::Left);
+        f.choose(Choice::Cancel);
+
+        // An open search line is finished first.
+        f.apply(Action::Search, 10);
+        assert!(f.click(Side::Right, Some(0)));
+        assert!(f.prompt().is_none());
+        assert_eq!(f.active(), Side::Right);
+    }
+
+    #[test]
+    fn mouse_open_goes_through_safety_checks() {
+        let (a, _b, mut f) = setup();
+        f.set_opener(record_open);
+        fs::write(a.path().join("setup.exe"), "MZ").unwrap();
+        f.apply(Action::Refresh, 10);
+        // What a double click does: select, then Open.
+        let i = |f: &Filer, n: &str| f.active_pane().entries().iter().position(|e| e.name == n);
+        let row = i(&f, "setup.exe");
+        f.click(Side::Left, row);
+        f.apply(Action::Open, 10);
+        assert!(f.dialog().is_some(), "asks before running a program");
+        f.choose(Choice::No);
+        assert!(opened().is_empty());
+        // `..` goes up.
+        let dir = i(&f, "dir");
+        f.click(Side::Left, dir);
+        f.apply(Action::Open, 10);
+        assert!(f.active_pane().cwd().ends_with("dir"));
+        let up = i(&f, "..");
+        f.click(Side::Left, up);
+        f.apply(Action::Open, 10);
+        assert_eq!(f.active_pane().current().unwrap().name, "dir");
     }
 }
