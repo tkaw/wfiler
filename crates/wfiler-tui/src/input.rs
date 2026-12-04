@@ -1,7 +1,7 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Key, KeyChord};
+use wfiler_core::{Choice, Filer, Key, KeyChord};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -35,6 +35,54 @@ pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     ))
 }
 
+/// Handle a key while a dialog is open. Dialog keys are fixed: Enter picks
+/// the default answer (or submits text), Esc cancels, and a letter picks the
+/// option shown with it.
+pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) {
+    let Some(dialog) = filer.dialog() else {
+        return;
+    };
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = ev.modifiers.contains(KeyModifiers::ALT);
+    match ev.code {
+        KeyCode::Esc => return filer.choose(Choice::Cancel),
+        KeyCode::Char('c' | 'g') if ctrl => return filer.choose(Choice::Cancel),
+        KeyCode::Enter => {
+            let choice = dialog.default_choice();
+            return filer.choose(choice);
+        }
+        _ => {}
+    }
+    if dialog.input().is_none() {
+        if let KeyCode::Char(c) = ev.code {
+            if let Some(choice) = dialog.choice_for_key(c).filter(|_| !ctrl && !alt) {
+                filer.choose(choice);
+            }
+        }
+        return;
+    }
+    let Some(input) = filer.dialog_input_mut() else {
+        return;
+    };
+    match ev.code {
+        KeyCode::Char('a') if ctrl => input.home(),
+        KeyCode::Char('e') if ctrl => input.end(),
+        KeyCode::Char('u') if ctrl => input.clear_to_start(),
+        KeyCode::Char('b') if ctrl => input.left(),
+        KeyCode::Char('f') if ctrl => input.right(),
+        KeyCode::Char('h') if ctrl => input.backspace(),
+        KeyCode::Char('d') if ctrl => input.delete(),
+        KeyCode::Char(c) if !ctrl && !alt => input.insert(c),
+        KeyCode::Backspace => input.backspace(),
+        KeyCode::Delete => input.delete(),
+        KeyCode::Left => input.left(),
+        KeyCode::Right => input.right(),
+        KeyCode::Home => input.home(),
+        KeyCode::End => input.end(),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -47,5 +95,45 @@ mod tests {
         assert_eq!(to_chord(ev), Some("Ctrl+q".parse().unwrap()));
         let ev = KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT);
         assert_eq!(to_chord(ev), Some("BackTab".parse().unwrap()));
+    }
+
+    fn press(f: &mut Filer, code: KeyCode) {
+        dialog_key(f, KeyEvent::new(code, KeyModifiers::NONE));
+    }
+
+    #[test]
+    fn dialog_keys_edit_and_submit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        f.apply(wfiler_core::Action::MakeDir, 10);
+        for c in "new dir".chars() {
+            press(&mut f, KeyCode::Char(c));
+        }
+        press(&mut f, KeyCode::Backspace);
+        press(&mut f, KeyCode::Enter);
+        assert!(f.dialog().is_none());
+        assert!(tmp.path().join("new di").is_dir());
+
+        f.apply(wfiler_core::Action::MakeDir, 10);
+        press(&mut f, KeyCode::Char('x'));
+        press(&mut f, KeyCode::Esc);
+        assert!(f.dialog().is_none());
+        assert!(!tmp.path().join("x").exists());
+    }
+
+    #[test]
+    fn dialog_letters_pick_options() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("f"), "").unwrap();
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        f.apply(wfiler_core::Action::CursorBottom, 10);
+        f.apply(wfiler_core::Action::DeletePermanently, 10);
+        press(&mut f, KeyCode::Char('q')); // not an option: stays open
+        assert!(f.dialog().is_some());
+        press(&mut f, KeyCode::Enter); // default is No for permanent delete
+        assert!(tmp.path().join("f").exists());
+        f.apply(wfiler_core::Action::DeletePermanently, 10);
+        press(&mut f, KeyCode::Char('y'));
+        assert!(!tmp.path().join("f").exists());
     }
 }

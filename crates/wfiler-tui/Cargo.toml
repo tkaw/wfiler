@@ -16,3 +16,6 @@ wfiler-core.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 ratatui.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

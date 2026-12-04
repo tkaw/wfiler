@@ -1,0 +1,251 @@
+//! Questions the core asks the user, independent of how they are shown.
+//!
+//! When [`crate::Filer::dialog`] returns `Some`, the front end shows it and
+//! sends back either a [`Choice`] (via [`crate::Filer::choose`]) or, for a
+//! text prompt, edits the [`LineInput`] and then submits it.
+
+/// What the user can answer to a question dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Yes,
+    No,
+    /// Overwrite this and every later conflict of the same operation.
+    YesToAll,
+    /// Skip this and every later conflict of the same operation.
+    NoToAll,
+    Cancel,
+}
+
+/// One button of a dialog: the key that picks it and its label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DialogOption {
+    pub key: char,
+    pub label: &'static str,
+    pub choice: Choice,
+}
+
+const fn opt(key: char, label: &'static str, choice: Choice) -> DialogOption {
+    DialogOption { key, label, choice }
+}
+
+const CONFIRM: &[DialogOption] = &[opt('y', "Yes", Choice::Yes), opt('n', "No", Choice::No)];
+
+const CONFLICT: &[DialogOption] = &[
+    opt('o', "Overwrite", Choice::Yes),
+    opt('s', "Skip", Choice::No),
+    opt('a', "Overwrite all", Choice::YesToAll),
+    opt('k', "Skip all", Choice::NoToAll),
+    opt('c', "Cancel", Choice::Cancel),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DialogKind {
+    /// A yes / no question, e.g. "Delete 3 items?".
+    Confirm,
+    /// The destination already exists.
+    Conflict,
+    /// A line of text, e.g. a new name.
+    Input(LineInput),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Dialog {
+    pub title: String,
+    /// Body lines (file names, sizes, ...).
+    pub lines: Vec<String>,
+    pub kind: DialogKind,
+    /// Whether this is about something that cannot be undone; front ends
+    /// may show it in a warning color.
+    pub danger: bool,
+}
+
+impl Dialog {
+    pub fn confirm(title: impl Into<String>, lines: Vec<String>, danger: bool) -> Self {
+        Dialog {
+            title: title.into(),
+            lines,
+            kind: DialogKind::Confirm,
+            danger,
+        }
+    }
+
+    pub fn conflict(title: impl Into<String>, lines: Vec<String>) -> Self {
+        Dialog {
+            title: title.into(),
+            lines,
+            kind: DialogKind::Conflict,
+            danger: true,
+        }
+    }
+
+    pub fn text_input(title: impl Into<String>, input: LineInput) -> Self {
+        Dialog {
+            title: title.into(),
+            lines: Vec::new(),
+            kind: DialogKind::Input(input),
+            danger: false,
+        }
+    }
+
+    /// The buttons of a question dialog. Empty for text input, which is
+    /// answered by submitting (Enter) or cancelling (Esc).
+    pub fn options(&self) -> &'static [DialogOption] {
+        match self.kind {
+            DialogKind::Confirm => CONFIRM,
+            DialogKind::Conflict => CONFLICT,
+            DialogKind::Input(_) => &[],
+        }
+    }
+
+    /// The answer when the user just presses Enter. Destructive questions
+    /// default to the safe answer.
+    pub fn default_choice(&self) -> Choice {
+        match self.kind {
+            DialogKind::Confirm if self.danger => Choice::No,
+            DialogKind::Confirm => Choice::Yes,
+            DialogKind::Conflict => Choice::No,
+            DialogKind::Input(_) => Choice::Yes,
+        }
+    }
+
+    /// The choice bound to `key`, if any (case-insensitive).
+    pub fn choice_for_key(&self, key: char) -> Option<Choice> {
+        let key = key.to_ascii_lowercase();
+        self.options()
+            .iter()
+            .find(|o| o.key == key)
+            .map(|o| o.choice)
+    }
+
+    pub fn input(&self) -> Option<&LineInput> {
+        match &self.kind {
+            DialogKind::Input(i) => Some(i),
+            _ => None,
+        }
+    }
+
+    pub fn input_mut(&mut self) -> Option<&mut LineInput> {
+        match &mut self.kind {
+            DialogKind::Input(i) => Some(i),
+            _ => None,
+        }
+    }
+}
+
+/// A single-line text field with a cursor (counted in characters).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineInput {
+    chars: Vec<char>,
+    cursor: usize,
+}
+
+impl LineInput {
+    pub fn new(text: &str) -> Self {
+        let chars: Vec<char> = text.chars().collect();
+        let cursor = chars.len();
+        LineInput { chars, cursor }
+    }
+
+    /// Text with the cursor placed before the extension, so that typing
+    /// replaces the stem ("report|.txt"). Hidden dot-files keep the cursor
+    /// at the end.
+    pub fn for_file_name(name: &str, is_dir: bool) -> Self {
+        let mut input = LineInput::new(name);
+        if !is_dir {
+            if let Some(dot) = name.rfind('.').filter(|&i| i > 0) {
+                input.cursor = name[..dot].chars().count();
+            }
+        }
+        input
+    }
+
+    pub fn text(&self) -> String {
+        self.chars.iter().collect()
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn insert(&mut self, c: char) {
+        self.chars.insert(self.cursor, c);
+        self.cursor += 1;
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor > 0 {
+            self.cursor -= 1;
+            self.chars.remove(self.cursor);
+        }
+    }
+
+    pub fn delete(&mut self) {
+        if self.cursor < self.chars.len() {
+            self.chars.remove(self.cursor);
+        }
+    }
+
+    pub fn left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.chars.len());
+    }
+
+    pub fn home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn end(&mut self) {
+        self.cursor = self.chars.len();
+    }
+
+    /// Delete everything before the cursor (Ctrl+U in shells).
+    pub fn clear_to_start(&mut self) {
+        self.chars.drain(..self.cursor);
+        self.cursor = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_editing() {
+        let mut i = LineInput::new("ab");
+        i.left();
+        i.insert('X');
+        assert_eq!(i.text(), "aXb");
+        i.backspace();
+        i.delete();
+        assert_eq!(i.text(), "a");
+        i.home();
+        i.insert('日');
+        i.end();
+        i.insert('本');
+        assert_eq!(i.text(), "日a本");
+        i.left();
+        i.clear_to_start();
+        assert_eq!((i.text().as_str(), i.cursor()), ("本", 0));
+    }
+
+    #[test]
+    fn cursor_before_extension() {
+        assert_eq!(LineInput::for_file_name("report.txt", false).cursor(), 6);
+        assert_eq!(LineInput::for_file_name(".bashrc", false).cursor(), 7);
+        assert_eq!(LineInput::for_file_name("v1.2", true).cursor(), 4);
+        assert_eq!(LineInput::for_file_name("日本.md", false).cursor(), 2);
+    }
+
+    #[test]
+    fn dangerous_confirm_defaults_to_no() {
+        let d = Dialog::confirm("Delete?", vec![], true);
+        assert_eq!(d.default_choice(), Choice::No);
+        assert_eq!(d.choice_for_key('Y'), Some(Choice::Yes));
+        assert_eq!(d.choice_for_key('x'), None);
+        let c = Dialog::conflict("Exists", vec![]);
+        assert_eq!(c.choice_for_key('a'), Some(Choice::YesToAll));
+    }
+}

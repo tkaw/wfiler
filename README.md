@@ -2,8 +2,8 @@
 
 Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows and Ubuntu.
 
-> Status: early development. Browsing both panes works; file operations
-> (copy / move / delete / rename / mkdir) are bound but not implemented yet.
+> Status: early development. Browsing, copy / move / delete (to the trash) /
+> rename / make directory work. Long operations block the UI for now.
 
 ## Build and run
 
@@ -32,11 +32,23 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `a` | Mark all / clear marks |
 | `.` | Show / hide hidden files |
 | `Ctrl+r`, `F5` | Refresh |
-| `c` / `m` / `d` | Copy / move / delete *(not implemented yet)* |
-| `r` / `k` | Rename / make directory *(not implemented yet)* |
+| `c` / `m` | Copy / move the marked files (or the one under the cursor) to the other pane |
+| `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
+| `D`, `Shift+Delete` | Delete permanently, after confirmation |
+| `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
 | `q` | Quit |
 
 A `vim` preset (hjkl movement) is also built in.
+
+### Dialogs
+
+Deleting always asks first. When a copy or move would overwrite an
+existing file, wfiler asks: `o` overwrite, `s` skip, `a` overwrite all,
+`k` skip all, `c` cancel. Overwriting a directory merges its contents; a file
+never replaces a directory or the other way round. In any dialog `Enter`
+picks the highlighted answer (for permanent deletion and conflicts that is
+the safe one) and `Esc` cancels. Text fields accept `Left`/`Right`,
+`Home`/`End`, `Backspace`/`Delete` and `Ctrl+u`.
 
 ## Configuration
 
@@ -47,6 +59,7 @@ on Windows. Pick a preset and override any action:
 ```toml
 preset = "fd"        # or "vim"
 show_hidden = false
+delete_to_trash = true   # false: "d" deletes for good
 
 [keys]
 quit = ["q", "Ctrl+q"]
@@ -61,7 +74,8 @@ notation and every option.
 ```
 crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
-                 marks, actions, key notation and keymap config
+                 marks, actions, file operations, dialogs, key notation
+                 and keymap config
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

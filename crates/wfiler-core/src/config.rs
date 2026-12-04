@@ -3,6 +3,7 @@
 //! ```toml
 //! preset = "fd"          # or "vim"
 //! show_hidden = false
+//! delete_to_trash = true # false: "delete" removes files for good
 //!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
@@ -21,6 +22,7 @@ use crate::keymap::{KeyChord, Keymap, Preset};
 pub struct Config {
     pub keymap: Keymap,
     pub show_hidden: bool,
+    pub delete_to_trash: bool,
 }
 
 impl Default for Config {
@@ -28,6 +30,7 @@ impl Default for Config {
         Config {
             keymap: Keymap::from_preset(Preset::default()),
             show_hidden: false,
+            delete_to_trash: true,
         }
     }
 }
@@ -37,6 +40,7 @@ impl Default for Config {
 struct RawConfig {
     preset: Option<String>,
     show_hidden: Option<bool>,
+    delete_to_trash: Option<bool>,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -72,6 +76,7 @@ impl Config {
         Ok(Config {
             keymap,
             show_hidden: raw.show_hidden.unwrap_or(false),
+            delete_to_trash: raw.delete_to_trash.unwrap_or(true),
         })
     }
 }
@@ -85,6 +90,9 @@ mod tests {
         let cfg = Config::from_toml("").unwrap();
         assert_eq!(cfg.keymap.get(&"c".parse().unwrap()), Some(Action::Copy));
         assert!(!cfg.show_hidden);
+        assert!(cfg.delete_to_trash);
+        let cfg = Config::from_toml("delete_to_trash = false").unwrap();
+        assert!(!cfg.delete_to_trash);
     }
 
     #[test]

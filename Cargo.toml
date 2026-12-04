@@ -17,6 +17,7 @@ ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 toml = "1"
+trash = "5"
 
 [profile.release]
 lto = true

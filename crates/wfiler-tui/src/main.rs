@@ -47,6 +47,7 @@ fn main() -> Result<()> {
     let right = dirs.get(1).cloned().unwrap_or_else(|| left.clone());
     let mut filer = Filer::new(&left, &right, config.show_hidden)
         .with_context(|| format!("cannot open {} / {}", left.display(), right.display()))?;
+    filer.set_delete_to_trash(config.delete_to_trash);
     if let Some(err) = config_error {
         filer.set_status(err);
     }
@@ -67,6 +68,10 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
         match event::read()? {
             // Windows reports key releases too; act on presses only.
             Event::Key(key) if key.kind != KeyEventKind::Release => {
+                if filer.dialog().is_some() {
+                    input::dialog_key(filer, key);
+                    continue;
+                }
                 let Some(chord) = input::to_chord(key) else {
                     continue;
                 };
