@@ -7,6 +7,7 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
 > quickly, and each pane can be sorted by name, extension, size or time.
+> The list shows each file's size and modification time.
 > Messages, dialogs and the help screen are in English or Japanese.
 
 ## Build and run
@@ -98,6 +99,39 @@ How names match, for both:
 While typing, the line editing keys of dialogs work (`Left`/`Right`,
 `Home`/`End`, `Backspace`/`Delete`, `Ctrl+u`), and every letter goes into
 the text, so letters bound to commands never fire by accident.
+
+### Size and time columns
+
+Each row shows the name, then the size and the modification time:
+
+```
+ フォルダ/                     <DIR> 12/04 21:25
+ memo.txt                          5 2020/06/15
+ 報告書.txt                     2.0K 2020/06/15
+```
+
+- Sizes are in bytes up to 1023, then `K`, `M`, `G`, `T` (1024-based, one
+  decimal below 10: `1.5K`, `20M`). Directories show `<DIR>`, symbolic
+  links to files `<LNK>`.
+- Times are local. This year's show month, day and time (`12/04 21:25`);
+  older (and future-year) ones show the date (`2020/06/15`).
+- Japanese and other full-width names take two columns per character, and
+  the columns stay in line.
+- When a pane is too narrow, columns are dropped from the right, last
+  listed first (by default the time goes, then the size), so the name always
+  keeps at least 16 columns.
+
+Choose the columns and their order in the config file:
+
+```toml
+[view]
+columns = ["size", "time"]   # default; ["time"], ["time", "size"] or [] also work
+```
+
+一覧には名前の右にサイズと更新日時が出ます。今年の日時は「月/日 時:分」、
+それより前は「年/月/日」です。全角の名前でも列はそろいます。画面が狭いときは
+右側の列（既定では日時、次にサイズ）から省いて名前を優先します。表示する列と
+順番は設定ファイルの `[view] columns` で選べます。
 
 ### Sorting
 
@@ -219,6 +253,9 @@ by = "time"          # name | ext | size | time
 order = "desc"       # asc | desc (default: asc for name / ext, desc for size / time)
 dirs_first = true
 
+[view]
+columns = ["size", "time"]   # detail columns after the name
+
 [open]
 confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # replaces the built-in list
 
@@ -236,7 +273,7 @@ notation and every option.
 crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
-                 filter matching, sorting, key notation and keymap config,
+                 filter matching, sorting, size / time columns, key notation and keymap config,
                  messages in English and Japanese (lang.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary

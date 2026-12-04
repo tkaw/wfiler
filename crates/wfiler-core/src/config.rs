@@ -13,6 +13,10 @@
 //!                        #   desc = largest / newest first for size / time)
 //! dirs_first = true
 //!
+//! [view]
+//! columns = ["size", "time"]  # detail columns after the name, in order;
+//!                        #   narrow panes drop them from the end
+//!
 //! [open]                 # checks before opening a file with its app
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
@@ -28,6 +32,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 use crate::action::Action;
+use crate::columns::Column;
 use crate::keymap::{KeyChord, Keymap, Preset};
 use crate::lang::Lang;
 use crate::safety::OpenPolicy;
@@ -45,6 +50,8 @@ pub struct Config {
     pub sort: SortOrder,
     /// The language of messages; `None` follows the OS (see [`Config::lang`]).
     pub language: Option<Lang>,
+    /// Detail columns after the name, in screen order.
+    pub columns: Vec<Column>,
 }
 
 impl Default for Config {
@@ -57,6 +64,7 @@ impl Default for Config {
             open_policy: OpenPolicy::default(),
             sort: SortOrder::default(),
             language: None,
+            columns: Column::DEFAULT.to_vec(),
         }
     }
 }
@@ -73,6 +81,8 @@ struct RawConfig {
     open: RawOpen,
     #[serde(default)]
     sort: RawSort,
+    #[serde(default)]
+    view: RawView,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -109,6 +119,29 @@ impl RawSort {
             descending,
             dirs_first: self.dirs_first.unwrap_or(true),
         })
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawView {
+    columns: Option<Vec<String>>,
+}
+
+impl RawView {
+    fn columns(self) -> Result<Vec<Column>, String> {
+        let Some(names) = self.columns else {
+            return Ok(Column::DEFAULT.to_vec());
+        };
+        let mut out: Vec<Column> = Vec::new();
+        for n in names {
+            let c: Column = n.parse()?;
+            if out.contains(&c) {
+                return Err(format!("column {n:?} is listed twice"));
+            }
+            out.push(c);
+        }
+        Ok(out)
     }
 }
 
@@ -155,6 +188,7 @@ impl Config {
             open_policy.confirm_executable_bit = on;
         }
         let sort = raw.sort.resolve()?;
+        let columns = raw.view.columns()?;
         let language = match raw.language.as_deref() {
             None => None,
             Some(l) if l.eq_ignore_ascii_case("auto") => None,
@@ -168,6 +202,7 @@ impl Config {
             open_policy,
             sort,
             language,
+            columns,
         })
     }
 
@@ -240,6 +275,21 @@ mod tests {
         assert!(Config::from_toml("[sort]\nby = \"colour\"").is_err());
         assert!(Config::from_toml("[sort]\norder = \"up\"").is_err());
         assert!(Config::from_toml("[sort]\nreverse = true").is_err());
+    }
+
+    #[test]
+    fn view_columns() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!(cfg.columns, [Column::Size, Column::Time]);
+        let cfg = Config::from_toml("[view]\ncolumns = [\"time\", \"size\"]").unwrap();
+        assert_eq!(cfg.columns, [Column::Time, Column::Size]);
+        let cfg = Config::from_toml("[view]\ncolumns = [\"time\"]").unwrap();
+        assert_eq!(cfg.columns, [Column::Time]);
+        let cfg = Config::from_toml("[view]\ncolumns = []").unwrap();
+        assert!(cfg.columns.is_empty());
+        assert!(Config::from_toml("[view]\ncolumns = [\"owner\"]").is_err());
+        assert!(Config::from_toml("[view]\ncolumns = [\"size\", \"size\"]").is_err());
+        assert!(Config::from_toml("[view]\nheader = true").is_err());
     }
 
     #[test]

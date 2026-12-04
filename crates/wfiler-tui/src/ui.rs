@@ -7,9 +7,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
+use wfiler_core::columns::{self, human_size};
 use wfiler_core::{
-    tr, Action, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, Lang, LineInput,
-    Progress, Prompt, PromptKind, Side, Text,
+    tr, Action, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap, Lang,
+    LineInput, Progress, Prompt, PromptKind, Side, Text,
 };
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
@@ -262,6 +263,8 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
     frame.render_widget(block, area);
 
     let width = inner.width as usize;
+    let cols = columns::fit(filer.columns(), width);
+    let clock = Clock::now();
     let lines: Vec<Line> = pane
         .entries()
         .iter()
@@ -278,7 +281,10 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
             } else if i == pane.cursor() {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
-            Line::styled(format_row(e, pane.is_marked(e), width), style)
+            Line::styled(
+                format_row(e, pane.is_marked(e), &cols, &clock, width),
+                style,
+            )
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -295,44 +301,23 @@ fn entry_style(e: &Entry) -> Style {
     }
 }
 
-/// `*name/            12.3K` padded to exactly `width` columns.
-fn format_row(e: &Entry, marked: bool, width: usize) -> String {
+/// `*name/        12.3K 12/04 21:05`, padded to exactly `width` columns.
+/// `columns` must already fit (see [`columns::fit`]).
+fn format_row(e: &Entry, marked: bool, columns: &[Column], clock: &Clock, width: usize) -> String {
     let mark = if marked { '*' } else { ' ' };
     let mut name = e.name.clone();
     if e.is_dir_like() && e.kind != EntryKind::Parent {
         name.push(std::path::MAIN_SEPARATOR);
     }
-    let size = match e.kind {
-        EntryKind::Parent => String::new(),
-        EntryKind::Dir => "<DIR>".into(),
-        EntryKind::Symlink if e.points_to_dir => "<DIR>".into(),
-        EntryKind::Symlink => "<LNK>".into(),
-        _ => human_size(e.size),
-    };
-    let size_w = 7;
-    let name_w = width.saturating_sub(1 + 1 + size_w);
+    let name_w = width.saturating_sub(1 + columns::columns_width(columns));
     let name = truncate(&name, name_w);
     let pad = name_w.saturating_sub(display_width(&name));
-    let row = format!("{mark}{name}{} {size:>size_w$}", " ".repeat(pad));
+    let mut row = format!("{mark}{name}{}", " ".repeat(pad));
+    for c in columns {
+        row.push(' ');
+        row.push_str(&c.cell(e, clock));
+    }
     truncate(&row, width)
-}
-
-fn human_size(n: u64) -> String {
-    const UNITS: [&str; 5] = ["K", "M", "G", "T", "P"];
-    if n < 1024 {
-        return n.to_string();
-    }
-    let mut v = n as f64 / 1024.0;
-    let mut unit = 0;
-    while v >= 1024.0 && unit < UNITS.len() - 1 {
-        v /= 1024.0;
-        unit += 1;
-    }
-    if v < 10.0 {
-        format!("{v:.1}{}", UNITS[unit])
-    } else {
-        format!("{v:.0}{}", UNITS[unit])
-    }
 }
 
 /// Terminal columns of a character: two for CJK and other wide
@@ -567,14 +552,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes() {
-        assert_eq!(human_size(0), "0");
-        assert_eq!(human_size(1023), "1023");
-        assert_eq!(human_size(1536), "1.5K");
-        assert_eq!(human_size(20 * 1024 * 1024), "20M");
-    }
-
-    #[test]
     fn truncation_respects_wide_chars() {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abcdef", 4), "abc~");
@@ -793,5 +770,100 @@ mod help_tests {
         assert!(s.contains(" キー一覧 "));
         assert!(s.contains("カーソルを下へ"));
         right_border_aligned(&buf, " キー一覧 ");
+    }
+
+    #[test]
+    fn size_and_time_columns_line_up() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Noon UTC on 2020-06-15: the 15th or 16th in any time zone.
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_592_222_400);
+        for (n, len) in [("報告書.txt", 2048), ("memo.txt", 5), ("ｶﾅ半角.txt", 0)] {
+            let f = std::fs::File::create(tmp.path().join(n)).unwrap();
+            f.set_len(len).unwrap();
+            f.set_modified(t).unwrap();
+        }
+        std::fs::create_dir(tmp.path().join("フォルダ")).unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        let render = |filer: &mut Filer, w: u16| {
+            let mut term = Terminal::new(TestBackend::new(w, 10)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{}", screen(&term));
+            }
+            term.backend().buffer().clone()
+        };
+        // The cell where `text` starts on row y, if it is there.
+        let find = |buf: &ratatui::buffer::Buffer, y: u16, text: &str| -> Option<u16> {
+            let n = text.chars().count() as u16;
+            (0..buf.area.width.saturating_sub(n)).find(|&x| {
+                text.chars()
+                    .enumerate()
+                    .all(|(i, c)| buf[(x + i as u16, y)].symbol() == c.to_string())
+            })
+        };
+        let file_rows = |buf: &ratatui::buffer::Buffer| -> Vec<u16> {
+            (0..buf.area.height)
+                .filter(|&y| find(buf, y, ".txt").is_some())
+                .collect()
+        };
+
+        // Wide enough: size and time, in the same cells on every row.
+        let buf = render(&mut filer, 100);
+        let rows = file_rows(&buf);
+        assert_eq!(rows.len(), 3);
+        let date_x: Vec<_> = rows.iter().map(|&y| find(&buf, y, "2020/06/1")).collect();
+        assert!(date_x[0].is_some(), "{}", row_text(&buf, rows[0]));
+        assert!(date_x.iter().all(|x| *x == date_x[0]), "{date_x:?}");
+        let size_x: Vec<_> = rows
+            .iter()
+            .map(|&y| {
+                let line = row_text(&buf, y);
+                let size = ["2.0K", "5", "0"]
+                    .into_iter()
+                    .find(|s| line.contains(&format!(" {s} 2020")))
+                    .unwrap();
+                find(&buf, y, &format!("{size} 2020")).map(|x| x + size.len() as u16)
+            })
+            .collect();
+        assert!(
+            size_x.iter().all(|x| *x == size_x[0]),
+            "sizes right-aligned"
+        );
+        let dir_row = (0..buf.area.height)
+            .find(|&y| find(&buf, y, "<DIR>").is_some())
+            .unwrap();
+        assert!(row_text(&buf, dir_row).contains("フォルダ"));
+
+        // Narrower: the time goes first, the size stays.
+        let buf = render(&mut filer, 60);
+        for y in file_rows(&buf) {
+            assert!(find(&buf, y, "2020").is_none());
+        }
+        assert!(file_rows(&buf)
+            .iter()
+            .any(|&y| row_text(&buf, y).contains("報告書.txt             2.0K")));
+
+        // Very narrow: only names.
+        let buf = render(&mut filer, 36);
+        for y in file_rows(&buf) {
+            let line = row_text(&buf, y);
+            assert!(!line.contains("2020") && !line.contains("2.0K"), "{line}");
+        }
+
+        // Configured columns, in the configured order.
+        filer.set_columns(vec![Column::Time]);
+        let buf = render(&mut filer, 100);
+        let line = row_text(&buf, file_rows(&buf)[0]);
+        assert!(
+            line.contains("2020/06/1") && !line.contains("2.0K"),
+            "{line}"
+        );
+        filer.set_columns(vec![]);
+        let buf = render(&mut filer, 100);
+        assert!(find(&buf, file_rows(&buf)[0], "2020").is_none());
     }
 }
