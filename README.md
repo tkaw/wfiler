@@ -86,7 +86,10 @@ How names match, for both:
   `カナ`), and so are composed and decomposed characters, so a `が` in a
   file name that came from macOS matches the `が` you type.
 - When case is ignored, hiragana and katakana are the same too
-  (`ふぁいる` finds `ファイル.txt`).
+  (`ふぁいる` finds `ファイル.txt`), and so are small and large kana, the way
+  lower and upper case are: `く`, `ク`, `ｸ` and the small `ㇰ` (Katakana
+  Phonetic Extensions, used for Ainu) all find each other, as do `っ`/`つ`,
+  `ゃ`/`や`, `ヵ`/`か` and `ㇷ゚`/`プ`.
 - Japanese typed through an IME works: the text is matched once it is
   committed.
 

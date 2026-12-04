@@ -12,7 +12,9 @@
 //!   `ｶﾅ` = `カナ`), and so are composed and decomposed characters (a `が`
 //!   from macOS, stored as `か` + `゛`, matches a typed `が`);
 //! - when case is ignored, hiragana and katakana are the same too
-//!   (`ふぁいる` matches `ファイル`).
+//!   (`ふぁいる` matches `ファイル`), and so are small and large kana, the
+//!   way lower and upper case are (`く`, `ク`, `ｸ` and the small `ㇰ` all
+//!   find each other; `ㇷ゚` finds `プ`).
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -65,19 +67,56 @@ impl Matcher {
     }
 }
 
-/// Lower-case (unless `case_sensitive`) and fold katakana to hiragana.
+/// Unless `case_sensitive`: lower-case, fold katakana to hiragana and
+/// small kana to large ones. `s` is already NFKC, so half-width kana have
+/// become full-width.
 fn fold(s: &str, case_sensitive: bool) -> Vec<char> {
     if case_sensitive {
         return s.chars().collect();
     }
-    s.chars()
+    let folded: String = s
+        .chars()
         .flat_map(char::to_lowercase)
-        .map(|c| match c {
-            // ァ..ヶ → ぁ..ゖ
-            '\u{30A1}'..='\u{30F6}' => char::from_u32(c as u32 - 0x60).unwrap_or(c),
-            _ => c,
-        })
-        .collect()
+        .map(|c| large_kana(hiragana(c)))
+        .collect();
+    // A small kana with a separate sound mark (ㇷ + ゜) now reads ふ + ゜:
+    // compose it so it equals ぷ.
+    folded.nfc().collect()
+}
+
+/// Katakana → hiragana (ァ..ヶ → ぁ..ゖ, ヽヾ → ゝゞ, the small katakana
+/// of the Katakana Phonetic Extensions and Small Kana Extension → the
+/// large hiragana). Anything else is returned as is.
+fn hiragana(c: char) -> char {
+    match c {
+        '\u{30A1}'..='\u{30F6}' | '\u{30FD}'..='\u{30FE}' => {
+            char::from_u32(c as u32 - 0x60).unwrap_or(c)
+        }
+        // Katakana Phonetic Extensions: ㇰ ㇱ ㇲ ㇳ ㇴ ㇵ ㇶ ㇷ ㇸ ㇹ ㇺ ㇻ ㇼ ㇽ ㇾ ㇿ
+        '\u{31F0}'..='\u{31FF}' => [
+            'く', 'し', 'す', 'と', 'ぬ', 'は', 'ひ', 'ふ', 'へ', 'ほ', 'む', 'ら', 'り', 'る',
+            'れ', 'ろ',
+        ][(c as u32 - 0x31F0) as usize],
+        // Small Kana Extension and Kana Extended-A.
+        '\u{1B132}' | '\u{1B155}' => 'こ',
+        '\u{1B150}' | '\u{1B164}' => 'ゐ',
+        '\u{1B151}' | '\u{1B165}' => 'ゑ',
+        '\u{1B152}' | '\u{1B166}' => 'を',
+        '\u{1B167}' => 'ん',
+        _ => c,
+    }
+}
+
+/// Small hiragana → large (ぁ → あ, っ → つ, ゕ → か, ...).
+fn large_kana(c: char) -> char {
+    match c {
+        'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ' | 'ゎ' => {
+            char::from_u32(c as u32 + 1).unwrap_or(c)
+        }
+        'ゕ' => 'か',
+        'ゖ' => 'け',
+        _ => c,
+    }
 }
 
 fn contains(hay: &[char], needle: &[char]) -> bool {
@@ -201,5 +240,62 @@ mod tests {
         assert!(m("ファイル", "ふぁいる.txt"));
         // An upper-case letter makes the search exact.
         assert!(!m("Aファイル", "aふぁいる"));
+    }
+
+    #[test]
+    fn small_kana_match_large_ones() {
+        // Katakana Phonetic Extensions (Ainu): ㇰ = small ク.
+        for q in ["ㇰ", "ク", "く", "ｸ"] {
+            assert!(m(q, "ㇰ.txt"), "{q}");
+            assert!(m(q, "ク.txt"), "{q}");
+        }
+        for (small, large) in [
+            ("ㇱ", "シ"),
+            ("ㇲ", "ス"),
+            ("ㇳ", "ト"),
+            ("ㇴ", "ヌ"),
+            ("ㇵ", "ハ"),
+            ("ㇶ", "ヒ"),
+            ("ㇷ", "フ"),
+            ("ㇸ", "ヘ"),
+            ("ㇹ", "ホ"),
+            ("ㇺ", "ム"),
+            ("ㇻ", "ラ"),
+            ("ㇼ", "リ"),
+            ("ㇽ", "ル"),
+            ("ㇾ", "レ"),
+            ("ㇿ", "ロ"),
+            ("ぁ", "あ"),
+            ("ァ", "ア"),
+            ("ｧ", "あ"),
+            ("っ", "つ"),
+            ("ッ", "ツ"),
+            ("ｯ", "つ"),
+            ("ゃ", "や"),
+            ("ュ", "ゆ"),
+            ("ょ", "ヨ"),
+            ("ゎ", "わ"),
+            ("ヮ", "ワ"),
+            ("ヵ", "か"),
+            ("ゖ", "ケ"),
+            ("ヽ", "ゝ"),
+            ("\u{1B155}", "コ"),
+            ("\u{1B132}", "こ"),
+            ("\u{1B167}", "ん"),
+            ("\u{1B164}", "ヰ"),
+            ("\u{1B166}", "を"),
+        ] {
+            assert!(m(small, large), "{small} -> {large}");
+            assert!(m(large, small), "{large} -> {small}");
+        }
+        // A small kana with a separate sound mark equals the composed one.
+        assert!(m("ㇷ゚", "プ.txt"));
+        assert!(m("ぷ", "ㇷ゚.txt"));
+        assert!(!m("ぷ", "ㇷ.txt"));
+        // Wildcards count a small kana as one character.
+        assert!(m("?.txt", "ㇰ.txt"));
+        // Exact search (an upper-case letter in the query) keeps them apart.
+        assert!(!m("Aㇰ", "Aク"));
+        assert!(m("Aㇰ", "Aㇰ"));
     }
 }
