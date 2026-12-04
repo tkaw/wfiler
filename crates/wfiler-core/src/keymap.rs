@@ -212,6 +212,7 @@ impl Preset {
                 ("Shift+Delete", DeletePermanently),
                 ("r", Rename),
                 ("k", MakeDir),
+                ("Esc", CancelJob),
                 ("q", Quit),
             ],
             Preset::Vim => &[
@@ -246,6 +247,7 @@ impl Preset {
                 ("Shift+Delete", DeletePermanently),
                 ("r", Rename),
                 ("K", MakeDir),
+                ("Esc", CancelJob),
                 ("q", Quit),
             ],
         }

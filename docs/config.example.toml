@@ -29,3 +29,4 @@ delete_to_trash = true
 # delete = ["d", "Delete", "F8"]
 # delete_permanently = ["D", "Shift+Delete"]
 # rename = ["r", "F2"]
+# cancel_job = ["Esc", "Ctrl+c"]

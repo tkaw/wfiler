@@ -4,15 +4,21 @@ use ratatui::layout::Position;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
-use wfiler_core::{Action, Dialog, Entry, EntryKind, Filer, Keymap, LineInput, Side};
+use wfiler_core::{Action, Dialog, Entry, EntryKind, Filer, Keymap, LineInput, Progress, Side};
 
 /// Draw the whole screen. Returns the number of list rows per pane, which the
 /// caller uses as the page size.
 pub fn draw(frame: &mut Frame, filer: &mut Filer, keymap: &Keymap) -> usize {
-    let [main, status] =
-        Layout::vertical([Constraint::Min(3), Constraint::Length(1)]).areas(frame.area());
+    let progress = filer.job_progress();
+    let progress_h = if progress.is_some() { 2 } else { 0 };
+    let [main, progress_area, status] = Layout::vertical([
+        Constraint::Min(3),
+        Constraint::Length(progress_h),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
     let [left, right] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(main);
 
@@ -21,6 +27,9 @@ pub fn draw(frame: &mut Frame, filer: &mut Filer, keymap: &Keymap) -> usize {
     for (side, area) in [(Side::Left, left), (Side::Right, right)] {
         filer.pane_mut(side).scroll_into_view(rows);
         draw_pane(frame, filer, side, side == active, area);
+    }
+    if let Some(p) = &progress {
+        draw_progress(frame, p, keymap, progress_area);
     }
     draw_status(frame, filer, keymap, status);
     if let Some(dialog) = filer.dialog() {
@@ -258,6 +267,97 @@ fn truncate(s: &str, max: usize) -> String {
     out
 }
 
+/// Two rows: a bar with counts, then the current file and the cancel key.
+fn draw_progress(frame: &mut Frame, p: &Progress, keymap: &Keymap, area: Rect) {
+    let [bar, info] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+    frame.render_widget(
+        Gauge::default()
+            .ratio(p.fraction())
+            .label(progress_label(p))
+            .use_unicode(true)
+            .gauge_style(Style::new().fg(Color::Cyan).bg(Color::Black)),
+        bar,
+    );
+
+    let state = if p.cancelling {
+        "Cancelling"
+    } else if p.waiting {
+        "Waiting for answer"
+    } else {
+        p.kind.present()
+    };
+    let hint = match keymap.keys_for(Action::CancelJob).first() {
+        Some(k) if !p.cancelling => format!(" {k}:cancel "),
+        _ => String::new(),
+    };
+    let current = p
+        .current
+        .as_ref()
+        .map(|c| c.display().to_string())
+        .unwrap_or_default();
+    let width = info.width as usize;
+    let head = format!(" {state}: ");
+    let room = width.saturating_sub(display_width(&head) + display_width(&hint));
+    let current = truncate_start(&current, room);
+    let pad = room.saturating_sub(display_width(&current));
+    let line = Line::from(vec![
+        Span::styled(head, Style::new().fg(Color::Cyan)),
+        Span::raw(current),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(hint, Style::new().fg(Color::DarkGray)),
+    ]);
+    frame.render_widget(Paragraph::new(line), info);
+}
+
+/// "42%  12/340 files  1.2G/4.5G  35M/s"
+fn progress_label(p: &Progress) -> String {
+    if p.scanning {
+        return format!(
+            "Counting... {} files  {}",
+            p.files_total,
+            human_size(p.bytes_total)
+        );
+    }
+    let mut s = format!(
+        "{:.0}%  {}/{} files",
+        p.fraction() * 100.0,
+        p.files_done.min(p.files_total),
+        p.files_total
+    );
+    if p.bytes_total > 0 {
+        s.push_str(&format!(
+            "  {}/{}",
+            human_size(p.bytes_done.min(p.bytes_total)),
+            human_size(p.bytes_total)
+        ));
+    }
+    if let Some(rate) = p.bytes_per_sec() {
+        s.push_str(&format!("  {}/s", human_size(rate as u64)));
+    }
+    s
+}
+
+/// Keep the end of `s` (the file name) when it is too long: "~ir/file.txt".
+fn truncate_start(s: &str, max: usize) -> String {
+    if display_width(s) <= max {
+        return s.to_string();
+    }
+    if max == 0 {
+        return String::new();
+    }
+    let mut kept: Vec<char> = Vec::new();
+    let mut w = 0;
+    for c in s.chars().rev() {
+        let cw = char_width(c);
+        if w + cw + 1 > max {
+            break;
+        }
+        kept.push(c);
+        w += cw;
+    }
+    std::iter::once('~').chain(kept.into_iter().rev()).collect()
+}
+
 fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
     let line = match filer.status() {
         Some(msg) if filer.status_is_error() => {
@@ -308,5 +408,8 @@ mod tests {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abcdef", 4), "abc~");
         assert_eq!(display_width(&truncate("日本語ファイル", 6)), 5);
+        assert_eq!(truncate_start("abcdef", 4), "~def");
+        assert_eq!(truncate_start("abc", 4), "abc");
+        assert_eq!(display_width(&truncate_start("ファイル", 5)), 5);
     }
 }

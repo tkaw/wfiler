@@ -1,7 +1,7 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Choice, Filer, Key, KeyChord};
+use wfiler_core::{Choice, Filer, Key, KeyChord, Outcome};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -38,9 +38,9 @@ pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
 /// Handle a key while a dialog is open. Dialog keys are fixed: Enter picks
 /// the default answer (or submits text), Esc cancels, and a letter picks the
 /// option shown with it.
-pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) {
+pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
     let Some(dialog) = filer.dialog() else {
-        return;
+        return Outcome::Continue;
     };
     let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
     let alt = ev.modifiers.contains(KeyModifiers::ALT);
@@ -56,13 +56,13 @@ pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) {
     if dialog.input().is_none() {
         if let KeyCode::Char(c) = ev.code {
             if let Some(choice) = dialog.choice_for_key(c).filter(|_| !ctrl && !alt) {
-                filer.choose(choice);
+                return filer.choose(choice);
             }
         }
-        return;
+        return Outcome::Continue;
     }
     let Some(input) = filer.dialog_input_mut() else {
-        return;
+        return Outcome::Continue;
     };
     match ev.code {
         KeyCode::Char('a') if ctrl => input.home(),
@@ -81,6 +81,7 @@ pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) {
         KeyCode::End => input.end(),
         _ => {}
     }
+    Outcome::Continue
 }
 
 #[cfg(test)]
@@ -99,6 +100,7 @@ mod tests {
 
     fn press(f: &mut Filer, code: KeyCode) {
         dialog_key(f, KeyEvent::new(code, KeyModifiers::NONE));
+        f.wait_for_job();
     }
 
     #[test]

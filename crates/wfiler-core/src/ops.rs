@@ -2,11 +2,49 @@
 //!
 //! These functions do not ask questions. The caller decides beforehand
 //! whether an existing destination may be overwritten (see
-//! [`crate::filer`] for the interactive flow).
+//! [`crate::job`] for the interactive flow).
+//!
+//! Long operations report progress to a [`Monitor`] and stop early, with an
+//! [`io::ErrorKind::Interrupted`] error, when it asks them to.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+
+/// Receives progress from long operations and tells them when to stop.
+pub trait Monitor {
+    /// A file (or symlink) is about to be processed.
+    fn begin(&mut self, _path: &Path) {}
+    /// `n` more bytes were written.
+    fn bytes(&mut self, _n: u64) {}
+    /// A file (or symlink) is finished. Directories are not counted.
+    fn file_done(&mut self) {}
+    /// Whether the operation should stop as soon as possible.
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+/// A monitor that ignores progress and never cancels.
+pub struct NoMonitor;
+
+impl Monitor for NoMonitor {}
+
+/// The error returned when a [`Monitor`] cancelled the operation.
+pub fn cancelled_error() -> io::Error {
+    err(io::ErrorKind::Interrupted, "cancelled")
+}
+
+fn check(m: &dyn Monitor) -> io::Result<()> {
+    if m.cancelled() {
+        Err(cancelled_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// Bytes copied per read / write; also how often cancellation is checked.
+const CHUNK: usize = 1024 * 1024;
 
 /// Copy or move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,10 +121,16 @@ fn is_within(inner: &Path, outer: &Path) -> bool {
 /// With `overwrite`, files and symlinks are replaced and directories are
 /// merged (their contents are copied over the existing directory). A file
 /// never replaces a directory or vice versa.
-pub fn transfer(kind: Transfer, src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
+pub fn transfer(
+    kind: Transfer,
+    src: &Path,
+    dst: &Path,
+    overwrite: bool,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
     match kind {
-        Transfer::Copy => copy(src, dst, overwrite),
-        Transfer::Move => move_path(src, dst, overwrite),
+        Transfer::Copy => copy_with(src, dst, overwrite, m),
+        Transfer::Move => move_with(src, dst, overwrite, m),
     }
 }
 
@@ -115,11 +159,21 @@ fn check_overwrite(src_meta: &fs::Metadata, dst: &Path, overwrite: bool) -> io::
 }
 
 pub fn copy(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
+    copy_with(src, dst, overwrite, &mut NoMonitor)
+}
+
+/// [`copy`] with progress and cancellation. A file interrupted half way is
+/// removed, so the destination never holds a truncated copy.
+pub fn copy_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
+    check(m)?;
     let meta = fs::symlink_metadata(src)?;
     check_overwrite(&meta, dst, overwrite)?;
     let ft = meta.file_type();
     if ft.is_symlink() {
-        copy_symlink(src, dst)
+        m.begin(src);
+        copy_symlink(src, dst)?;
+        m.file_done();
+        Ok(())
     } else if ft.is_dir() {
         match fs::create_dir(dst) {
             Ok(()) => {}
@@ -128,39 +182,71 @@ pub fn copy(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
         }
         for entry in fs::read_dir(src)? {
             let entry = entry?;
-            copy(&entry.path(), &dst.join(entry.file_name()), overwrite)?;
+            copy_with(&entry.path(), &dst.join(entry.file_name()), overwrite, m)?;
         }
         // Copy permissions last so a read-only directory can still be filled.
         let _ = fs::set_permissions(dst, meta.permissions());
         Ok(())
     } else {
-        copy_file(src, dst, &meta)
+        m.begin(src);
+        copy_file(src, dst, &meta, m)?;
+        m.file_done();
+        Ok(())
     }
 }
 
-fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata) -> io::Result<()> {
+fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata, m: &mut dyn Monitor) -> io::Result<()> {
     // Never write through a symlink that sits at the destination.
-    if fs::symlink_metadata(dst).is_ok_and(|m| m.file_type().is_symlink()) {
+    if fs::symlink_metadata(dst).is_ok_and(|d| d.file_type().is_symlink()) {
         fs::remove_file(dst)?;
     }
     // A read-only destination cannot be opened for writing (always on
-    // Windows); clear the flag first. fs::copy restores the source's.
-    if let Ok(m) = fs::metadata(dst) {
-        let mut perms = m.permissions();
+    // Windows); clear the flag first. The source's permissions are applied last.
+    if let Ok(d) = fs::metadata(dst) {
+        let mut perms = d.permissions();
         if perms.readonly() {
             #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             fs::set_permissions(dst, perms)?;
         }
     }
-    fs::copy(src, dst)?;
+    let mut from = fs::File::open(src)?;
+    let mut to = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(dst)?;
+    if let Err(e) = copy_data(&mut from, &mut to, m) {
+        drop(to);
+        let _ = fs::remove_file(dst);
+        return Err(e);
+    }
     // Keep the modification time, like `cp -p` and Explorer do.
     if let Ok(mtime) = meta.modified() {
-        if let Ok(f) = fs::OpenOptions::new().write(true).open(dst) {
-            let _ = f.set_modified(mtime);
-        }
+        let _ = to.set_modified(mtime);
     }
+    drop(to);
+    // Permissions last: a read-only copy could not have been written.
+    let _ = fs::set_permissions(dst, meta.permissions());
     Ok(())
+}
+
+/// Copy the contents in chunks, reporting bytes and checking for
+/// cancellation between chunks.
+fn copy_data(from: &mut fs::File, to: &mut fs::File, m: &mut dyn Monitor) -> io::Result<()> {
+    let mut buf = vec![0; CHUNK];
+    loop {
+        check(m)?;
+        let n = match from.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(&buf[..n])?;
+        m.bytes(n as u64);
+    }
+    to.flush()
 }
 
 fn copy_symlink(src: &Path, dst: &Path) -> io::Result<()> {
@@ -196,30 +282,55 @@ fn make_symlink(_src: &Path, _target: &Path, _dst: &Path) -> io::Result<()> {
 }
 
 pub fn move_path(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
+    move_with(src, dst, overwrite, &mut NoMonitor)
+}
+
+/// [`move_path`] with progress and cancellation. Between file systems,
+/// files are moved one by one (copy, then delete the source), so a
+/// cancelled move leaves each file either in the source or in the
+/// destination, never in both or neither.
+pub fn move_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
+    check(m)?;
     let meta = fs::symlink_metadata(src)?;
     check_overwrite(&meta, dst, overwrite)?;
     if meta.is_dir() && exists(dst) {
-        // Merge into the existing directory, then drop the emptied source.
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            move_path(&entry.path(), &dst.join(entry.file_name()), overwrite)?;
-        }
-        return fs::remove_dir(src);
+        return move_children(src, dst, overwrite, m);
     }
     if !meta.is_dir() && exists(dst) {
         // rename() replaces files on both platforms, but not read-only ones
         // on Windows, and must not follow a symlink; remove it explicitly.
         remove_one(dst)?;
     }
+    m.begin(src);
     match fs::rename(src, dst) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            m.file_done();
+            Ok(())
+        }
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             // Different file system or drive: copy, then delete the source.
-            copy(src, dst, overwrite)?;
-            remove_permanently(src)
+            if meta.is_dir() {
+                fs::create_dir(dst)?;
+                let r = move_children(src, dst, overwrite, m);
+                let _ = fs::set_permissions(dst, meta.permissions());
+                r
+            } else {
+                copy_with(src, dst, overwrite, m)?;
+                remove_one(src)
+            }
         }
         Err(e) => Err(e),
     }
+}
+
+/// Move every entry of directory `src` into the existing directory `dst`,
+/// then remove the emptied `src`.
+fn move_children(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        move_with(&entry.path(), &dst.join(entry.file_name()), overwrite, m)?;
+    }
+    fs::remove_dir(src)
 }
 
 /// Remove a single file or symlink, clearing the read-only flag if needed.
@@ -248,11 +359,33 @@ fn remove_one(path: &Path) -> io::Result<()> {
 /// Delete `path` for good. Directories are removed recursively; symlinks
 /// are removed, never followed.
 pub fn remove_permanently(path: &Path) -> io::Result<()> {
+    remove_with(path, &mut NoMonitor)
+}
+
+/// [`remove_permanently`] with progress and cancellation.
+pub fn remove_with(path: &Path, m: &mut dyn Monitor) -> io::Result<()> {
+    check(m)?;
     let meta = fs::symlink_metadata(path)?;
     if meta.is_dir() && !meta.file_type().is_symlink() {
-        fs::remove_dir_all(path)
+        for entry in fs::read_dir(path)? {
+            remove_with(&entry?.path(), m)?;
+        }
+        match fs::remove_dir(path) {
+            // A read-only directory cannot be removed on Windows.
+            Err(e) if meta.permissions().readonly() => {
+                let mut perms = meta.permissions();
+                #[allow(clippy::permissions_set_readonly_false)]
+                perms.set_readonly(false);
+                fs::set_permissions(path, perms).map_err(|_| e)?;
+                fs::remove_dir(path)
+            }
+            r => r,
+        }
     } else {
-        remove_one(path)
+        m.begin(path);
+        remove_one(path)?;
+        m.file_done();
+        Ok(())
     }
 }
 
@@ -260,6 +393,37 @@ pub fn remove_permanently(path: &Path) -> io::Result<()> {
 /// freedesktop.org trash on Linux).
 pub fn move_to_trash(paths: &[PathBuf]) -> io::Result<()> {
     trash::delete_all(paths).map_err(|e| io::Error::other(e.to_string()))
+}
+
+/// Number of files (everything but directories) and bytes of regular files
+/// under `path`, without following symlinks. Unreadable parts are skipped.
+/// Stops early, returning what was counted, when `m` is cancelled;
+/// `on_progress` is called with the running totals now and then.
+pub fn measure(path: &Path, m: &dyn Monitor, on_progress: &mut dyn FnMut(u64, u64)) -> (u64, u64) {
+    let mut totals = (0, 0);
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if m.cancelled() {
+            break;
+        }
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if meta.is_dir() {
+            if let Ok(rd) = fs::read_dir(&p) {
+                stack.extend(rd.flatten().map(|e| e.path()));
+            }
+        } else {
+            totals.0 += 1;
+            if meta.is_file() {
+                totals.1 += meta.len();
+            }
+            if totals.0 % 256 == 0 {
+                on_progress(totals.0, totals.1);
+            }
+        }
+    }
+    totals
 }
 
 /// Check a single name typed by the user (rename, make directory).
@@ -493,5 +657,76 @@ mod tests {
         assert!(tmp.path().join("new/deep").is_dir());
         assert!(make_dir(tmp.path(), "new").is_err());
         assert!(make_dir(tmp.path(), "../escape").is_err());
+    }
+
+    /// Counts progress and cancels after `stop_after` bytes.
+    #[derive(Default)]
+    struct Counter {
+        files: u64,
+        bytes: u64,
+        stop_after: Option<u64>,
+    }
+
+    impl Monitor for Counter {
+        fn bytes(&mut self, n: u64) {
+            self.bytes += n;
+        }
+        fn file_done(&mut self) {
+            self.files += 1;
+        }
+        fn cancelled(&self) -> bool {
+            self.stop_after.is_some_and(|n| self.bytes >= n)
+        }
+    }
+
+    #[test]
+    fn reports_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        tree(&src);
+        fs::write(src.join("d/big"), vec![7u8; CHUNK * 2 + 5]).unwrap();
+        let mut c = Counter::default();
+        copy_with(&src, &tmp.path().join("dst"), false, &mut c).unwrap();
+        assert_eq!(c.files, 4);
+        assert_eq!(c.bytes, (CHUNK * 2 + 5 + 3) as u64);
+        assert_eq!(
+            measure(&src, &NoMonitor, &mut |_, _| {}),
+            (c.files, c.bytes)
+        );
+        assert_eq!(
+            fs::read(tmp.path().join("dst/d/big")).unwrap().len(),
+            CHUNK * 2 + 5
+        );
+    }
+
+    #[test]
+    fn cancelled_copy_leaves_no_partial_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
+        fs::write(&a, vec![1u8; CHUNK * 3]).unwrap();
+        let mut c = Counter {
+            stop_after: Some(1),
+            ..Counter::default()
+        };
+        let e = copy_with(&a, &b, false, &mut c).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+        assert_eq!(c.bytes, CHUNK as u64, "stopped after the first chunk");
+        assert!(!exists(&b), "partial copy removed");
+        assert!(a.exists());
+    }
+
+    #[test]
+    fn cancelled_delete_and_move_stop_early() {
+        let tmp = tempfile::tempdir().unwrap();
+        tree(tmp.path());
+        let mut c = Counter {
+            stop_after: Some(0),
+            ..Counter::default()
+        };
+        assert!(remove_with(&tmp.path().join("d"), &mut c).is_err());
+        assert!(tmp.path().join("d/a.txt").exists());
+        let e = move_with(&tmp.path().join("d"), &tmp.path().join("e"), false, &mut c);
+        assert_eq!(e.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(tmp.path().join("d/a.txt").exists());
     }
 }

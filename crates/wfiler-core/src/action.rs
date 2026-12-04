@@ -31,6 +31,8 @@ pub enum Action {
     DeletePermanently,
     Rename,
     MakeDir,
+    /// Stop the copy, move or delete running in the background.
+    CancelJob,
     Quit,
 }
 
@@ -57,6 +59,7 @@ impl Action {
         (Action::DeletePermanently, "delete_permanently"),
         (Action::Rename, "rename"),
         (Action::MakeDir, "make_dir"),
+        (Action::CancelJob, "cancel_job"),
         (Action::Quit, "quit"),
     ];
 

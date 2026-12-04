@@ -1,12 +1,13 @@
-use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::action::Action;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::EntryKind;
-use crate::ops::{self, Transfer};
+use crate::job::{file_name, items, Event, Job, JobKind, Progress};
+use crate::ops;
 use crate::pane::Pane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,28 +38,22 @@ pub enum Outcome {
     Quit,
 }
 
-/// A copy or move in progress. Items are processed front to back; when the
-/// front item's destination exists and no policy is set, the job waits for
-/// the user's answer.
-#[derive(Debug)]
-struct Job {
-    kind: Transfer,
-    source: Side,
-    items: VecDeque<PathBuf>,
-    dest_dir: PathBuf,
-    /// `Some(true)`: overwrite all, `Some(false)`: skip all.
-    policy: Option<bool>,
-    done: usize,
-    skipped: usize,
-    errors: Vec<String>,
-}
-
 /// What a dialog's answer will act on.
 #[derive(Debug)]
 enum Pending {
-    Delete { paths: Vec<PathBuf>, to_trash: bool },
-    Transfer(Job),
-    Rename { path: PathBuf },
+    Delete {
+        paths: Vec<PathBuf>,
+        to_trash: bool,
+    },
+    /// The running job asks whether to overwrite.
+    Conflict,
+    /// "Stop the running job?"
+    CancelJob,
+    /// "Quit and stop the running job?"
+    Quit,
+    Rename {
+        path: PathBuf,
+    },
     MakeDir,
 }
 
@@ -73,6 +68,10 @@ pub struct Filer {
     dialog: Option<Dialog>,
     pending: Option<Pending>,
     delete_to_trash: bool,
+    /// The copy, move or delete running in the background, if any.
+    job: Option<Job>,
+    /// A question from the job not shown yet (another dialog was open).
+    ask: Option<(PathBuf, PathBuf)>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -95,6 +94,8 @@ impl Filer {
             dialog: None,
             pending: None,
             delete_to_trash: true,
+            job: None,
+            ask: None,
         })
     }
 
@@ -155,12 +156,103 @@ impl Filer {
         self.dialog.as_mut().and_then(Dialog::input_mut)
     }
 
+    /// Progress of the background job, if one is running.
+    pub fn job_progress(&self) -> Option<Progress> {
+        self.job.as_ref().map(Job::progress)
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Collect news from the background job: open a dialog when it has a
+    /// question, and report the result when it is done. Front ends call
+    /// this regularly (every redraw); it never blocks.
+    pub fn tick(&mut self) {
+        self.pump(None);
+    }
+
+    /// Block until the background job finishes or needs an answer. Mainly
+    /// for tests and scripted use.
+    pub fn wait_for_job(&mut self) {
+        while self.job.is_some() && self.dialog.is_none() {
+            self.pump(Some(Duration::from_millis(50)));
+        }
+    }
+
+    fn pump(&mut self, mut wait: Option<Duration>) {
+        while let Some(event) = self.job.as_ref().and_then(|j| j.poll(wait.take())) {
+            match event {
+                Event::Ask { src, dst } => self.ask = Some((src, dst)),
+                Event::Done(summary) => {
+                    let Some(job) = self.job.take() else {
+                        break;
+                    };
+                    let (msg, failed) = summary.message(job.kind, job.dest_dir.as_deref());
+                    drop(job);
+                    self.ask = None;
+                    if matches!(self.pending, Some(Pending::CancelJob | Pending::Conflict)) {
+                        self.dialog = None;
+                        self.pending = None;
+                    }
+                    let refresh = self.refresh_all();
+                    if failed {
+                        self.set_status(msg);
+                    } else if let Err(e) = refresh {
+                        self.set_status(format!("refresh: {e}"));
+                    } else {
+                        self.info(msg);
+                    }
+                }
+            }
+        }
+        if self.dialog.is_none() {
+            if let Some((src, dst)) = self.ask.take() {
+                let dest_dir = dst.parent().unwrap_or(&dst).to_path_buf();
+                self.dialog = Some(conflict_dialog(&src, &dst, &dest_dir));
+                self.pending = Some(Pending::Conflict);
+            }
+        }
+    }
+
     /// Run one action. `page` is the number of visible rows, used for paging.
     pub fn apply(&mut self, action: Action, page: usize) -> Outcome {
         if self.dialog.is_some() {
             return Outcome::Continue;
         }
         self.status = None;
+        if let Some(job) = &self.job {
+            match action {
+                Action::Quit => {
+                    let what = job.kind.present().to_lowercase();
+                    self.dialog = Some(Dialog::confirm(
+                        format!("Quit while {what}?"),
+                        vec!["The operation will be cancelled.".into()],
+                        true,
+                    ));
+                    self.pending = Some(Pending::Quit);
+                    return Outcome::Continue;
+                }
+                Action::CancelJob => {
+                    if !job.is_cancelling() {
+                        self.ask_cancel_job();
+                    }
+                    return Outcome::Continue;
+                }
+                Action::Copy
+                | Action::Move
+                | Action::Delete
+                | Action::DeletePermanently
+                | Action::Rename
+                | Action::MakeDir => {
+                    self.set_status(format!(
+                        "{action}: busy, wait for the current operation or cancel it"
+                    ));
+                    return Outcome::Continue;
+                }
+                _ => {}
+            }
+        }
         let page = page.max(1) as isize;
         let pane = self.active_pane_mut();
         let result: io::Result<()> = match action {
@@ -215,11 +307,11 @@ impl Filer {
             }
             Action::Refresh => self.panes.iter_mut().try_for_each(Pane::refresh),
             Action::Copy => {
-                self.start_transfer(Transfer::Copy);
+                self.start_transfer(JobKind::Copy);
                 Ok(())
             }
             Action::Move => {
-                self.start_transfer(Transfer::Move);
+                self.start_transfer(JobKind::Move);
                 Ok(())
             }
             Action::Delete => {
@@ -239,6 +331,8 @@ impl Filer {
                 self.pending = Some(Pending::MakeDir);
                 Ok(())
             }
+            // Nothing to cancel.
+            Action::CancelJob => Ok(()),
         };
         if let Err(e) = result {
             self.set_status(format!("{action}: {e}"));
@@ -248,34 +342,48 @@ impl Filer {
 
     /// Answer the open dialog. For an input dialog, [`Choice::Yes`] submits
     /// the text and anything else cancels.
-    pub fn choose(&mut self, choice: Choice) {
+    pub fn choose(&mut self, choice: Choice) -> Outcome {
+        let outcome = self.answer(choice);
+        // Show a question the job asked meanwhile, or the job's result.
+        self.tick();
+        outcome
+    }
+
+    fn answer(&mut self, choice: Choice) -> Outcome {
         let (Some(dialog), Some(pending)) = (self.dialog.take(), self.pending.take()) else {
             self.dialog = None;
             self.pending = None;
-            return;
+            return Outcome::Continue;
         };
         let text = dialog.input().map(LineInput::text);
         match pending {
             Pending::Delete { paths, to_trash } => {
                 if choice == Choice::Yes {
-                    self.delete(paths, to_trash);
+                    let kind = if to_trash {
+                        JobKind::Trash
+                    } else {
+                        JobKind::Delete
+                    };
+                    self.start_job(kind, paths, None);
                 }
             }
-            Pending::Transfer(mut job) => {
-                match choice {
-                    Choice::Yes => self.transfer_front(&mut job, true),
-                    Choice::No => {
-                        job.items.pop_front();
-                        job.skipped += 1;
-                    }
-                    Choice::YesToAll => job.policy = Some(true),
-                    Choice::NoToAll => job.policy = Some(false),
-                    Choice::Cancel => {
-                        job.skipped += job.items.len();
-                        job.items.clear();
-                    }
+            Pending::Conflict => {
+                if let Some(job) = &self.job {
+                    job.answer(choice);
                 }
-                self.run_job(job);
+            }
+            Pending::CancelJob => {
+                if choice == Choice::Yes {
+                    self.cancel_job();
+                }
+            }
+            Pending::Quit => {
+                if choice == Choice::Yes {
+                    // Dropping the job cancels it and waits for its thread.
+                    self.cancel_job();
+                    self.job = None;
+                    return Outcome::Quit;
+                }
             }
             Pending::Rename { path } => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
@@ -288,101 +396,60 @@ impl Filer {
                 }
             }
         }
+        Outcome::Continue
     }
 
-    fn start_transfer(&mut self, kind: Transfer) {
-        let items: VecDeque<PathBuf> = self.active_pane().targets().into();
+    fn ask_cancel_job(&mut self) {
+        let Some(job) = &self.job else {
+            return;
+        };
+        let what = job.kind.present().to_lowercase();
+        let note = match job.kind {
+            JobKind::Copy => "A file copied half way is removed.",
+            JobKind::Move => "Files moved so far stay in the destination.",
+            JobKind::Trash | JobKind::Delete => "Files deleted so far stay deleted.",
+        };
+        self.dialog = Some(Dialog::confirm(
+            format!("Stop {what}?"),
+            vec![note.into()],
+            false,
+        ));
+        self.pending = Some(Pending::CancelJob);
+    }
+
+    /// Request the running job to stop; it reports back through
+    /// [`Filer::tick`].
+    pub fn cancel_job(&mut self) {
+        if let Some(job) = &self.job {
+            job.cancel();
+        }
+        self.ask = None;
+    }
+
+    fn start_job(&mut self, kind: JobKind, paths: Vec<PathBuf>, dest_dir: Option<PathBuf>) {
+        // The targets are captured; clear the marks now so the pane shows
+        // that they were taken.
+        self.active_pane_mut().clear_marks();
+        self.job = Some(Job::start(kind, paths, dest_dir));
+        self.tick();
+    }
+
+    fn start_transfer(&mut self, kind: JobKind) {
+        let verb = match kind {
+            JobKind::Move => "move",
+            _ => "copy",
+        };
+        let items = self.active_pane().targets();
         if items.is_empty() {
-            self.set_status(format!("{}: nothing selected", kind.verb()));
+            self.set_status(format!("{verb}: nothing selected"));
             return;
         }
         let dest_dir = self.pane(self.active.other()).cwd().to_path_buf();
         if dest_dir == self.active_pane().cwd() {
-            self.set_status(format!(
-                "{}: both panes show the same directory",
-                kind.verb()
-            ));
+            self.set_status(format!("{verb}: both panes show the same directory"));
             return;
         }
-        self.run_job(Job {
-            kind,
-            source: self.active,
-            items,
-            dest_dir,
-            policy: None,
-            done: 0,
-            skipped: 0,
-            errors: Vec::new(),
-        });
-    }
-
-    /// Process items until one needs an answer, then finish the job.
-    fn run_job(&mut self, mut job: Job) {
-        while let Some(src) = job.items.front().cloned() {
-            let dst = match ops::destination(&src, &job.dest_dir) {
-                Ok(dst) => dst,
-                Err(e) => {
-                    job.errors.push(format!("{}: {e}", file_name(&src)));
-                    job.items.pop_front();
-                    continue;
-                }
-            };
-            if !ops::exists(&dst) {
-                self.transfer_front(&mut job, false);
-                continue;
-            }
-            match job.policy {
-                Some(true) => self.transfer_front(&mut job, true),
-                Some(false) => {
-                    job.items.pop_front();
-                    job.skipped += 1;
-                }
-                None => {
-                    self.dialog = Some(conflict_dialog(&src, &dst, &job.dest_dir));
-                    self.pending = Some(Pending::Transfer(job));
-                    return;
-                }
-            }
-        }
-        self.finish_job(job);
-    }
-
-    fn transfer_front(&mut self, job: &mut Job, overwrite: bool) {
-        let Some(src) = job.items.pop_front() else {
-            return;
-        };
-        let result = ops::destination(&src, &job.dest_dir)
-            .and_then(|dst| ops::transfer(job.kind, &src, &dst, overwrite));
-        match result {
-            Ok(()) => job.done += 1,
-            Err(e) => job.errors.push(format!("{}: {e}", file_name(&src))),
-        }
-    }
-
-    fn finish_job(&mut self, job: Job) {
-        self.pane_mut(job.source).clear_marks();
-        let refresh = self.refresh_all();
-        let mut msg = format!(
-            "{} {} to {}",
-            job.kind.past(),
-            items(job.done),
-            job.dest_dir.display()
-        );
-        if job.skipped > 0 {
-            msg.push_str(&format!(", {} skipped", job.skipped));
-        }
-        if let Some(first) = job.errors.first() {
-            let more = match job.errors.len() {
-                1 => String::new(),
-                n => format!(" (+{} more errors)", n - 1),
-            };
-            self.set_status(format!("{msg}; failed: {first}{more}"));
-        } else {
-            self.info(msg);
-            if let Err(e) = refresh {
-                self.set_status(format!("refresh: {e}"));
-            }
-        }
+        self.start_job(kind, items, Some(dest_dir));
     }
 
     fn refresh_all(&mut self) -> io::Result<()> {
@@ -415,48 +482,6 @@ impl Filer {
         }
         self.dialog = Some(Dialog::confirm(title, lines, !to_trash));
         self.pending = Some(Pending::Delete { paths, to_trash });
-    }
-
-    fn delete(&mut self, paths: Vec<PathBuf>, to_trash: bool) {
-        let (done, errors) = if to_trash {
-            match ops::move_to_trash(&paths) {
-                Ok(()) => (paths.len(), Vec::new()),
-                Err(e) => (0, vec![format!("{e}")]),
-            }
-        } else {
-            let mut done = 0;
-            let mut errors = Vec::new();
-            for p in &paths {
-                match ops::remove_permanently(p) {
-                    Ok(()) => done += 1,
-                    Err(e) => errors.push(format!("{}: {e}", file_name(p))),
-                }
-            }
-            (done, errors)
-        };
-        self.active_pane_mut().clear_marks();
-        let refresh = self.refresh_all();
-        let verb = if to_trash {
-            "Moved to trash:"
-        } else {
-            "Deleted"
-        };
-        match errors.first() {
-            Some(first) if to_trash => self.set_status(format!(
-                "trash failed: {first} (use delete_permanently to delete without the trash)"
-            )),
-            Some(first) => self.set_status(format!(
-                "Deleted {} of {}; failed: {first}",
-                done,
-                paths.len()
-            )),
-            None => {
-                self.info(format!("{verb} {}", items(done)));
-                if let Err(e) = refresh {
-                    self.set_status(format!("refresh: {e}"));
-                }
-            }
-        }
     }
 
     fn ask_rename(&mut self) {
@@ -507,20 +532,6 @@ impl Filer {
             }
             Err(e) => self.set_status(format!("make_dir: {e}")),
         }
-    }
-}
-
-fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
-}
-
-fn items(n: usize) -> String {
-    if n == 1 {
-        "1 item".into()
-    } else {
-        format!("{n} items")
     }
 }
 
@@ -624,6 +635,7 @@ mod tests {
         f.apply(Action::ToggleMark, 10);
         f.apply(Action::ToggleMark, 10); // one.txt
         f.apply(Action::Copy, 10);
+        f.wait_for_job();
         assert!(f.dialog().is_none());
         assert_eq!(names(&f, Side::Right), ["dir", "one.txt"]);
         assert_eq!(
@@ -640,6 +652,7 @@ mod tests {
         let (a, b, mut f) = setup();
         select(&mut f, "two.txt");
         f.apply(Action::Move, 10);
+        f.wait_for_job();
         assert!(!a.path().join("two.txt").exists());
         assert!(b.path().join("two.txt").exists());
         assert_eq!(names(&f, Side::Left), ["dir", "one.txt"]);
@@ -652,6 +665,7 @@ mod tests {
         fs::write(b.path().join("two.txt"), "old2").unwrap();
         f.apply(Action::MarkAll, 10);
         f.apply(Action::Copy, 10);
+        f.wait_for_job();
         // "dir" goes through, then one.txt conflicts.
         let d = f.dialog().expect("conflict dialog");
         assert_eq!(d.kind, crate::dialog::DialogKind::Conflict);
@@ -660,8 +674,10 @@ mod tests {
         f.apply(Action::Quit, 10);
         assert!(f.dialog().is_some());
         f.choose(Choice::No); // skip one.txt
+        f.wait_for_job();
         assert!(f.dialog().is_some(), "two.txt conflicts next");
         f.choose(Choice::Yes); // overwrite two.txt
+        f.wait_for_job();
         assert!(f.dialog().is_none());
         assert_eq!(
             fs::read_to_string(b.path().join("one.txt")).unwrap(),
@@ -679,7 +695,9 @@ mod tests {
         fs::write(b.path().join("two.txt"), "old2").unwrap();
         f.apply(Action::MarkAll, 10);
         f.apply(Action::Copy, 10);
+        f.wait_for_job();
         f.choose(Choice::YesToAll);
+        f.wait_for_job();
         assert!(f.dialog().is_none());
         assert_eq!(fs::read_to_string(b.path().join("one.txt")).unwrap(), "1");
         assert_eq!(fs::read_to_string(b.path().join("two.txt")).unwrap(), "2");
@@ -687,7 +705,9 @@ mod tests {
         fs::write(b.path().join("one.txt"), "old1").unwrap();
         f.apply(Action::MarkAll, 10);
         f.apply(Action::Move, 10);
+        f.wait_for_job();
         f.choose(Choice::Cancel);
+        f.wait_for_job();
         assert!(f.dialog().is_none());
         assert_eq!(
             fs::read_to_string(b.path().join("one.txt")).unwrap(),
@@ -703,6 +723,7 @@ mod tests {
         let mut f = Filer::new(a.path(), a.path(), false).unwrap();
         f.apply(Action::CursorBottom, 10);
         f.apply(Action::Copy, 10);
+        f.wait_for_job();
         assert!(f.status_is_error());
         assert!(f.dialog().is_none());
     }
@@ -716,10 +737,12 @@ mod tests {
         assert!(d.danger);
         assert_eq!(d.default_choice(), Choice::No);
         f.choose(Choice::No);
+        f.wait_for_job();
         assert!(a.path().join("one.txt").exists());
 
         f.apply(Action::DeletePermanently, 10);
         f.choose(Choice::Yes);
+        f.wait_for_job();
         assert!(!a.path().join("one.txt").exists());
         // Cursor stays in place, on the next entry.
         assert_eq!(f.active_pane().current().unwrap().name, "two.txt");
@@ -732,6 +755,7 @@ mod tests {
         f.apply(Action::Delete, 10);
         assert!(f.dialog().unwrap().title.contains("trash"));
         f.choose(Choice::Cancel);
+        f.wait_for_job();
         f.set_delete_to_trash(false);
         f.apply(Action::Delete, 10);
         assert!(f.dialog().unwrap().title.contains("permanently"));
@@ -749,6 +773,7 @@ mod tests {
             input.insert(c);
         }
         f.choose(Choice::Yes);
+        f.wait_for_job();
         assert!(a.path().join("uno.txt").exists());
         assert_eq!(f.active_pane().current().unwrap().name, "uno.txt");
 
@@ -757,12 +782,95 @@ mod tests {
             f.dialog_input_mut().unwrap().insert(c);
         }
         f.choose(Choice::Yes);
+        f.wait_for_job();
         assert!(a.path().join("nuevo").is_dir());
         assert_eq!(f.active_pane().current().unwrap().name, "nuevo");
 
         f.apply(Action::MakeDir, 10);
         f.dialog_input_mut().unwrap().insert('z');
         f.choose(Choice::Cancel);
+        f.wait_for_job();
         assert!(!a.path().join("z").exists());
+    }
+
+    /// Start a copy that stops at a conflict, then hide the question as if
+    /// it had not been shown yet: the job is running and waiting, and the
+    /// panes are free to use.
+    fn busy_filer() -> (tempfile::TempDir, tempfile::TempDir, Filer) {
+        let (a, b, mut f) = setup();
+        fs::write(b.path().join("one.txt"), "old").unwrap();
+        f.apply(Action::MarkAll, 10);
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        assert!(f.dialog().is_some());
+        f.dialog = None;
+        f.pending = None;
+        (a, b, f)
+    }
+
+    #[test]
+    fn panes_work_while_a_job_runs() {
+        let (_a, _b, mut f) = busy_filer();
+        assert!(f.is_busy());
+        let p = f.job_progress().unwrap();
+        assert_eq!(p.kind, JobKind::Copy);
+        assert!(p.waiting);
+        assert!(!p.scanning);
+        assert_eq!(p.files_total, 3);
+
+        f.apply(Action::CursorDown, 10);
+        f.apply(Action::SwitchPane, 10);
+        assert_eq!(f.active(), Side::Right);
+        f.apply(Action::Delete, 10);
+        assert!(f.dialog().is_none(), "file operations wait");
+        assert!(f.status().unwrap().contains("busy"));
+    }
+
+    #[test]
+    fn cancel_running_job() {
+        let (_a, b, mut f) = busy_filer();
+        f.apply(Action::CancelJob, 10);
+        assert!(f.dialog().unwrap().title.starts_with("Stop copying"));
+        f.choose(Choice::No);
+        assert!(f.is_busy(), "still running");
+        f.apply(Action::CancelJob, 10);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert!(!f.is_busy());
+        assert!(f.dialog().is_none());
+        assert!(
+            f.status().unwrap().starts_with("Cancelled."),
+            "{:?}",
+            f.status()
+        );
+        assert_eq!(fs::read_to_string(b.path().join("one.txt")).unwrap(), "old");
+        assert!(!b.path().join("two.txt").exists());
+    }
+
+    #[test]
+    fn quit_while_busy_asks_and_stops_the_job() {
+        let (_a, b, mut f) = busy_filer();
+        assert_eq!(f.apply(Action::Quit, 10), Outcome::Continue);
+        assert!(f.dialog().unwrap().danger);
+        assert_eq!(f.choose(Choice::No), Outcome::Continue);
+        f.apply(Action::Quit, 10);
+        assert_eq!(f.choose(Choice::Yes), Outcome::Quit);
+        assert!(!f.is_busy());
+        assert!(!b.path().join("two.txt").exists());
+    }
+
+    #[test]
+    fn cancel_in_conflict_dialog_stops_the_job() {
+        let (_a, b, mut f) = setup();
+        fs::write(b.path().join("one.txt"), "old").unwrap();
+        f.apply(Action::MarkAll, 10);
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        f.choose(Choice::Cancel);
+        f.wait_for_job();
+        assert!(!f.is_busy());
+        let status = f.status().unwrap();
+        assert!(status.starts_with("Cancelled. Copied 1 item"), "{status}");
+        assert!(status.contains("2 skipped"), "{status}");
     }
 }
