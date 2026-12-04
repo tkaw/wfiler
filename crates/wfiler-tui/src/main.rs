@@ -14,7 +14,9 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
-use wfiler_core::{launch, tr, Action, Config, Filer, HelpOutcome, HelpView, Lang, Outcome};
+use wfiler_core::{
+    launch, tr, Action, Config, Filer, HelpOutcome, HelpView, Lang, Outcome, RecentDirs,
+};
 
 const USAGE: &str = "\
 Usage: wfiler [LEFT_DIR] [RIGHT_DIR]
@@ -57,7 +59,8 @@ fn main() -> Result<()> {
     filer.set_sort(config.sort);
     filer.set_columns(config.columns.clone());
     filer.set_open_policy(config.open_policy.clone());
-    if let Some(err) = config_error {
+    let recent_error = load_recent(&mut filer, &config);
+    if let Some(err) = config_error.or(recent_error) {
         filer.set_status(err);
     }
 
@@ -111,6 +114,8 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if filer.dialog().is_some() {
                     input::dialog_key(filer, key)
+                } else if filer.picker().is_some() {
+                    input::picker_key(filer, key)
                 } else if filer.prompt().is_some() {
                     input::prompt_key(filer, key);
                     Outcome::Continue
@@ -219,6 +224,50 @@ fn suspend<T>(
     }
     let _ = terminal.clear();
     result
+}
+
+/// Where the recent directories are saved: `wfiler/recent.txt` in the
+/// per-user local data directory (`~/.local/share` or `$XDG_DATA_HOME` on
+/// Linux, `%LOCALAPPDATA%` on Windows: they are paths on this machine).
+fn recent_file() -> Option<PathBuf> {
+    dirs::data_local_dir().map(|d| d.join("wfiler").join("recent.txt"))
+}
+
+/// Give the filer its recent directories, as configured. Returns a
+/// message when the saved list cannot be read (or deleted).
+fn load_recent(filer: &mut Filer, config: &Config) -> Option<String> {
+    let lang = filer.lang();
+    let Some(file) = recent_file() else {
+        // No data directory: keep the list for this session.
+        filer.set_recent(RecentDirs::in_memory(config.recent_max));
+        return None;
+    };
+    if !config.recent_save || config.recent_max == 0 {
+        // Not saved (or turned off): keep nothing on disk, not even a
+        // list an earlier run left behind.
+        filer.set_recent(RecentDirs::in_memory(config.recent_max));
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                let file = file.display();
+                Some(tr!(
+                    lang,
+                    "cannot delete {file}: {e}",
+                    "{file} を削除できません: {e}"
+                ))
+            }
+            _ => None,
+        };
+    }
+    let (recent, err) = RecentDirs::load(&file, config.recent_max);
+    filer.set_recent(recent);
+    err.map(|e| {
+        let file = file.display();
+        tr!(
+            lang,
+            "cannot read recent directories from {file}: {e}",
+            "最近使ったフォルダを {file} から読めません: {e}"
+        )
+    })
 }
 
 /// Load the user config. Errors are not fatal: we fall back to defaults and

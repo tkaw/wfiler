@@ -1,7 +1,7 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Choice, Filer, Key, KeyChord, LineInput, Outcome};
+use wfiler_core::{Choice, Filer, Key, KeyChord, LineInput, Outcome, PickerCommand};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -82,6 +82,38 @@ pub fn prompt_key(filer: &mut Filer, ev: KeyEvent) {
         KeyCode::Char('p') if ctrl => filer.prompt_next(false),
         _ => filer.edit_prompt(|input| edit_line(input, ev)),
     }
+}
+
+/// Handle a key while a directory list (recent directories) is open.
+/// Like the search line, letters always go into the text that narrows the
+/// list; moving and the commands use fixed keys.
+pub fn picker_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
+    let cmd = match ev.code {
+        KeyCode::Esc => Some(PickerCommand::Close),
+        KeyCode::Char('c' | 'g') if ctrl => Some(PickerCommand::Close),
+        KeyCode::Enter => Some(PickerCommand::Open),
+        KeyCode::Delete if shift => Some(PickerCommand::ClearAll),
+        KeyCode::Delete => Some(PickerCommand::Remove),
+        _ => None,
+    };
+    if let Some(cmd) = cmd {
+        return filer.picker_command(cmd);
+    }
+    let Some(picker) = filer.picker_mut() else {
+        return Outcome::Continue;
+    };
+    match ev.code {
+        KeyCode::Up | KeyCode::BackTab => picker.move_cursor(-1),
+        KeyCode::Down | KeyCode::Tab => picker.move_cursor(1),
+        KeyCode::Char('p') if ctrl => picker.move_cursor(-1),
+        KeyCode::Char('n') if ctrl => picker.move_cursor(1),
+        KeyCode::PageUp => picker.page(false),
+        KeyCode::PageDown => picker.page(true),
+        _ => picker.edit(|input| edit_line(input, ev)),
+    }
+    Outcome::Continue
 }
 
 /// Shared line editing for dialog text fields and the search line.
@@ -176,6 +208,57 @@ mod tests {
         key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
         assert!(f.prompt().is_none());
         assert_eq!(f.active_pane().shown_count(), 3);
+    }
+
+    #[test]
+    fn picker_keys_type_move_and_act() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["alpha", "beta", "gamma"] {
+            std::fs::create_dir(tmp.path().join(n)).unwrap();
+        }
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        // As the pane shows it (normalized, like what is recorded).
+        let root = f.active_pane().cwd().to_path_buf();
+        let mut recent = wfiler_core::RecentDirs::in_memory(10);
+        for n in ["gamma", "beta", "alpha"] {
+            recent.touch(&root.join(n)).unwrap();
+        }
+        f.set_recent(recent);
+        let key = |f: &mut Filer, code, m| picker_key(f, KeyEvent::new(code, m));
+        let cur = |f: &Filer| f.picker().unwrap().current().unwrap().path.clone();
+        f.apply(wfiler_core::Action::RecentDirs, 10);
+        // Most recent first is the root itself; the cursor skips it.
+        assert_eq!(cur(&f), root.join("alpha"));
+        key(&mut f, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(cur(&f), root.join("beta"));
+        key(&mut f, KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert_eq!(cur(&f), root.join("alpha"));
+        // Letters bound to actions ("q") are typed, not run.
+        for c in "q#".chars() {
+            key(&mut f, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert_eq!(f.picker().unwrap().input().text(), "q#");
+        assert_eq!(f.picker().unwrap().shown_count(), 0);
+        key(&mut f, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        for c in "gam".chars() {
+            key(&mut f, KeyCode::Char(c), KeyModifiers::NONE);
+        }
+        assert_eq!(cur(&f), root.join("gamma"));
+        key(&mut f, KeyCode::Delete, KeyModifiers::NONE);
+        assert!(!f.recent().dirs().contains(&root.join("gamma")));
+        key(&mut f, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        key(&mut f, KeyCode::Delete, KeyModifiers::SHIFT);
+        assert!(f.dialog().is_some(), "clearing asks first");
+        dialog_key(&mut f, KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert_eq!(cur(&f), root);
+        key(&mut f, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut f, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), root.join("alpha"));
+        f.apply(wfiler_core::Action::RecentDirs, 10);
+        key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), root.join("alpha"));
     }
 
     #[test]

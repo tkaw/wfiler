@@ -39,6 +39,19 @@ delete_to_trash = true
 # false にするとマウスは端末に任せます。
 mouse = true
 
+# Recently used directories ("recent_dirs": h in the fd preset, H in vim).
+# Every directory a pane shows is recorded, newest first. The list is saved
+# to recent.txt in the data folder: ~/.local/share/wfiler/ (or
+# $XDG_DATA_HOME/wfiler/) on Linux, %LOCALAPPDATA%\wfiler\ on Windows.
+# In the list, Delete removes one entry and Shift+Delete clears it all
+# (also deleting the file).
+# 最近使ったフォルダ（h）。保存先は上記のデータフォルダの recent.txt。
+# save = false でこのセッションの間だけ保持し、ディスクには書きません
+# （以前の保存ファイルも起動時に削除）。max = 0 で機能ごと無効。
+[recent]
+# max = 50       # how many to keep, 0 to 1000; 0 turns the list off
+# save = true    # false: keep it for this session only, nothing on disk
+
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
 #
@@ -50,6 +63,7 @@ mouse = true
 # enter = ["Right"]         # enter a directory only
 # history_back = ["Alt+Left", "["]     # previous directory of this pane
 # history_forward = ["Alt+Right", "]"]
+# recent_dirs = ["h"]       # list of recently used directories
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]

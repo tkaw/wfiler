@@ -18,6 +18,10 @@
 //! columns = ["size", "time"]  # detail columns after the name, in order;
 //!                        #   narrow panes drop them from the end
 //!
+//! [recent]               # recently used directories (h)
+//! max = 50               # how many to keep; 0 turns the list off
+//! save = true            # false: keep them for this session only
+//!
 //! [open]                 # checks before opening a file with its app
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
@@ -56,6 +60,10 @@ pub struct Config {
     /// Whether the front end takes mouse input (click, double click,
     /// wheel). Off leaves the mouse to the terminal, e.g. for selecting text.
     pub mouse: bool,
+    /// How many recently used directories to keep (0 = off).
+    pub recent_max: usize,
+    /// Whether the recent directories are saved across runs.
+    pub recent_save: bool,
 }
 
 impl Default for Config {
@@ -70,6 +78,8 @@ impl Default for Config {
             language: None,
             columns: Column::DEFAULT.to_vec(),
             mouse: true,
+            recent_max: crate::recent::DEFAULT_MAX,
+            recent_save: true,
         }
     }
 }
@@ -89,6 +99,8 @@ struct RawConfig {
     sort: RawSort,
     #[serde(default)]
     view: RawView,
+    #[serde(default)]
+    recent: RawRecent,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -125,6 +137,26 @@ impl RawSort {
             descending,
             dirs_first: self.dirs_first.unwrap_or(true),
         })
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawRecent {
+    max: Option<i64>,
+    save: Option<bool>,
+}
+
+impl RawRecent {
+    fn max(&self) -> Result<usize, String> {
+        use crate::recent::{DEFAULT_MAX, MAX_LIMIT};
+        match self.max {
+            None => Ok(DEFAULT_MAX),
+            Some(n) if (0..=MAX_LIMIT as i64).contains(&n) => Ok(n as usize),
+            Some(n) => Err(format!(
+                "[recent] max = {n} is out of range (0 to {MAX_LIMIT})"
+            )),
+        }
     }
 }
 
@@ -195,6 +227,7 @@ impl Config {
         }
         let sort = raw.sort.resolve()?;
         let columns = raw.view.columns()?;
+        let recent_max = raw.recent.max()?;
         let language = match raw.language.as_deref() {
             None => None,
             Some(l) if l.eq_ignore_ascii_case("auto") => None,
@@ -210,6 +243,8 @@ impl Config {
             language,
             columns,
             mouse: raw.mouse.unwrap_or(true),
+            recent_max,
+            recent_save: raw.recent.save.unwrap_or(true),
         })
     }
 
@@ -247,6 +282,23 @@ mod tests {
         assert!(Config::from_toml("").unwrap().mouse);
         assert!(!Config::from_toml("mouse = false").unwrap().mouse);
         assert!(Config::from_toml("mouse = \"no\"").is_err());
+    }
+
+    #[test]
+    fn recent_settings() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!((cfg.recent_max, cfg.recent_save), (50, true));
+        let cfg = Config::from_toml("[recent]\nmax = 0\nsave = false").unwrap();
+        assert_eq!((cfg.recent_max, cfg.recent_save), (0, false));
+        assert_eq!(
+            Config::from_toml("[recent]\nmax = 1000")
+                .unwrap()
+                .recent_max,
+            1000
+        );
+        assert!(Config::from_toml("[recent]\nmax = 1001").is_err());
+        assert!(Config::from_toml("[recent]\nmax = -1").is_err());
+        assert!(Config::from_toml("[recent]\nfile = \"x\"").is_err());
     }
 
     #[test]
