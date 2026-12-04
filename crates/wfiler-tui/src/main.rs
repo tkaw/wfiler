@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
 use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
-use wfiler_core::{launch, Action, Config, Filer, HelpOutcome, HelpView, Outcome};
+use wfiler_core::{launch, tr, Action, Config, Filer, HelpOutcome, HelpView, Lang, Outcome};
 
 const USAGE: &str = "\
 Usage: wfiler [LEFT_DIR] [RIGHT_DIR]
@@ -49,6 +49,7 @@ fn main() -> Result<()> {
     let right = dirs.get(1).cloned().unwrap_or_else(|| left.clone());
     let mut filer = Filer::new(&left, &right, config.show_hidden)
         .with_context(|| format!("cannot open {} / {}", left.display(), right.display()))?;
+    filer.set_lang(config.lang());
     filer.set_delete_to_trash(config.delete_to_trash);
     filer.set_sort(config.sort);
     filer.set_open_policy(config.open_policy.clone());
@@ -99,7 +100,9 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                 if let Some(action) = config.keymap.get(&chord) {
                     match filer.apply(action, page) {
                         Outcome::Quit => return Ok(()),
-                        Outcome::ShowHelp => help = Some(HelpView::new(&config.keymap)),
+                        Outcome::ShowHelp => {
+                            help = Some(HelpView::new(&config.keymap, filer.lang()))
+                        }
                         Outcome::Edit(path) => {
                             edit(terminal, filer, config, &path, page);
                         }
@@ -131,18 +134,32 @@ fn edit(
             return;
         }
     };
+    let lang = filer.lang();
+    let (file, program) = (path.display(), &editor[0]);
     let result = suspend(terminal, || {
         // Shown while a GUI editor (e.g. notepad) keeps the terminal idle.
-        println!("wfiler: editing {} with {}", path.display(), editor[0]);
+        println!(
+            "{}",
+            tr!(
+                lang,
+                "wfiler: editing {file} with {program}",
+                "wfiler: {program} で {file} を編集中"
+            )
+        );
         cmd.status()
     });
     filer.apply(Action::Refresh, page);
     match result {
         Ok(status) if status.success() => {}
-        Ok(status) => filer.set_status(format!("edit: {} exited with {status}", editor[0])),
-        Err(e) => filer.set_status(format!(
-            "edit: cannot run {:?}: {e} (set `editor` in the config or $EDITOR)",
-            editor[0]
+        Ok(status) => filer.set_status(tr!(
+            lang,
+            "edit: {program} exited with {status}",
+            "edit: {program} が {status} で終了しました"
+        )),
+        Err(e) => filer.set_status(tr!(
+            lang,
+            "edit: cannot run {program:?}: {e} (set `editor` in the config or $EDITOR)",
+            "edit: {program:?} を起動できません: {e}（設定の editor か $EDITOR で指定してください）"
         )),
     }
 }
@@ -172,22 +189,26 @@ fn load_config() -> (Config, Option<String>) {
     let Some(path) = path else {
         return (Config::default(), None);
     };
+    // The language setting is lost with the rest; use the OS language.
+    let lang = Lang::detect();
+    let file = path.display();
     match std::fs::read_to_string(&path) {
         Ok(src) => match Config::from_toml(&src) {
             Ok(cfg) => (cfg, None),
-            Err(e) => (
-                Config::default(),
-                Some(format!(
-                    "config error in {}: {}",
-                    path.display(),
-                    e.lines().next().unwrap_or(&e)
-                )),
-            ),
+            Err(e) => {
+                let first = e.lines().next().unwrap_or(&e);
+                let msg = tr!(
+                    lang,
+                    "config error in {file}: {first}",
+                    "設定ファイル {file} のエラー: {first}"
+                );
+                (Config::default(), Some(msg))
+            }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
-        Err(e) => (
-            Config::default(),
-            Some(format!("cannot read {}: {e}", path.display())),
-        ),
+        Err(e) => {
+            let msg = tr!(lang, "cannot read {file}: {e}", "{file} を読めません: {e}");
+            (Config::default(), Some(msg))
+        }
     }
 }

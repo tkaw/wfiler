@@ -7,12 +7,14 @@ use crate::action::Action;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::EntryKind;
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
+use crate::lang::Lang;
 use crate::launch;
 use crate::ops;
 use crate::pane::Pane;
 use crate::safety::{self, OpenPolicy};
 use crate::search::{Matcher, Prompt, PromptKind};
 use crate::sort::{SortKey, SortOrder};
+use crate::tr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -97,6 +99,8 @@ pub struct Filer {
     prompt: Option<Prompt>,
     /// The last finished search, for next / previous.
     last_search: Option<Matcher>,
+    /// The language of messages and dialogs.
+    lang: Lang,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -125,6 +129,7 @@ impl Filer {
             opener: launch::open_with_default_app,
             prompt: None,
             last_search: None,
+            lang: Lang::default(),
         })
     }
 
@@ -133,6 +138,15 @@ impl Filer {
         for p in &mut self.panes {
             p.set_sort(order);
         }
+    }
+
+    /// The language of status messages and dialogs (English by default).
+    pub fn set_lang(&mut self, lang: Lang) {
+        self.lang = lang;
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.lang
     }
 
     /// Whether [`Action::Delete`] sends files to the trash (the default)
@@ -235,7 +249,8 @@ impl Filer {
                     let Some(job) = self.job.take() else {
                         break;
                     };
-                    let (msg, failed) = summary.message(job.kind, job.dest_dir.as_deref());
+                    let (msg, failed) =
+                        summary.message(job.kind, job.dest_dir.as_deref(), self.lang);
                     drop(job);
                     self.ask = None;
                     if matches!(self.pending, Some(Pending::CancelJob | Pending::Conflict)) {
@@ -256,7 +271,7 @@ impl Filer {
         if self.dialog.is_none() {
             if let Some((src, dst)) = self.ask.take() {
                 let dest_dir = dst.parent().unwrap_or(&dst).to_path_buf();
-                self.dialog = Some(conflict_dialog(&src, &dst, &dest_dir));
+                self.dialog = Some(conflict_dialog(&src, &dst, &dest_dir, self.lang));
                 self.pending = Some(Pending::Conflict);
             }
         }
@@ -360,21 +375,28 @@ impl Filer {
             PromptKind::Search => {
                 if let Some(m) = Matcher::new(&text) {
                     if prompt.matches == 0 {
-                        self.set_status(format!("Not found: {text}"));
+                        self.set_status(tr!(
+                            self.lang,
+                            "Not found: {text}",
+                            "見つかりません: {text}"
+                        ));
                     }
                     self.last_search = Some(m);
                 }
             }
             PromptKind::Filter => {
                 let pane = self.active_pane();
+                let (shown, total) = (pane.shown_count(), pane.total_count());
                 let msg = if pane.filter().is_some() {
-                    format!(
-                        "Filter {text}: {} of {} shown",
-                        pane.shown_count(),
-                        pane.total_count()
+                    tr!(
+                        self.lang,
+                        "Filter {text}: {shown} of {total} shown",
+                        "絞り込み {text}: {total} 個中 {shown} 個を表示"
                     )
                 } else if prompt.prev_filter.is_some() {
-                    "Filter cleared".to_string()
+                    self.lang
+                        .pick("Filter cleared", "絞り込みを解除しました")
+                        .to_string()
                 } else {
                     return;
                 };
@@ -402,7 +424,10 @@ impl Filer {
     /// Jump to the next / previous match of the last search.
     fn search_again(&mut self, forward: bool) {
         let Some(m) = self.last_search.clone() else {
-            self.set_status("No search yet: press the search key first");
+            self.set_status(self.lang.pick(
+                "No search yet: press the search key first",
+                "まだ検索していません。先に検索キーを押してください",
+            ));
             return;
         };
         let pane = self.active_pane_mut();
@@ -412,7 +437,10 @@ impl Filer {
                 let (count, pos) = pane.match_stats(&m);
                 self.info(format!("/{}  {pos}/{count}", m.query()));
             }
-            None => self.set_status(format!("Not found: {}", m.query())),
+            None => {
+                let q = m.query();
+                self.set_status(tr!(self.lang, "Not found: {q}", "見つかりません: {q}"));
+            }
         }
     }
 
@@ -425,10 +453,20 @@ impl Filer {
         if let Some(job) = &self.job {
             match action {
                 Action::Quit => {
-                    let what = job.kind.present().to_lowercase();
+                    let what = job.kind.noun(self.lang);
                     self.dialog = Some(Dialog::confirm(
-                        format!("Quit while {what}?"),
-                        vec!["The operation will be cancelled.".into()],
+                        tr!(
+                            self.lang,
+                            "Quit while {what}?",
+                            "{what}の途中ですが終了しますか？"
+                        ),
+                        vec![self
+                            .lang
+                            .pick(
+                                "The operation will be cancelled.",
+                                "実行中の処理は中止されます。",
+                            )
+                            .into()],
                         true,
                     ));
                     self.pending = Some(Pending::Quit);
@@ -446,8 +484,10 @@ impl Filer {
                 | Action::DeletePermanently
                 | Action::Rename
                 | Action::MakeDir => {
-                    self.set_status(format!(
-                        "{action}: busy, wait for the current operation or cancel it"
+                    self.set_status(tr!(
+                        self.lang,
+                        "{action}: busy, wait for the current operation or cancel it",
+                        "{action}: 別の処理を実行中です。終わるまで待つか中止してください"
                     ));
                     return Outcome::Continue;
                 }
@@ -455,6 +495,7 @@ impl Filer {
             }
         }
         let page = page.max(1) as isize;
+        let lang = self.lang;
         let pane = self.active_pane_mut();
         let result: io::Result<()> = match action {
             Action::Quit => return Outcome::Quit,
@@ -524,12 +565,16 @@ impl Filer {
             }
             Action::Refresh => self.panes.iter_mut().try_for_each(Pane::refresh),
             Action::Sort => {
-                let now = pane.sort().describe();
+                let now = pane.sort().describe(lang);
                 self.dialog = Some(Dialog::sort_menu(
-                    "Sort",
+                    lang.pick("Sort", "並べ替え"),
                     vec![
-                        format!("Now: {now}"),
-                        "Pick the same key again to reverse.".into(),
+                        tr!(lang, "Now: {now}", "現在: {now}"),
+                        lang.pick(
+                            "Pick the same key again to reverse.",
+                            "同じキーをもう一度選ぶと逆順になります。",
+                        )
+                        .into(),
                     ],
                 ));
                 self.pending = Some(Pending::Sort);
@@ -572,7 +617,10 @@ impl Filer {
                 Ok(())
             }
             Action::MakeDir => {
-                self.dialog = Some(Dialog::text_input("Make directory", LineInput::default()));
+                self.dialog = Some(Dialog::text_input(
+                    lang.pick("Make directory", "フォルダを作成"),
+                    LineInput::default(),
+                ));
                 self.pending = Some(Pending::MakeDir);
                 Ok(())
             }
@@ -580,7 +628,7 @@ impl Filer {
             Action::CancelJob => {
                 if pane.filter().is_some() {
                     pane.set_filter(None);
-                    self.info("Filter cleared");
+                    self.info(lang.pick("Filter cleared", "絞り込みを解除しました"));
                 }
                 Ok(())
             }
@@ -673,21 +721,32 @@ impl Filer {
             _ => return,
         }
         self.active_pane_mut().set_sort(order);
-        self.info(format!("Sort: {}", order.describe()));
+        let now = order.describe(self.lang);
+        self.info(tr!(self.lang, "Sort: {now}", "並べ替え: {now}"));
     }
 
     fn ask_cancel_job(&mut self) {
         let Some(job) = &self.job else {
             return;
         };
-        let what = job.kind.present().to_lowercase();
+        let lang = self.lang;
+        let what = job.kind.noun(lang);
         let note = match job.kind {
-            JobKind::Copy => "A file copied half way is removed.",
-            JobKind::Move => "Files moved so far stay in the destination.",
-            JobKind::Trash | JobKind::Delete => "Files deleted so far stay deleted.",
+            JobKind::Copy => lang.pick(
+                "A file copied half way is removed.",
+                "コピー途中のファイルは削除されます。",
+            ),
+            JobKind::Move => lang.pick(
+                "Files moved so far stay in the destination.",
+                "移動済みのファイルは移動先に残ります。",
+            ),
+            JobKind::Trash | JobKind::Delete => lang.pick(
+                "Files deleted so far stay deleted.",
+                "削除済みのファイルは元に戻りません。",
+            ),
         };
         self.dialog = Some(Dialog::confirm(
-            format!("Stop {what}?"),
+            tr!(lang, "Stop {what}?", "{what}を中止しますか？"),
             vec![note.into()],
             false,
         ));
@@ -718,12 +777,16 @@ impl Filer {
         };
         let items = self.active_pane().targets();
         if items.is_empty() {
-            self.set_status(format!("{verb}: nothing selected"));
+            self.set_status(nothing_selected(verb, self.lang));
             return;
         }
         let dest_dir = self.pane(self.active.other()).cwd().to_path_buf();
         if dest_dir == self.active_pane().cwd() {
-            self.set_status(format!("{verb}: both panes show the same directory"));
+            self.set_status(tr!(
+                self.lang,
+                "{verb}: both panes show the same directory",
+                "{verb}: 両方のペインが同じフォルダです"
+            ));
             return;
         }
         self.start_job(kind, items, Some(dest_dir));
@@ -738,13 +801,19 @@ impl Filer {
     fn ask_delete(&mut self, to_trash: bool) {
         let paths = self.active_pane().targets();
         if paths.is_empty() {
-            self.set_status("delete: nothing selected");
+            self.set_status(nothing_selected("delete", self.lang));
             return;
         }
+        let lang = self.lang;
+        let n = items(paths.len(), lang);
         let title = if to_trash {
-            format!("Move {} to the trash?", items(paths.len()))
+            tr!(
+                lang,
+                "Move {n} to the trash?",
+                "{n}をごみ箱へ移動しますか？"
+            )
         } else {
-            format!("Delete {} permanently?", items(paths.len()))
+            tr!(lang, "Delete {n} permanently?", "{n}を完全に削除しますか？")
         };
         let mut lines: Vec<String> = paths
             .iter()
@@ -752,10 +821,14 @@ impl Filer {
             .map(|p| entry_label(p))
             .collect();
         if paths.len() > LIST_MAX {
-            lines.push(format!("... and {} more", paths.len() - LIST_MAX));
+            let more = paths.len() - LIST_MAX;
+            lines.push(tr!(lang, "... and {more} more", "ほか {more} 個"));
         }
         if !to_trash {
-            lines.push("This cannot be undone.".into());
+            lines.push(
+                lang.pick("This cannot be undone.", "元に戻せません。")
+                    .into(),
+            );
         }
         self.dialog = Some(Dialog::confirm(title, lines, !to_trash));
         self.pending = Some(Pending::Delete { paths, to_trash });
@@ -766,11 +839,16 @@ impl Filer {
         match self.active_pane().current() {
             Some(e) if e.kind != EntryKind::Parent && !e.is_dir_like() => Some(e.path.clone()),
             Some(e) if e.kind != EntryKind::Parent => {
-                self.set_status(format!("{what}: {} is a directory", e.name));
+                let name = &e.name;
+                self.set_status(tr!(
+                    self.lang,
+                    "{what}: {name} is a directory",
+                    "{what}: {name} はフォルダです"
+                ));
                 None
             }
             _ => {
-                self.set_status(format!("{what}: nothing selected"));
+                self.set_status(nothing_selected(what, self.lang));
                 None
             }
         }
@@ -782,7 +860,8 @@ impl Filer {
         let Some(path) = self.current_file("open") else {
             return;
         };
-        let check = safety::assess(&path, &self.open_policy);
+        let lang = self.lang;
+        let check = safety::assess(&path, &self.open_policy, lang);
         if !check.needs_confirmation() {
             self.launch(&path);
             return;
@@ -790,14 +869,30 @@ impl Filer {
         let mut lines = vec![entry_label(&path), String::new()];
         lines.extend(check.reasons);
         lines.push(String::new());
-        lines.push("Open it only if you trust where it came from.".into());
-        self.dialog = Some(Dialog::confirm("Run or open this file?", lines, true));
+        lines.push(
+            lang.pick(
+                "Open it only if you trust where it came from.",
+                "入手元が信頼できる場合だけ開いてください。",
+            )
+            .into(),
+        );
+        self.dialog = Some(Dialog::confirm(
+            lang.pick(
+                "Run or open this file?",
+                "このファイルを実行 / 開きますか？",
+            ),
+            lines,
+            true,
+        ));
         self.pending = Some(Pending::Open { path });
     }
 
     fn launch(&mut self, path: &Path) {
         match (self.opener)(path) {
-            Ok(()) => self.info(format!("Opened {}", file_name(path))),
+            Ok(()) => {
+                let name = file_name(path);
+                self.info(tr!(self.lang, "Opened {name}", "{name} を開きました"));
+            }
             Err(e) => self.set_status(format!("open {}: {e}", file_name(path))),
         }
     }
@@ -808,11 +903,12 @@ impl Filer {
             .current()
             .filter(|e| e.kind != EntryKind::Parent)
         else {
-            self.set_status("rename: nothing selected");
+            self.set_status(nothing_selected("rename", self.lang));
             return;
         };
         let input = LineInput::for_file_name(&entry.name, entry.is_dir_like());
-        let title = format!("Rename {}", entry.name);
+        let name = &entry.name;
+        let title = tr!(self.lang, "Rename {name}", "名前の変更: {name}");
         self.pending = Some(Pending::Rename {
             path: entry.path.clone(),
         });
@@ -828,7 +924,11 @@ impl Filer {
                 let r = self.active_pane_mut().reload(Some(name));
                 let other = self.pane_mut(self.active.other()).refresh();
                 match r.and(other) {
-                    Ok(()) => self.info(format!("Renamed to {name}")),
+                    Ok(()) => self.info(tr!(
+                        self.lang,
+                        "Renamed to {name}",
+                        "名前を {name} に変更しました"
+                    )),
                     Err(e) => self.set_status(format!("refresh: {e}")),
                 }
             }
@@ -844,7 +944,7 @@ impl Filer {
                 let r = self.active_pane_mut().reload(select.as_deref());
                 let other = self.pane_mut(self.active.other()).refresh();
                 match r.and(other) {
-                    Ok(()) => self.info(format!("Created {name}")),
+                    Ok(()) => self.info(tr!(self.lang, "Created {name}", "{name} を作成しました")),
                     Err(e) => self.set_status(format!("refresh: {e}")),
                 }
             }
@@ -862,36 +962,63 @@ fn entry_label(p: &Path) -> String {
     s
 }
 
-fn describe(p: &Path) -> String {
+/// "copy: nothing selected".
+fn nothing_selected(what: &str, lang: Lang) -> String {
+    tr!(
+        lang,
+        "{what}: nothing selected",
+        "{what}: 対象が選ばれていません"
+    )
+}
+
+fn describe(p: &Path, lang: Lang) -> String {
     match fs::symlink_metadata(p) {
-        Ok(m) if m.is_dir() => "directory".into(),
-        Ok(m) if m.file_type().is_symlink() => "symbolic link".into(),
-        Ok(m) => format!("{} bytes", m.len()),
+        Ok(m) if m.is_dir() => lang.pick("directory", "フォルダ").into(),
+        Ok(m) if m.file_type().is_symlink() => {
+            lang.pick("symbolic link", "シンボリックリンク").into()
+        }
+        Ok(m) => tr!(lang, "{} bytes", "{} バイト", m.len()),
         Err(e) => e.to_string(),
     }
 }
 
-fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path) -> Dialog {
+fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path, lang: Lang) -> Dialog {
     let mtime = |p: &Path| fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
     let age = match (mtime(src), mtime(dst)) {
-        (Some(s), Some(d)) if s > d => " (newer)",
-        (Some(s), Some(d)) if s < d => " (older)",
-        (Some(_), Some(_)) => " (same time)",
+        (Some(s), Some(d)) if s > d => lang.pick(" (newer)", "（新しい）"),
+        (Some(s), Some(d)) if s < d => lang.pick(" (older)", "（古い）"),
+        (Some(_), Some(_)) => lang.pick(" (same time)", "（同じ日時）"),
         _ => "",
     };
     let both_dirs =
         fs::metadata(src).is_ok_and(|m| m.is_dir()) && fs::metadata(dst).is_ok_and(|m| m.is_dir());
+    let label = entry_label(src);
+    let (src_desc, dst_desc) = (describe(src, lang), describe(dst, lang));
     let mut lines = vec![
-        format!("{} already exists in", entry_label(src)),
+        tr!(
+            lang,
+            "{label} already exists in",
+            "{label} は次の場所に既にあります"
+        ),
         format!("{}", dest_dir.display()),
         String::new(),
-        format!("Source:      {}{age}", describe(src)),
-        format!("Destination: {}", describe(dst)),
+        tr!(
+            lang,
+            "Source:      {src_desc}{age}",
+            "転送元: {src_desc}{age}"
+        ),
+        tr!(lang, "Destination: {dst_desc}", "転送先: {dst_desc}"),
     ];
     if both_dirs {
-        lines.push("Overwriting merges the directories.".into());
+        lines.push(
+            lang.pick(
+                "Overwriting merges the directories.",
+                "上書きするとフォルダの中身が統合されます。",
+            )
+            .into(),
+        );
     }
-    Dialog::conflict("Destination exists", lines)
+    Dialog::conflict(lang.pick("Destination exists", "同じ名前があります"), lines)
 }
 
 #[cfg(test)]
@@ -963,6 +1090,27 @@ mod tests {
         assert_eq!(f.active_pane().marked_count(), 0);
         assert!(f.status().unwrap().starts_with("Copied 2 items"));
         assert!(!f.status_is_error());
+    }
+
+    #[test]
+    fn messages_in_japanese() {
+        let (_a, _b, mut f) = setup();
+        f.set_lang(Lang::Ja);
+        f.apply(Action::MarkAll, 10);
+        f.apply(Action::Delete, 10);
+        let d = f.dialog().unwrap();
+        assert_eq!(d.title, "3 個をごみ箱へ移動しますか？");
+        assert_eq!(d.options()[0].label(f.lang()), "はい");
+        f.choose(Choice::No);
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        let msg = f.status().unwrap();
+        assert!(
+            msg.starts_with("3 個を ") && msg.ends_with(" へコピーしました"),
+            "{msg}"
+        );
+        f.apply(Action::SearchNext, 10);
+        assert!(f.status().unwrap().starts_with("まだ検索していません"));
     }
 
     #[test]

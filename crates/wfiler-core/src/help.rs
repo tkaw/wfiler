@@ -7,6 +7,7 @@
 
 use crate::action::Action;
 use crate::keymap::{Key, KeyChord, Keymap};
+use crate::lang::{Lang, Text};
 
 /// One row of the help screen: the keys and what they do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,9 +36,9 @@ pub struct HelpSection {
 }
 
 /// Actions grouped for display. Every [`Action`] appears exactly once.
-const GROUPS: &[(&str, &[Action])] = &[
+const GROUPS: &[(Text, &[Action])] = &[
     (
-        "Move",
+        Text::new("Move", "移動"),
         &[
             Action::CursorUp,
             Action::CursorDown,
@@ -51,9 +52,12 @@ const GROUPS: &[(&str, &[Action])] = &[
             Action::SyncOtherPane,
         ],
     ),
-    ("Open and edit", &[Action::Open, Action::Edit]),
     (
-        "Search and filter",
+        Text::new("Open and edit", "開く・編集"),
+        &[Action::Open, Action::Edit],
+    ),
+    (
+        Text::new("Search and filter", "検索・絞り込み"),
         &[
             Action::Search,
             Action::SearchNext,
@@ -62,7 +66,7 @@ const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "Select and view",
+        Text::new("Select and view", "選択・表示"),
         &[
             Action::ToggleMark,
             Action::MarkAll,
@@ -72,7 +76,7 @@ const GROUPS: &[(&str, &[Action])] = &[
         ],
     ),
     (
-        "File operations",
+        Text::new("File operations", "ファイル操作"),
         &[
             Action::Copy,
             Action::Move,
@@ -83,70 +87,117 @@ const GROUPS: &[(&str, &[Action])] = &[
             Action::CancelJob,
         ],
     ),
-    ("Other", &[Action::Help, Action::Quit]),
+    (Text::new("Other", "その他"), &[Action::Help, Action::Quit]),
 ];
 
-fn fixed(keys: &[&str], description: &str) -> HelpEntry {
+fn fixed(lang: Lang, keys: &[&str], en: &str, ja: &str) -> HelpEntry {
     HelpEntry {
         keys: keys.iter().map(|k| k.to_string()).collect(),
-        description: description.to_string(),
+        description: lang.pick(en, ja).to_string(),
     }
 }
 
 /// Build the help sections from the keymap in effect.
-pub fn sections(keymap: &Keymap) -> Vec<HelpSection> {
+pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
     let mut out: Vec<HelpSection> = GROUPS
         .iter()
         .map(|(title, actions)| HelpSection {
-            title: title.to_string(),
+            title: title.get(lang).to_string(),
             entries: actions
                 .iter()
                 .map(|a| HelpEntry {
                     keys: keymap.keys_for(*a).iter().map(|k| k.to_string()).collect(),
-                    description: a.description().to_string(),
+                    description: a.description(lang).to_string(),
                 })
                 .collect(),
         })
         .collect();
+    let l = lang;
     out.push(HelpSection {
-        title: "While typing a search or filter".into(),
+        title: l
+            .pick("While typing a search or filter", "検索・絞り込みの入力中")
+            .into(),
         entries: vec![
-            fixed(&["Down", "Up"], "Next / previous match"),
-            fixed(&["Ctrl+n", "Ctrl+p"], "Next / previous match"),
-            fixed(&["Enter"], "Done (keep the cursor / the filter)"),
-            fixed(&["Esc", "Ctrl+c"], "Cancel (back to where you were)"),
             fixed(
+                l,
+                &["Down", "Up"],
+                "Next / previous match",
+                "次 / 前の一致へ",
+            ),
+            fixed(
+                l,
+                &["Ctrl+n", "Ctrl+p"],
+                "Next / previous match",
+                "次 / 前の一致へ",
+            ),
+            fixed(
+                l,
+                &["Enter"],
+                "Done (keep the cursor / the filter)",
+                "確定（カーソル位置 / 絞り込みを保つ）",
+            ),
+            fixed(
+                l,
+                &["Esc", "Ctrl+c"],
+                "Cancel (back to where you were)",
+                "取り消し（元の位置に戻る）",
+            ),
+            fixed(
+                l,
                 &["Ctrl+u"],
                 "Clear the text (empty filter + Enter: show all)",
+                "入力を消去（空のまま Enter ですべて表示）",
             ),
         ],
     });
     out.push(HelpSection {
-        title: "In the sort menu".into(),
+        title: l.pick("In the sort menu", "並べ替えメニュー").into(),
         entries: vec![
             fixed(
+                l,
                 &["n", "e", "s", "t"],
                 "Name / extension / size / time (same key again: reverse)",
+                "名前 / 拡張子 / サイズ / 日時（同じキーをもう一度で逆順）",
             ),
-            fixed(&["r"], "Reverse the order"),
-            fixed(&["d"], "Directories first on / off"),
+            fixed(l, &["r"], "Reverse the order", "逆順にする"),
+            fixed(
+                l,
+                &["d"],
+                "Directories first on / off",
+                "フォルダを先に表示する / しない",
+            ),
         ],
     });
     out.push(HelpSection {
-        title: "In dialogs".into(),
+        title: l.pick("In dialogs", "確認ダイアログ").into(),
         entries: vec![
-            fixed(&["Enter"], "Highlighted answer / OK"),
-            fixed(&["Esc", "Ctrl+c"], "Cancel"),
-            fixed(&["[letter]"], "Pick the answer shown with that letter"),
+            fixed(
+                l,
+                &["Enter"],
+                "Highlighted answer / OK",
+                "反転表示の答えを選ぶ / 決定",
+            ),
+            fixed(l, &["Esc", "Ctrl+c"], "Cancel", "キャンセル"),
+            fixed(
+                l,
+                &["[letter]"],
+                "Pick the answer shown with that letter",
+                "その文字が付いた答えを選ぶ",
+            ),
         ],
     });
     out.push(HelpSection {
-        title: "In this help".into(),
+        title: l.pick("In this help", "このヘルプ").into(),
         entries: vec![
-            fixed(&["Up", "Down", "j", "k"], "Scroll"),
-            fixed(&["PageUp", "PageDown", "Space"], "Scroll a page"),
-            fixed(&["Home", "End", "g", "G"], "Top / bottom"),
-            fixed(&["Esc", "q", "?", "F1"], "Close"),
+            fixed(l, &["Up", "Down", "j", "k"], "Scroll", "スクロール"),
+            fixed(
+                l,
+                &["PageUp", "PageDown", "Space"],
+                "Scroll a page",
+                "1 ページスクロール",
+            ),
+            fixed(l, &["Home", "End", "g", "G"], "Top / bottom", "先頭 / 末尾"),
+            fixed(l, &["Esc", "q", "?", "F1"], "Close", "閉じる"),
         ],
     });
     out
@@ -177,9 +228,9 @@ pub struct HelpView {
 }
 
 impl HelpView {
-    pub fn new(keymap: &Keymap) -> Self {
+    pub fn new(keymap: &Keymap, lang: Lang) -> Self {
         let mut lines = Vec::new();
-        for (i, section) in sections(keymap).into_iter().enumerate() {
+        for (i, section) in sections(keymap, lang).into_iter().enumerate() {
             if i > 0 {
                 lines.push(HelpLine::Blank);
             }
@@ -314,17 +365,32 @@ mod tests {
 
     #[test]
     fn reflects_preset() {
-        let fd = sections(&Keymap::from_preset(Preset::Fd));
+        let fd = sections(&Keymap::from_preset(Preset::Fd), Lang::En);
         assert_eq!(entry_for(&fd, "Cursor down").keys, ["Down"]);
         assert_eq!(entry_for(&fd, "Show this help").keys, ["?", "F1"]);
-        let vim = sections(&Keymap::from_preset(Preset::Vim));
+        let vim = sections(&Keymap::from_preset(Preset::Vim), Lang::En);
         assert_eq!(entry_for(&vim, "Cursor down").keys, ["j", "Down"]);
+    }
+
+    #[test]
+    fn japanese() {
+        let ja = sections(&Keymap::from_preset(Preset::Fd), Lang::Ja);
+        assert_eq!(ja[0].title, "移動");
+        assert_eq!(entry_for(&ja, "このヘルプを表示").keys, ["?", "F1"]);
+        let en = sections(&Keymap::from_preset(Preset::Fd), Lang::En);
+        assert_eq!(ja.len(), en.len());
+        for (j, e) in ja.iter().zip(&en) {
+            assert_eq!(j.entries.len(), e.entries.len());
+            for (j, e) in j.entries.iter().zip(&e.entries) {
+                assert_eq!(j.keys, e.keys);
+            }
+        }
     }
 
     #[test]
     fn reflects_overrides() {
         let cfg = Config::from_toml("[keys]\nquit = [\"Ctrl+q\"]\nmake_dir = []").unwrap();
-        let s = sections(&cfg.keymap);
+        let s = sections(&cfg.keymap, Lang::En);
         assert_eq!(entry_for(&s, "Quit").keys, ["Ctrl+q"]);
         let mkdir = entry_for(&s, "Make directory");
         assert!(mkdir.keys.is_empty());
@@ -334,7 +400,7 @@ mod tests {
     #[test]
     fn scrolls_and_closes() {
         let km = Keymap::from_preset(Preset::Fd);
-        let mut v = HelpView::new(&km);
+        let mut v = HelpView::new(&km, Lang::En);
         v.set_height(5);
         let max = v.lines().len() - 5;
         assert_eq!(v.handle_key(chord("Up"), &km), HelpOutcome::Continue);
@@ -360,7 +426,7 @@ mod tests {
     #[test]
     fn user_bindings_work_inside_help() {
         let cfg = Config::from_toml("[keys]\nhelp = \"Ctrl+h\"\ncursor_down = \"Ctrl+n\"").unwrap();
-        let mut v = HelpView::new(&cfg.keymap);
+        let mut v = HelpView::new(&cfg.keymap, Lang::En);
         v.set_height(3);
         v.handle_key(chord("Ctrl+n"), &cfg.keymap);
         assert_eq!(v.offset(), 1);

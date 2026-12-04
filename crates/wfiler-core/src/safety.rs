@@ -9,6 +9,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::lang::Lang;
+use crate::tr;
+
 /// Extensions that run code when opened, on Windows or Linux. Compared
 /// case-insensitively, without the dot. Replaceable in the config
 /// (`[open] confirm_extensions`).
@@ -114,7 +117,7 @@ impl Assessment {
 }
 
 /// Check `path` (the name shown in the pane) against `policy`.
-pub fn assess(path: &Path, policy: &OpenPolicy) -> Assessment {
+pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
     let mut out = Assessment::default();
     let name = path
         .file_name()
@@ -123,8 +126,11 @@ pub fn assess(path: &Path, policy: &OpenPolicy) -> Assessment {
 
     if has_bidi_controls(&name) {
         out.reasons.push(
-            "The name contains invisible text-direction characters that can disguise its real extension."
-                .into(),
+            lang.pick(
+                "The name contains invisible text-direction characters that can disguise its real extension.",
+                "名前に見えない文字方向の制御文字があり、本当の拡張子を偽装している可能性があります。",
+            )
+            .into(),
         );
     }
 
@@ -148,27 +154,48 @@ pub fn assess(path: &Path, policy: &OpenPolicy) -> Assessment {
         .filter_map(|n| extension(n))
         .find(|e| policy.is_risky_ext(e));
     if let Some(ext) = risky {
-        out.reasons.push(format!(
-            "It is a program or script (.{ext}) and will be run."
+        out.reasons.push(tr!(
+            lang,
+            "It is a program or script (.{ext}) and will be run.",
+            "プログラムまたはスクリプト（.{ext}）なので実行されます。"
         ));
         if let Some(n) = names.iter().find(|n| has_double_extension(n)) {
-            out.reasons.push(format!(
-                "{n:?} has a double extension: it looks like a document but is not."
+            out.reasons.push(tr!(
+                lang,
+                "{n:?} has a double extension: it looks like a document but is not.",
+                "{n:?} は二重拡張子です。文書に見えますが文書ではありません。"
             ));
         }
     } else if policy.confirm_executable_bit && is_executable(real.as_deref().unwrap_or(path)) {
-        out.reasons
-            .push("It has execute permission and may be run as a program.".into());
+        out.reasons.push(
+            lang.pick(
+                "It has execute permission and may be run as a program.",
+                "実行権限があり、プログラムとして実行される可能性があります。",
+            )
+            .into(),
+        );
     }
 
     if let Some(zone) = downloaded_zone(path) {
-        out.reasons
-            .push(format!("It was downloaded from {zone} (Mark of the Web)."));
+        out.reasons.push(
+            match zone {
+                Zone::Internet => lang.pick(
+                    "It was downloaded from the internet (Mark of the Web).",
+                    "インターネットからダウンロードされたファイルです（Mark of the Web）。",
+                ),
+                Zone::Restricted => lang.pick(
+                    "It was downloaded from a restricted site (Mark of the Web).",
+                    "制限付きサイトからダウンロードされたファイルです（Mark of the Web）。",
+                ),
+            }
+            .into(),
+        );
     }
 
     if is_link {
         if let Some(r) = &real {
-            out.reasons.push(format!("It is a link to {}", r.display()));
+            out.reasons
+                .push(tr!(lang, "It is a link to {}", "リンク先: {}", r.display()));
         }
         // A link alone is no reason to ask; it is only shown with others.
         if out.reasons.len() == 1 {
@@ -223,10 +250,18 @@ fn is_executable(_: &Path) -> bool {
     false
 }
 
+/// Where a downloaded file came from, by its Windows security zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Zone {
+    Internet,
+    Restricted,
+}
+
 /// Windows records where a download came from in an alternate data stream
 /// named `Zone.Identifier`. Zone 3 is the internet, 4 a restricted site.
 #[cfg(windows)]
-fn downloaded_zone(path: &Path) -> Option<&'static str> {
+fn downloaded_zone(path: &Path) -> Option<Zone> {
     let mut ads = path.as_os_str().to_os_string();
     ads.push(":Zone.Identifier");
     let text = fs::read_to_string(PathBuf::from(ads)).ok()?;
@@ -234,12 +269,12 @@ fn downloaded_zone(path: &Path) -> Option<&'static str> {
 }
 
 #[cfg(not(windows))]
-fn downloaded_zone(_: &Path) -> Option<&'static str> {
+fn downloaded_zone(_: &Path) -> Option<Zone> {
     None
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn parse_zone(text: &str) -> Option<&'static str> {
+fn parse_zone(text: &str) -> Option<Zone> {
     let id = text
         .lines()
         .find_map(|l| l.trim().strip_prefix("ZoneId="))?
@@ -247,8 +282,8 @@ fn parse_zone(text: &str) -> Option<&'static str> {
         .parse::<u32>()
         .ok()?;
     match id {
-        3 => Some("the internet"),
-        4 => Some("a restricted site"),
+        3 => Some(Zone::Internet),
+        4 => Some(Zone::Restricted),
         _ => None,
     }
 }
@@ -272,7 +307,7 @@ mod tests {
     fn check(dir: &Path, name: &str) -> Assessment {
         let p = dir.join(name);
         fs::write(&p, "x").unwrap();
-        assess(&p, &OpenPolicy::default())
+        assess(&p, &OpenPolicy::default(), Lang::En)
     }
 
     #[test]
@@ -320,11 +355,11 @@ mod tests {
         fs::write(&p, "").unwrap();
         let policy = OpenPolicy::default().with_extensions(&[".DOCM", " exe "]);
         assert_eq!(policy.confirm_extensions, ["docm", "exe"]);
-        assert!(assess(&p, &policy).needs_confirmation());
+        assert!(assess(&p, &policy, Lang::En).needs_confirmation());
         let none = OpenPolicy::default().with_extensions::<&str>(&[]);
         let exe = tmp.path().join("x.exe");
         fs::write(&exe, "").unwrap();
-        assert!(!assess(&exe, &none).needs_confirmation());
+        assert!(!assess(&exe, &none, Lang::En).needs_confirmation());
     }
 
     #[cfg(unix)]
@@ -335,19 +370,19 @@ mod tests {
         let tool = tmp.path().join("tool");
         fs::write(&tool, "#!/bin/sh\n").unwrap();
         fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(assess(&tool, &OpenPolicy::default()).needs_confirmation());
+        assert!(assess(&tool, &OpenPolicy::default(), Lang::En).needs_confirmation());
         let lax = OpenPolicy {
             confirm_executable_bit: false,
             ..OpenPolicy::default()
         };
-        assert!(!assess(&tool, &lax).needs_confirmation());
+        assert!(!assess(&tool, &lax, Lang::En).needs_confirmation());
 
         // A harmless-looking link to a script is judged by its target.
         let real = tmp.path().join("evil.sh");
         fs::write(&real, "").unwrap();
         let link = tmp.path().join("notes.txt");
         symlink(&real, &link).unwrap();
-        let a = assess(&link, &OpenPolicy::default());
+        let a = assess(&link, &OpenPolicy::default(), Lang::En);
         assert!(a.needs_confirmation());
         assert!(a.reasons.iter().any(|r| r.contains("evil.sh")));
         assert!(a.link_target.unwrap().ends_with("evil.sh"));
@@ -357,16 +392,25 @@ mod tests {
         fs::write(&doc, "").unwrap();
         let link = tmp.path().join("doc-link");
         symlink(&doc, &link).unwrap();
-        let a = assess(&link, &OpenPolicy::default());
+        let a = assess(&link, &OpenPolicy::default(), Lang::En);
         assert!(!a.needs_confirmation());
         assert!(a.link_target.is_some());
+    }
+
+    #[test]
+    fn reasons_in_japanese() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("setup.exe");
+        fs::write(&p, "").unwrap();
+        let a = assess(&p, &OpenPolicy::default(), Lang::Ja);
+        assert!(a.reasons[0].contains("（.exe）"), "{:?}", a.reasons);
     }
 
     #[test]
     fn zone_identifier() {
         assert_eq!(
             parse_zone("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://x\r\n"),
-            Some("the internet")
+            Some(Zone::Internet)
         );
         assert_eq!(parse_zone("[ZoneTransfer]\nZoneId=2\n"), None);
         assert_eq!(parse_zone("garbage"), None);

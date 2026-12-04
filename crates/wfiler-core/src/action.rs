@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::lang::{Lang, Text};
+
 /// Every command a user can trigger. Key bindings map keys to these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Action {
@@ -99,39 +101,68 @@ impl Action {
 
 impl Action {
     /// A short description for the help screen.
-    pub fn description(self) -> &'static str {
-        match self {
-            Action::CursorUp => "Cursor up",
-            Action::CursorDown => "Cursor down",
-            Action::PageUp => "Page up",
-            Action::PageDown => "Page down",
-            Action::CursorTop => "Jump to the top",
-            Action::CursorBottom => "Jump to the bottom",
-            Action::Enter => "Enter directory",
-            Action::Open => "Enter directory / open file with its app",
-            Action::Edit => "Edit file in the text editor",
-            Action::Parent => "Parent directory",
-            Action::SwitchPane => "Switch pane",
-            Action::SyncOtherPane => "Show this directory in the other pane",
-            Action::ToggleMark => "Mark / unmark and move down",
-            Action::MarkAll => "Mark all / clear marks",
-            Action::ToggleHidden => "Show / hide hidden files",
-            Action::Refresh => "Refresh both panes",
-            Action::Search => "Search: jump to names as you type",
-            Action::SearchNext => "Next match of the last search",
-            Action::SearchPrev => "Previous match of the last search",
-            Action::Filter => "Filter: show only matching names (*.txt)",
-            Action::Sort => "Sort by name / extension / size / time",
-            Action::Copy => "Copy to the other pane",
-            Action::Move => "Move to the other pane",
-            Action::Delete => "Delete (to the trash by default)",
-            Action::DeletePermanently => "Delete permanently",
-            Action::Rename => "Rename",
-            Action::MakeDir => "Make directory",
-            Action::CancelJob => "Cancel the running copy / move / delete, or clear the filter",
-            Action::Help => "Show this help",
-            Action::Quit => "Quit",
-        }
+    pub fn description(self, lang: Lang) -> &'static str {
+        let t = match self {
+            Action::CursorUp => Text::new("Cursor up", "カーソルを上へ"),
+            Action::CursorDown => Text::new("Cursor down", "カーソルを下へ"),
+            Action::PageUp => Text::new("Page up", "1 ページ上へ"),
+            Action::PageDown => Text::new("Page down", "1 ページ下へ"),
+            Action::CursorTop => Text::new("Jump to the top", "先頭へ"),
+            Action::CursorBottom => Text::new("Jump to the bottom", "末尾へ"),
+            Action::Enter => Text::new("Enter directory", "フォルダに入る"),
+            Action::Open => Text::new(
+                "Enter directory / open file with its app",
+                "フォルダに入る / ファイルを関連アプリで開く",
+            ),
+            Action::Edit => Text::new("Edit file in the text editor", "テキストエディタで編集"),
+            Action::Parent => Text::new("Parent directory", "親フォルダへ"),
+            Action::SwitchPane => Text::new("Switch pane", "左右のペインを切り替え"),
+            Action::SyncOtherPane => Text::new(
+                "Show this directory in the other pane",
+                "反対側のペインにも同じフォルダを表示",
+            ),
+            Action::ToggleMark => Text::new(
+                "Mark / unmark and move down",
+                "マークを付ける / 外す（カーソルは下へ）",
+            ),
+            Action::MarkAll => Text::new("Mark all / clear marks", "すべてマーク / マークを解除"),
+            Action::ToggleHidden => {
+                Text::new("Show / hide hidden files", "隠しファイルの表示 / 非表示")
+            }
+            Action::Refresh => Text::new("Refresh both panes", "両ペインを再読み込み"),
+            Action::Search => Text::new(
+                "Search: jump to names as you type",
+                "検索: 入力に合う名前へ移動",
+            ),
+            Action::SearchNext => Text::new("Next match of the last search", "前回の検索で次へ"),
+            Action::SearchPrev => {
+                Text::new("Previous match of the last search", "前回の検索で前へ")
+            }
+            Action::Filter => Text::new(
+                "Filter: show only matching names (*.txt)",
+                "絞り込み: 合う名前だけ表示（*.txt など）",
+            ),
+            Action::Sort => Text::new(
+                "Sort by name / extension / size / time",
+                "並べ替え（名前 / 拡張子 / サイズ / 日時）",
+            ),
+            Action::Copy => Text::new("Copy to the other pane", "反対側のペインへコピー"),
+            Action::Move => Text::new("Move to the other pane", "反対側のペインへ移動"),
+            Action::Delete => Text::new(
+                "Delete (to the trash by default)",
+                "削除（既定ではごみ箱へ）",
+            ),
+            Action::DeletePermanently => Text::new("Delete permanently", "完全に削除"),
+            Action::Rename => Text::new("Rename", "名前の変更"),
+            Action::MakeDir => Text::new("Make directory", "フォルダを作成"),
+            Action::CancelJob => Text::new(
+                "Cancel the running copy / move / delete, or clear the filter",
+                "実行中のコピー / 移動 / 削除を中止、または絞り込みを解除",
+            ),
+            Action::Help => Text::new("Show this help", "このヘルプを表示"),
+            Action::Quit => Text::new("Quit", "終了"),
+        };
+        t.get(lang)
     }
 }
 
@@ -162,6 +193,9 @@ mod tests {
         for (action, name) in Action::ALL {
             assert_eq!(action.name(), *name);
             assert_eq!(name.parse::<Action>().unwrap(), *action);
+            for lang in Lang::ALL {
+                assert!(!action.description(lang).is_empty());
+            }
         }
     }
 }

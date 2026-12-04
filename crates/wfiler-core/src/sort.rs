@@ -9,6 +9,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::entry::{Entry, EntryKind};
+use crate::lang::{Lang, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortKey {
@@ -50,16 +51,27 @@ impl SortKey {
         matches!(self, SortKey::Size | SortKey::Time)
     }
 
-    /// The direction in words, e.g. "newest first".
-    pub fn direction_text(self, descending: bool) -> &'static str {
-        match (self, descending) {
-            (SortKey::Name | SortKey::Ext, false) => "A to Z",
-            (SortKey::Name | SortKey::Ext, true) => "Z to A",
-            (SortKey::Size, false) => "smallest first",
-            (SortKey::Size, true) => "largest first",
-            (SortKey::Time, false) => "oldest first",
-            (SortKey::Time, true) => "newest first",
+    /// The key in words, e.g. "Time" or "日時".
+    pub fn text(self, lang: Lang) -> &'static str {
+        match self {
+            SortKey::Name => lang.pick("Name", "名前"),
+            SortKey::Ext => lang.pick("Extension", "拡張子"),
+            SortKey::Size => lang.pick("Size", "サイズ"),
+            SortKey::Time => lang.pick("Time", "日時"),
         }
+    }
+
+    /// The direction in words, e.g. "newest first".
+    pub fn direction_text(self, descending: bool, lang: Lang) -> &'static str {
+        let t = match (self, descending) {
+            (SortKey::Name | SortKey::Ext, false) => Text::new("A to Z", "昇順"),
+            (SortKey::Name | SortKey::Ext, true) => Text::new("Z to A", "降順"),
+            (SortKey::Size, false) => Text::new("smallest first", "小さい順"),
+            (SortKey::Size, true) => Text::new("largest first", "大きい順"),
+            (SortKey::Time, false) => Text::new("oldest first", "古い順"),
+            (SortKey::Time, true) => Text::new("newest first", "新しい順"),
+        };
+        t.get(lang)
     }
 }
 
@@ -128,16 +140,18 @@ impl SortOrder {
     }
 
     /// Long form, e.g. `"Time, newest first, directories first"`.
-    pub fn describe(&self) -> String {
+    pub fn describe(&self, lang: Lang) -> String {
+        let dirs = match (self.dirs_first, lang) {
+            (true, Lang::En) => "directories first",
+            (false, Lang::En) => "directories mixed in",
+            (true, Lang::Ja) => "フォルダが先",
+            (false, Lang::Ja) => "フォルダも混ぜる",
+        };
+        let sep = lang.pick(", ", "、");
         format!(
-            "{}, {}, {}",
-            self.key.label(),
-            self.key.direction_text(self.descending),
-            if self.dirs_first {
-                "directories first"
-            } else {
-                "directories mixed in"
-            }
+            "{}{sep}{}{sep}{dirs}",
+            self.key.text(lang),
+            self.key.direction_text(self.descending, lang),
         )
     }
 
@@ -433,7 +447,11 @@ mod tests {
         o.pick(SortKey::Time);
         o.dirs_first = false;
         assert_eq!(o.short_label(), "Time ↓ mixed");
-        assert_eq!(o.describe(), "Time, newest first, directories mixed in");
+        assert_eq!(
+            o.describe(Lang::En),
+            "Time, newest first, directories mixed in"
+        );
+        assert_eq!(o.describe(Lang::Ja), "日時、新しい順、フォルダも混ぜる");
         for k in SortKey::ALL {
             assert_eq!(k.name().parse::<SortKey>().unwrap(), k);
         }

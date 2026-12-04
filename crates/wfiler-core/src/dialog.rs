@@ -4,6 +4,8 @@
 //! sends back either a [`Choice`] (via [`crate::Filer::choose`]) or, for a
 //! text prompt, edits the [`LineInput`] and then submits it.
 
+use crate::lang::{Lang, Text};
+
 /// What the user can answer to a question dialog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
@@ -22,31 +24,44 @@ pub enum Choice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DialogOption {
     pub key: char,
-    pub label: &'static str,
+    label: Text,
     pub choice: Choice,
 }
 
-const fn opt(key: char, label: &'static str, choice: Choice) -> DialogOption {
-    DialogOption { key, label, choice }
+impl DialogOption {
+    pub fn label(&self, lang: Lang) -> &'static str {
+        self.label.get(lang)
+    }
 }
 
-const CONFIRM: &[DialogOption] = &[opt('y', "Yes", Choice::Yes), opt('n', "No", Choice::No)];
+const fn opt(key: char, en: &'static str, ja: &'static str, choice: Choice) -> DialogOption {
+    DialogOption {
+        key,
+        label: Text::new(en, ja),
+        choice,
+    }
+}
+
+const CONFIRM: &[DialogOption] = &[
+    opt('y', "Yes", "はい", Choice::Yes),
+    opt('n', "No", "いいえ", Choice::No),
+];
 
 const CONFLICT: &[DialogOption] = &[
-    opt('o', "Overwrite", Choice::Yes),
-    opt('s', "Skip", Choice::No),
-    opt('a', "Overwrite all", Choice::YesToAll),
-    opt('k', "Skip all", Choice::NoToAll),
-    opt('c', "Cancel", Choice::Cancel),
+    opt('o', "Overwrite", "上書き", Choice::Yes),
+    opt('s', "Skip", "スキップ", Choice::No),
+    opt('a', "Overwrite all", "すべて上書き", Choice::YesToAll),
+    opt('k', "Skip all", "すべてスキップ", Choice::NoToAll),
+    opt('c', "Cancel", "中止", Choice::Cancel),
 ];
 
 const SORT: &[DialogOption] = &[
-    opt('n', "Name", Choice::Pick('n')),
-    opt('e', "Extension", Choice::Pick('e')),
-    opt('s', "Size", Choice::Pick('s')),
-    opt('t', "Time", Choice::Pick('t')),
-    opt('r', "Reverse", Choice::Pick('r')),
-    opt('d', "Dirs first", Choice::Pick('d')),
+    opt('n', "Name", "名前", Choice::Pick('n')),
+    opt('e', "Extension", "拡張子", Choice::Pick('e')),
+    opt('s', "Size", "サイズ", Choice::Pick('s')),
+    opt('t', "Time", "日時", Choice::Pick('t')),
+    opt('r', "Reverse", "逆順", Choice::Pick('r')),
+    opt('d', "Dirs first", "フォルダを先に", Choice::Pick('d')),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

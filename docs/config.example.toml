@@ -8,6 +8,13 @@
 # Built-in key binding preset: "fd" (default) or "vim".
 preset = "fd"
 
+# Language of the explanations on screen (help, dialogs, status messages,
+# sort menu, progress): "en", "ja", or "auto" (default) to follow the OS
+# (LANGUAGE / LC_ALL / LC_MESSAGES / LANG on Linux, the display language on
+# Windows). Key names and short labels stay in English.
+# 画面の説明の言語。"ja" で日本語、"en" で英語、"auto"（既定）は OS に従う。
+# language = "auto"
+
 # Show dotfiles (and, on Windows, files with the hidden attribute).
 show_hidden = false
 

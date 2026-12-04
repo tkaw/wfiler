@@ -2,6 +2,7 @@
 //!
 //! ```toml
 //! preset = "fd"          # or "vim"
+//! language = "ja"        # en | ja | auto (default: auto = the OS language)
 //! show_hidden = false
 //! delete_to_trash = true # false: "delete" removes files for good
 //! editor = "code --wait" # default: $VISUAL, $EDITOR, then the OS default
@@ -28,6 +29,7 @@ use serde::Deserialize;
 
 use crate::action::Action;
 use crate::keymap::{KeyChord, Keymap, Preset};
+use crate::lang::Lang;
 use crate::safety::OpenPolicy;
 use crate::sort::{SortKey, SortOrder};
 
@@ -41,6 +43,8 @@ pub struct Config {
     pub open_policy: OpenPolicy,
     /// The sort order both panes start with.
     pub sort: SortOrder,
+    /// The language of messages; `None` follows the OS (see [`Config::lang`]).
+    pub language: Option<Lang>,
 }
 
 impl Default for Config {
@@ -52,6 +56,7 @@ impl Default for Config {
             editor: None,
             open_policy: OpenPolicy::default(),
             sort: SortOrder::default(),
+            language: None,
         }
     }
 }
@@ -60,6 +65,7 @@ impl Default for Config {
 #[serde(deny_unknown_fields)]
 struct RawConfig {
     preset: Option<String>,
+    language: Option<String>,
     show_hidden: Option<bool>,
     delete_to_trash: Option<bool>,
     editor: Option<OneOrMany>,
@@ -149,6 +155,11 @@ impl Config {
             open_policy.confirm_executable_bit = on;
         }
         let sort = raw.sort.resolve()?;
+        let language = match raw.language.as_deref() {
+            None => None,
+            Some(l) if l.eq_ignore_ascii_case("auto") => None,
+            Some(l) => Some(l.parse::<Lang>()?),
+        };
         Ok(Config {
             keymap,
             show_hidden: raw.show_hidden.unwrap_or(false),
@@ -156,7 +167,14 @@ impl Config {
             editor,
             open_policy,
             sort,
+            language,
         })
+    }
+
+    /// The language to show messages in: the configured one, otherwise
+    /// the OS language (Japanese or English).
+    pub fn lang(&self) -> Lang {
+        self.language.unwrap_or_else(Lang::detect)
     }
 }
 
@@ -222,6 +240,20 @@ mod tests {
         assert!(Config::from_toml("[sort]\nby = \"colour\"").is_err());
         assert!(Config::from_toml("[sort]\norder = \"up\"").is_err());
         assert!(Config::from_toml("[sort]\nreverse = true").is_err());
+    }
+
+    #[test]
+    fn language() {
+        assert_eq!(Config::from_toml("").unwrap().language, None);
+        assert_eq!(
+            Config::from_toml("language = \"auto\"").unwrap().language,
+            None
+        );
+        let cfg = Config::from_toml("language = \"ja\"").unwrap();
+        assert_eq!((cfg.language, cfg.lang()), (Some(Lang::Ja), Lang::Ja));
+        let cfg = Config::from_toml("language = \"EN\"").unwrap();
+        assert_eq!(cfg.lang(), Lang::En);
+        assert!(Config::from_toml("language = \"fr\"").is_err());
     }
 
     #[test]
