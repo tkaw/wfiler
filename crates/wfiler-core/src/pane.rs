@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::entry::{self, Entry, EntryKind};
 use crate::search::Matcher;
+use crate::sort::SortOrder;
 
 /// One side of the two-pane view: a directory, its listing, a cursor and marks.
 #[derive(Debug)]
@@ -21,12 +22,15 @@ pub struct Pane {
     offset: usize,
     marked: HashSet<PathBuf>,
     show_hidden: bool,
+    /// How entries are ordered. Kept when the directory changes.
+    sort: SortOrder,
 }
 
 impl Pane {
     pub fn new(dir: impl Into<PathBuf>, show_hidden: bool) -> io::Result<Self> {
         let cwd = normalize(dir.into())?;
-        let entries = entry::read_dir(&cwd, show_hidden)?;
+        let sort = SortOrder::default();
+        let entries = entry::read_dir(&cwd, show_hidden, &sort)?;
         Ok(Pane {
             cwd,
             all: entries.clone(),
@@ -36,6 +40,7 @@ impl Pane {
             offset: 0,
             marked: HashSet::new(),
             show_hidden,
+            sort,
         })
     }
 
@@ -69,6 +74,26 @@ impl Pane {
 
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
+    }
+
+    pub fn sort(&self) -> SortOrder {
+        self.sort
+    }
+
+    /// Re-order the listing. The cursor stays on the same entry, marks and
+    /// the filter stay, and the view scrolls only as far as needed to keep
+    /// the cursor visible.
+    pub fn set_sort(&mut self, order: SortOrder) {
+        if order == self.sort {
+            return;
+        }
+        self.sort = order;
+        let keep = self.current().map(|e| e.path.clone());
+        order.sort(&mut self.all);
+        order.sort(&mut self.entries);
+        if let Some(i) = keep.and_then(|p| self.entries.iter().position(|e| e.path == p)) {
+            self.cursor = i;
+        }
     }
 
     /// The filter in effect, as typed.
@@ -230,7 +255,7 @@ impl Pane {
     /// Moving to another directory clears the filter.
     pub fn chdir(&mut self, dir: impl Into<PathBuf>, select: Option<&str>) -> io::Result<()> {
         let dir = normalize(dir.into())?;
-        let entries = entry::read_dir(&dir, self.show_hidden)?;
+        let entries = entry::read_dir(&dir, self.show_hidden, &self.sort)?;
         if dir != self.cwd {
             self.filter = None;
         }
@@ -519,6 +544,50 @@ mod tests {
         assert_eq!(pane.find(&m, 3, false, false), Some(2));
         assert_eq!(pane.find(&Matcher::new("zz").unwrap(), 0, true, true), None);
         assert_eq!(pane.match_stats(&m), (2, 0));
+    }
+
+    #[test]
+    fn sort_keeps_cursor_marks_and_filter() {
+        use crate::sort::SortKey;
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("dir")).unwrap();
+        for (n, size) in [
+            ("f10.txt", 1),
+            ("f2.txt", 300),
+            ("big.log", 5000),
+            ("x.txt", 20),
+        ] {
+            fs::write(tmp.path().join(n), vec![0u8; size]).unwrap();
+        }
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        assert_eq!(
+            names(&pane),
+            ["..", "dir", "big.log", "f2.txt", "f10.txt", "x.txt"]
+        );
+        pane.select("x.txt");
+        pane.toggle_mark();
+        pane.set_filter(Some("*.txt"));
+        pane.select("f2.txt");
+
+        let mut order = pane.sort();
+        order.pick(SortKey::Size);
+        pane.set_sort(order);
+        assert_eq!(names(&pane), ["..", "f2.txt", "x.txt", "f10.txt"]);
+        assert_eq!(pane.current().unwrap().name, "f2.txt");
+        assert_eq!(pane.marked_count(), 1);
+        assert_eq!(pane.filter(), Some("*.txt"));
+
+        // Clearing the filter and changing directory keep the order.
+        pane.set_filter(None);
+        assert_eq!(
+            names(&pane),
+            ["..", "dir", "big.log", "f2.txt", "x.txt", "f10.txt"]
+        );
+        pane.select("dir");
+        pane.enter().unwrap();
+        pane.go_parent().unwrap();
+        assert_eq!(pane.sort().key, SortKey::Size);
+        assert_eq!(names(&pane)[2], "big.log");
     }
 
     #[test]

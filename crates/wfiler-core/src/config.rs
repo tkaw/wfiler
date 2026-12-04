@@ -6,6 +6,12 @@
 //! delete_to_trash = true # false: "delete" removes files for good
 //! editor = "code --wait" # default: $VISUAL, $EDITOR, then the OS default
 //!
+//! [sort]                 # how panes are sorted at start
+//! by = "time"            # name | ext | size | time
+//! order = "desc"         # asc | desc (default: asc for name / ext,
+//!                        #   desc = largest / newest first for size / time)
+//! dirs_first = true
+//!
 //! [open]                 # checks before opening a file with its app
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
@@ -23,6 +29,7 @@ use serde::Deserialize;
 use crate::action::Action;
 use crate::keymap::{KeyChord, Keymap, Preset};
 use crate::safety::OpenPolicy;
+use crate::sort::{SortKey, SortOrder};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -32,6 +39,8 @@ pub struct Config {
     /// Editor command line (program and arguments), if set in the file.
     pub editor: Option<Vec<String>>,
     pub open_policy: OpenPolicy,
+    /// The sort order both panes start with.
+    pub sort: SortOrder,
 }
 
 impl Default for Config {
@@ -42,6 +51,7 @@ impl Default for Config {
             delete_to_trash: true,
             editor: None,
             open_policy: OpenPolicy::default(),
+            sort: SortOrder::default(),
         }
     }
 }
@@ -56,6 +66,8 @@ struct RawConfig {
     #[serde(default)]
     open: RawOpen,
     #[serde(default)]
+    sort: RawSort,
+    #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
 
@@ -64,6 +76,34 @@ struct RawConfig {
 struct RawOpen {
     confirm_extensions: Option<Vec<String>>,
     confirm_executable_bit: Option<bool>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawSort {
+    by: Option<String>,
+    order: Option<String>,
+    dirs_first: Option<bool>,
+}
+
+impl RawSort {
+    fn resolve(self) -> Result<SortOrder, String> {
+        let key = match self.by {
+            Some(k) => k.parse::<SortKey>()?,
+            None => SortKey::default(),
+        };
+        let descending = match self.order.as_deref().map(str::to_ascii_lowercase) {
+            None => key.default_descending(),
+            Some(o) if o == "asc" || o == "ascending" => false,
+            Some(o) if o == "desc" || o == "descending" => true,
+            Some(o) => return Err(format!("unknown sort order {o:?} (available: asc, desc)")),
+        };
+        Ok(SortOrder {
+            key,
+            descending,
+            dirs_first: self.dirs_first.unwrap_or(true),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -108,12 +148,14 @@ impl Config {
         if let Some(on) = raw.open.confirm_executable_bit {
             open_policy.confirm_executable_bit = on;
         }
+        let sort = raw.sort.resolve()?;
         Ok(Config {
             keymap,
             show_hidden: raw.show_hidden.unwrap_or(false),
             delete_to_trash: raw.delete_to_trash.unwrap_or(true),
             editor,
             open_policy,
+            sort,
         })
     }
 }
@@ -152,6 +194,34 @@ mod tests {
         assert_eq!(cfg.open_policy.confirm_extensions, ["exe", "docm"]);
         assert!(!cfg.open_policy.confirm_executable_bit);
         assert!(Config::from_toml("[open]\nbogus = 1").is_err());
+    }
+
+    #[test]
+    fn sort_settings() {
+        assert_eq!(Config::from_toml("").unwrap().sort, SortOrder::default());
+        let cfg = Config::from_toml("[sort]\nby = \"time\"").unwrap();
+        assert_eq!(cfg.sort.key, SortKey::Time);
+        assert!(cfg.sort.descending); // newest first by default
+        let cfg = Config::from_toml(
+            r#"
+            [sort]
+            by = "size"
+            order = "asc"
+            dirs_first = false
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.sort,
+            SortOrder {
+                key: SortKey::Size,
+                descending: false,
+                dirs_first: false
+            }
+        );
+        assert!(Config::from_toml("[sort]\nby = \"colour\"").is_err());
+        assert!(Config::from_toml("[sort]\norder = \"up\"").is_err());
+        assert!(Config::from_toml("[sort]\nreverse = true").is_err());
     }
 
     #[test]

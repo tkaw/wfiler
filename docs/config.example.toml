@@ -46,6 +46,14 @@ delete_to_trash = true
 # search_next = ["n"]
 # search_prev = ["N"]
 # filter = ["f"]             # show only matching names (*.txt, ...)
+# sort = ["s"]               # sort menu (name / ext / size / time)
+
+# The order both panes start with. Change it at run time with "sort" (s).
+[sort]
+# by = "name"        # "name", "ext" (extension), "size" or "time" (modified)
+# order = "asc"      # "asc" or "desc". Default: "asc" for name and ext,
+#                    # "desc" (largest / newest first) for size and time.
+# dirs_first = true  # list directories before files
 
 # Checks before "open" hands a file to its default app. When one matches,
 # wfiler asks first (default answer: No).

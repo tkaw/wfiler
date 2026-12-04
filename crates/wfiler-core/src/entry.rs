@@ -1,8 +1,9 @@
-use std::cmp::Ordering;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+use crate::sort::SortOrder;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -90,25 +91,17 @@ fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     name.starts_with('.')
 }
 
-/// Directories (and symlinks to directories) first, then case-insensitive name.
-fn compare(a: &Entry, b: &Entry) -> Ordering {
-    b.is_dir_like()
-        .cmp(&a.is_dir_like())
-        .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-        .then_with(|| a.name.cmp(&b.name))
-}
-
-/// Read `dir` and return its entries sorted for display.
+/// Read `dir` and return its entries sorted by `order`.
 ///
 /// A `..` entry is prepended unless `dir` is a file-system root. Entries that
 /// cannot be stat'ed (e.g. removed while listing) are skipped.
-pub fn read_dir(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+pub fn read_dir(dir: &Path, show_hidden: bool, order: &SortOrder) -> io::Result<Vec<Entry>> {
     let mut entries: Vec<Entry> = fs::read_dir(dir)?
         .filter_map(|r| r.ok())
         .filter_map(|de| Entry::from_dir_entry(&de).ok())
         .filter(|e| show_hidden || !e.hidden)
         .collect();
-    entries.sort_by(compare);
+    order.sort(&mut entries);
     if let Some(parent) = dir.parent() {
         entries.insert(0, Entry::parent(parent));
     }
@@ -127,14 +120,14 @@ mod tests {
         fs::create_dir(tmp.path().join("zdir")).unwrap();
         fs::write(tmp.path().join(".hidden"), "x").unwrap();
 
-        let names: Vec<_> = read_dir(tmp.path(), false)
+        let names: Vec<_> = read_dir(tmp.path(), false, &SortOrder::default())
             .unwrap()
             .into_iter()
             .map(|e| e.name)
             .collect();
         assert_eq!(names, ["..", "zdir", "A.txt", "b.txt"]);
 
-        let with_hidden = read_dir(tmp.path(), true).unwrap();
+        let with_hidden = read_dir(tmp.path(), true, &SortOrder::default()).unwrap();
         assert!(with_hidden.iter().any(|e| e.name == ".hidden"));
     }
 
@@ -142,7 +135,7 @@ mod tests {
     fn file_size_is_recorded() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join("f"), "hello").unwrap();
-        let e = read_dir(tmp.path(), false).unwrap();
+        let e = read_dir(tmp.path(), false, &SortOrder::default()).unwrap();
         assert_eq!(e.iter().find(|e| e.name == "f").unwrap().size, 5);
     }
 }

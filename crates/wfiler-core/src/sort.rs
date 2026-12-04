@@ -1,0 +1,443 @@
+//! How a pane orders its entries: by name, extension, size or modification
+//! time, ascending or descending, with directories first or mixed in.
+//!
+//! Names compare in natural order: runs of digits compare as numbers, so
+//! `file2` comes before `file10`, and letters ignore case.
+
+use std::cmp::Ordering;
+use std::fmt;
+use std::str::FromStr;
+
+use crate::entry::{Entry, EntryKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SortKey {
+    #[default]
+    Name,
+    /// The extension, then the name. Directories have no extension.
+    Ext,
+    Size,
+    /// Last modification time.
+    Time,
+}
+
+impl SortKey {
+    pub const ALL: [SortKey; 4] = [SortKey::Name, SortKey::Ext, SortKey::Size, SortKey::Time];
+
+    /// The name used in the config file.
+    pub fn name(self) -> &'static str {
+        match self {
+            SortKey::Name => "name",
+            SortKey::Ext => "ext",
+            SortKey::Size => "size",
+            SortKey::Time => "time",
+        }
+    }
+
+    /// A short label for display.
+    pub fn label(self) -> &'static str {
+        match self {
+            SortKey::Name => "Name",
+            SortKey::Ext => "Ext",
+            SortKey::Size => "Size",
+            SortKey::Time => "Time",
+        }
+    }
+
+    /// The direction picked when switching to this key: A to Z for names,
+    /// largest and newest first for size and time.
+    pub fn default_descending(self) -> bool {
+        matches!(self, SortKey::Size | SortKey::Time)
+    }
+
+    /// The direction in words, e.g. "newest first".
+    pub fn direction_text(self, descending: bool) -> &'static str {
+        match (self, descending) {
+            (SortKey::Name | SortKey::Ext, false) => "A to Z",
+            (SortKey::Name | SortKey::Ext, true) => "Z to A",
+            (SortKey::Size, false) => "smallest first",
+            (SortKey::Size, true) => "largest first",
+            (SortKey::Time, false) => "oldest first",
+            (SortKey::Time, true) => "newest first",
+        }
+    }
+}
+
+impl fmt::Display for SortKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for SortKey {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "name" => Ok(SortKey::Name),
+            "ext" | "extension" => Ok(SortKey::Ext),
+            "size" => Ok(SortKey::Size),
+            "time" | "date" | "mtime" | "modified" => Ok(SortKey::Time),
+            _ => Err(format!(
+                "unknown sort key {s:?} (available: name, ext, size, time)"
+            )),
+        }
+    }
+}
+
+/// A complete sort setting for one pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SortOrder {
+    pub key: SortKey,
+    pub descending: bool,
+    /// List directories (and links to directories) before files, whatever
+    /// the key and direction.
+    pub dirs_first: bool,
+}
+
+impl Default for SortOrder {
+    fn default() -> Self {
+        SortOrder {
+            key: SortKey::Name,
+            descending: false,
+            dirs_first: true,
+        }
+    }
+}
+
+impl SortOrder {
+    /// Switch to `key`. Picking the key already in use reverses the
+    /// direction; another key starts in its default direction.
+    pub fn pick(&mut self, key: SortKey) {
+        if self.key == key {
+            self.descending = !self.descending;
+        } else {
+            self.key = key;
+            self.descending = key.default_descending();
+        }
+    }
+
+    /// Short form for a pane border, e.g. `"Name ↑"` or `"Time ↓ mixed"`.
+    pub fn short_label(&self) -> String {
+        let arrow = if self.descending { '↓' } else { '↑' };
+        let mut s = format!("{} {arrow}", self.key.label());
+        if !self.dirs_first {
+            s.push_str(" mixed");
+        }
+        s
+    }
+
+    /// Long form, e.g. `"Time, newest first, directories first"`.
+    pub fn describe(&self) -> String {
+        format!(
+            "{}, {}, {}",
+            self.key.label(),
+            self.key.direction_text(self.descending),
+            if self.dirs_first {
+                "directories first"
+            } else {
+                "directories mixed in"
+            }
+        )
+    }
+
+    /// Compare two entries. `..` always comes first.
+    pub fn compare(&self, a: &Entry, b: &Entry) -> Ordering {
+        let not_parent = |e: &Entry| e.kind != EntryKind::Parent;
+        not_parent(a)
+            .cmp(&not_parent(b))
+            .then_with(|| {
+                if self.dirs_first {
+                    b.is_dir_like().cmp(&a.is_dir_like())
+                } else {
+                    Ordering::Equal
+                }
+            })
+            .then_with(|| {
+                let by_key = self.compare_key(a, b);
+                if self.descending {
+                    by_key.reverse()
+                } else {
+                    by_key
+                }
+            })
+            // Equal size or time: keep a stable, readable A to Z order.
+            .then_with(|| natural_cmp(&a.name, &b.name))
+    }
+
+    fn compare_key(&self, a: &Entry, b: &Entry) -> Ordering {
+        match self.key {
+            SortKey::Name => natural_cmp(&a.name, &b.name),
+            SortKey::Ext => natural_cmp(&extension(a), &extension(b))
+                .then_with(|| natural_cmp(&a.name, &b.name)),
+            SortKey::Size => a.size.cmp(&b.size),
+            SortKey::Time => a.modified.cmp(&b.modified),
+        }
+    }
+
+    pub fn sort(&self, entries: &mut [Entry]) {
+        entries.sort_by(|a, b| self.compare(a, b));
+    }
+}
+
+/// The extension used for sorting: the part after the last dot, lower case.
+/// Directories and names like `.bashrc` or `Makefile` have none.
+fn extension(e: &Entry) -> String {
+    if e.is_dir_like() {
+        return String::new();
+    }
+    match e.name.rfind('.') {
+        Some(i) if i > 0 => e.name[i + 1..].to_lowercase(),
+        _ => String::new(),
+    }
+}
+
+/// Natural order: digit runs compare by value (`2` < `10`), other characters
+/// compare ignoring case. Names that are still equal (`a01` / `a1`, `A` /
+/// `a`) fall back to fewer leading zeros first, then plain code points, so
+/// the order is total and stable.
+pub fn natural_cmp(a: &str, b: &str) -> Ordering {
+    let mut x = a.chars().peekable();
+    let mut y = b.chars().peekable();
+    let mut zeros = Ordering::Equal;
+    loop {
+        match (x.peek().copied(), y.peek().copied()) {
+            (None, None) => break,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                let p = digit_run(&mut x);
+                let q = digit_run(&mut y);
+                let (pt, qt) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                let ord = pt.len().cmp(&qt.len()).then_with(|| pt.cmp(qt));
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+                if zeros == Ordering::Equal {
+                    zeros = p.len().cmp(&q.len());
+                }
+            }
+            (Some(c), Some(d)) => {
+                x.next();
+                y.next();
+                if c != d {
+                    let ord = c.to_lowercase().cmp(d.to_lowercase());
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                }
+            }
+        }
+    }
+    zeros.then_with(|| a.cmp(b))
+}
+
+fn digit_run(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+    let mut s = String::new();
+    while let Some(c) = it.next_if(char::is_ascii_digit) {
+        s.push(c);
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
+
+    fn file(name: &str, size: u64, age_secs: u64) -> Entry {
+        Entry {
+            name: name.into(),
+            path: PathBuf::from(name),
+            kind: EntryKind::File,
+            points_to_dir: false,
+            size,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - age_secs)),
+            hidden: false,
+        }
+    }
+
+    fn dir(name: &str) -> Entry {
+        Entry {
+            kind: EntryKind::Dir,
+            points_to_dir: true,
+            size: 0,
+            ..file(name, 0, 0)
+        }
+    }
+
+    fn parent() -> Entry {
+        Entry {
+            kind: EntryKind::Parent,
+            ..dir("..")
+        }
+    }
+
+    fn sorted(order: SortOrder, mut v: Vec<Entry>) -> Vec<String> {
+        order.sort(&mut v);
+        v.into_iter().map(|e| e.name).collect()
+    }
+
+    fn sample() -> Vec<Entry> {
+        vec![
+            file("b.txt", 300, 50),
+            file("file10.md", 10, 10),
+            dir("zdir"),
+            file("A.TXT", 20, 30),
+            parent(),
+            file("file2.md", 5000, 99),
+            dir("adir"),
+            file("Makefile", 20, 1),
+        ]
+    }
+
+    #[test]
+    fn natural_order() {
+        let mut v = vec![
+            "file10", "file2", "File1", "a01", "a1", "b", "B", "a", "x9y", "x10",
+        ];
+        v.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            v,
+            ["a", "a1", "a01", "B", "b", "File1", "file2", "file10", "x9y", "x10"]
+        );
+        assert_eq!(natural_cmp("img_0010", "img_9"), Ordering::Greater);
+        assert_eq!(
+            natural_cmp("99999999999999999999999", "100000000000000000000000"),
+            Ordering::Less
+        );
+        assert_eq!(natural_cmp("あ2", "あ10"), Ordering::Less);
+    }
+
+    #[test]
+    fn by_name_dirs_first() {
+        let order = SortOrder::default();
+        assert_eq!(
+            sorted(order, sample()),
+            [
+                "..",
+                "adir",
+                "zdir",
+                "A.TXT",
+                "b.txt",
+                "file2.md",
+                "file10.md",
+                "Makefile"
+            ]
+        );
+        let rev = SortOrder {
+            descending: true,
+            ..order
+        };
+        // Directories stay first; `..` stays on top.
+        assert_eq!(
+            sorted(rev, sample()),
+            [
+                "..",
+                "zdir",
+                "adir",
+                "Makefile",
+                "file10.md",
+                "file2.md",
+                "b.txt",
+                "A.TXT"
+            ]
+        );
+        let mixed = SortOrder {
+            dirs_first: false,
+            ..order
+        };
+        assert_eq!(
+            sorted(mixed, sample()),
+            [
+                "..",
+                "A.TXT",
+                "adir",
+                "b.txt",
+                "file2.md",
+                "file10.md",
+                "Makefile",
+                "zdir"
+            ]
+        );
+    }
+
+    #[test]
+    fn by_ext_size_time() {
+        let mut order = SortOrder::default();
+        order.pick(SortKey::Ext);
+        assert_eq!(
+            sorted(order, sample()),
+            [
+                "..",
+                "adir",
+                "zdir",
+                "Makefile",
+                "file2.md",
+                "file10.md",
+                "A.TXT",
+                "b.txt"
+            ]
+        );
+        order.pick(SortKey::Size); // largest first; ties by name
+        assert!(order.descending);
+        assert_eq!(
+            sorted(order, sample()),
+            [
+                "..",
+                "adir",
+                "zdir",
+                "file2.md",
+                "b.txt",
+                "A.TXT",
+                "Makefile",
+                "file10.md"
+            ]
+        );
+        order.pick(SortKey::Time); // newest first
+        assert_eq!(
+            sorted(order, sample()),
+            [
+                "..",
+                "adir",
+                "zdir",
+                "Makefile",
+                "file10.md",
+                "A.TXT",
+                "b.txt",
+                "file2.md"
+            ]
+        );
+        order.pick(SortKey::Time); // same key again: oldest first
+        assert!(!order.descending);
+        assert_eq!(
+            sorted(order, sample()),
+            [
+                "..",
+                "adir",
+                "zdir",
+                "file2.md",
+                "b.txt",
+                "A.TXT",
+                "file10.md",
+                "Makefile"
+            ]
+        );
+    }
+
+    #[test]
+    fn labels_and_parsing() {
+        let mut o = SortOrder::default();
+        assert_eq!(o.short_label(), "Name ↑");
+        o.pick(SortKey::Time);
+        o.dirs_first = false;
+        assert_eq!(o.short_label(), "Time ↓ mixed");
+        assert_eq!(o.describe(), "Time, newest first, directories mixed in");
+        for k in SortKey::ALL {
+            assert_eq!(k.name().parse::<SortKey>().unwrap(), k);
+        }
+        assert_eq!("Date".parse::<SortKey>().unwrap(), SortKey::Time);
+        assert!("colour".parse::<SortKey>().is_err());
+    }
+}

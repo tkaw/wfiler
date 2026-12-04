@@ -428,7 +428,8 @@ impl Worker {
                 Some(p) => p,
                 None => match self.ask(src, &dst) {
                     Choice::Yes => true,
-                    Choice::No => false,
+                    // Not asked here; treat like the safe answer.
+                    Choice::No | Choice::Pick(_) => false,
                     Choice::YesToAll => {
                         self.policy = Some(true);
                         true
