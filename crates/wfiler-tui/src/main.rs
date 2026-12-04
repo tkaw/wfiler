@@ -15,7 +15,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
 use wfiler_core::{
-    launch, tr, Action, Config, Filer, HelpOutcome, HelpView, Lang, Outcome, RecentDirs,
+    launch, tr, Action, Bookmarks, Config, Filer, HelpOutcome, HelpView, Lang, Outcome, RecentDirs,
 };
 
 const USAGE: &str = "\
@@ -60,7 +60,8 @@ fn main() -> Result<()> {
     filer.set_columns(config.columns.clone());
     filer.set_open_policy(config.open_policy.clone());
     let recent_error = load_recent(&mut filer, &config);
-    if let Some(err) = config_error.or(recent_error) {
+    let bookmarks_error = load_bookmarks(&mut filer);
+    if let Some(err) = config_error.or(recent_error).or(bookmarks_error) {
         filer.set_status(err);
     }
 
@@ -266,6 +267,34 @@ fn load_recent(filer: &mut Filer, config: &Config) -> Option<String> {
             lang,
             "cannot read recent directories from {file}: {e}",
             "最近使ったフォルダを {file} から読めません: {e}"
+        )
+    })
+}
+
+/// Where the bookmarks are saved: `bookmarks.toml` next to the default
+/// config file (`~/.config/wfiler/` on Linux, `%APPDATA%\wfiler\` on
+/// Windows). It is a settings-like file the user may edit, back up or
+/// carry to another machine, so it lives with the config, not the data.
+fn bookmarks_file() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("wfiler").join("bookmarks.toml"))
+}
+
+/// Give the filer its bookmarks. Returns a message when the file cannot
+/// be read (the bookmarks are then not saved until it is fixed).
+fn load_bookmarks(filer: &mut Filer) -> Option<String> {
+    let Some(file) = bookmarks_file() else {
+        filer.set_bookmarks(Bookmarks::in_memory());
+        return None;
+    };
+    let (bookmarks, err) = Bookmarks::load(&file, dirs::home_dir());
+    filer.set_bookmarks(bookmarks);
+    let lang = filer.lang();
+    err.map(|e| {
+        let file = file.display();
+        tr!(
+            lang,
+            "{file}: {e} (fix the file; bookmarks are not saved until then)",
+            "{file}: {e}（ファイルを直すまでブックマークの変更は保存されません）"
         )
     })
 }

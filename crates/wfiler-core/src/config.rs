@@ -22,6 +22,8 @@
 //! max = 50               # how many to keep; 0 turns the list off
 //! save = true            # false: keep them for this session only
 //!
+//! # Bookmarks live in their own file, bookmarks.toml (see bookmark.rs).
+//!
 //! [open]                 # checks before opening a file with its app
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
@@ -282,6 +284,18 @@ mod tests {
         assert!(Config::from_toml("").unwrap().mouse);
         assert!(!Config::from_toml("mouse = false").unwrap().mouse);
         assert!(Config::from_toml("mouse = \"no\"").is_err());
+    }
+
+    #[test]
+    fn bookmark_keys() {
+        let cfg = Config::from_toml("[keys]\nbookmark_1 = 'F3'\nbookmarks = []").unwrap();
+        assert_eq!(
+            cfg.keymap.get(&"F3".parse().unwrap()),
+            Some(Action::GoBookmark(1))
+        );
+        assert_eq!(cfg.keymap.get(&"1".parse().unwrap()), None);
+        assert!(cfg.keymap.keys_for(Action::Bookmarks).is_empty());
+        assert!(Config::from_toml("[keys]\nbookmark_0 = 'x'").is_err());
     }
 
     #[test]

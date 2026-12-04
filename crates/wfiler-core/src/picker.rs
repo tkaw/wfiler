@@ -1,13 +1,13 @@
 //! A list of directories to pick from, narrowed as you type.
 //!
-//! Used for the recently used directories, and meant to be reused for
-//! bookmarks: the list only knows paths and what kind of list it is; the
+//! Used for the recently used directories and for the bookmarks: the list
+//! only knows paths (with optional names) and what kind of list it is; the
 //! [`Filer`](crate::Filer) decides what picking, removing or clearing does
 //! for each [`PickerKind`].
 //!
 //! Typing narrows the list with the same rules as the search and filter
 //! ([`Matcher`]: substring or wildcards, smart case, full / half width,
-//! hiragana / katakana), applied to the whole path.
+//! hiragana / katakana), applied to the whole path and to the name.
 
 use std::path::{Path, PathBuf};
 
@@ -20,13 +20,32 @@ use crate::search::Matcher;
 pub enum PickerKind {
     /// Recently used directories, most recent first.
     Recent,
+    /// Bookmarked directories, in the user's order.
+    Bookmarks,
 }
 
 impl PickerKind {
     pub fn title(self, lang: Lang) -> &'static str {
         match self {
             PickerKind::Recent => lang.pick("Recent directories", "最近使ったフォルダ"),
+            PickerKind::Bookmarks => lang.pick("Bookmarks", "ブックマーク"),
         }
+    }
+
+    /// Shown when the list has nothing at all.
+    pub fn empty_message(self, lang: Lang) -> &'static str {
+        match self {
+            PickerKind::Recent => lang.pick("(no directories yet)", "（まだありません）"),
+            PickerKind::Bookmarks => lang.pick(
+                "(no bookmarks yet: Insert adds the current directory)",
+                "（まだありません。Insert で現在のフォルダを追加）",
+            ),
+        }
+    }
+
+    /// Whether the first nine items show their number (the keys 1 to 9).
+    pub fn numbered(self) -> bool {
+        self == PickerKind::Bookmarks
     }
 
     /// The commands offered in this list, in display order.
@@ -36,6 +55,15 @@ impl PickerKind {
                 PickerCommand::Open,
                 PickerCommand::Remove,
                 PickerCommand::ClearAll,
+                PickerCommand::Close,
+            ],
+            PickerKind::Bookmarks => &[
+                PickerCommand::Open,
+                PickerCommand::Add,
+                PickerCommand::Rename,
+                PickerCommand::MoveUp,
+                PickerCommand::MoveDown,
+                PickerCommand::Remove,
                 PickerCommand::Close,
             ],
         }
@@ -51,6 +79,13 @@ pub enum PickerCommand {
     Remove,
     /// Empty the whole list (asks first).
     ClearAll,
+    /// Add the active pane's directory (bookmarks; asks for a name).
+    Add,
+    /// Change the selected item's name (bookmarks).
+    Rename,
+    /// Move the selected item one place up / down (bookmarks).
+    MoveUp,
+    MoveDown,
     Close,
 }
 
@@ -61,6 +96,10 @@ impl PickerCommand {
             PickerCommand::Open => "Enter",
             PickerCommand::Remove => "Delete",
             PickerCommand::ClearAll => "Shift+Delete",
+            PickerCommand::Add => "Insert",
+            PickerCommand::Rename => "F2",
+            PickerCommand::MoveUp => "Ctrl+Up",
+            PickerCommand::MoveDown => "Ctrl+Down",
             PickerCommand::Close => "Esc",
         }
     }
@@ -70,6 +109,10 @@ impl PickerCommand {
             PickerCommand::Open => Text::new("go", "移動"),
             PickerCommand::Remove => Text::new("remove", "一覧から削除"),
             PickerCommand::ClearAll => Text::new("clear all", "すべて消去"),
+            PickerCommand::Add => Text::new("add", "追加"),
+            PickerCommand::Rename => Text::new("name", "名前変更"),
+            PickerCommand::MoveUp => Text::new("up", "上へ"),
+            PickerCommand::MoveDown => Text::new("down", "下へ"),
             PickerCommand::Close => Text::new("close", "閉じる"),
         };
         t.get(lang)
@@ -80,6 +123,8 @@ impl PickerCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerItem {
     pub path: PathBuf,
+    /// Shown before the path, if set (bookmarks).
+    pub name: Option<String>,
     /// The directory could not be found when the list was opened (e.g. it
     /// was deleted, or a drive is not connected). It stays listed, shown
     /// differently, so it can be removed or picked again later.
@@ -107,13 +152,18 @@ impl Picker {
     /// starts on the first one that is not `current` (the directory shown
     /// now), so Enter goes back to where you were before.
     pub fn new(kind: PickerKind, paths: &[PathBuf], current: Option<&Path>) -> Self {
-        let items = paths
-            .iter()
-            .map(|p| PickerItem {
-                path: p.clone(),
-                missing: !probably_exists(p),
-            })
-            .collect();
+        let named: Vec<(PathBuf, Option<String>)> =
+            paths.iter().map(|p| (p.clone(), None)).collect();
+        Self::with_names(kind, &named, current)
+    }
+
+    /// Like [`Picker::new`], with a name for each path.
+    pub fn with_names(
+        kind: PickerKind,
+        paths: &[(PathBuf, Option<String>)],
+        current: Option<&Path>,
+    ) -> Self {
+        let items = make_items(paths);
         let mut picker = Picker {
             kind,
             items,
@@ -152,6 +202,17 @@ impl Picker {
     /// The items that match the typed text, in list order.
     pub fn shown(&self) -> impl Iterator<Item = &PickerItem> {
         self.shown.iter().map(|&i| &self.items[i])
+    }
+
+    /// Like [`Picker::shown`], with each item's place in the whole list
+    /// (from 0), which is what the number keys use.
+    pub fn shown_indexed(&self) -> impl Iterator<Item = (usize, &PickerItem)> {
+        self.shown.iter().map(|&i| (i, &self.items[i]))
+    }
+
+    /// Whether text is typed (the list may be narrowed).
+    pub fn is_narrowed(&self) -> bool {
+        !self.input.text().is_empty()
     }
 
     pub fn shown_count(&self) -> usize {
@@ -195,8 +256,10 @@ impl Picker {
             .iter()
             .enumerate()
             .filter(|(_, it)| {
-                m.as_ref()
-                    .is_none_or(|m| m.is_match(&it.path.to_string_lossy()))
+                m.as_ref().is_none_or(|m| {
+                    m.is_match(&it.path.to_string_lossy())
+                        || it.name.as_deref().is_some_and(|n| m.is_match(n))
+                })
             })
             .map(|(i, _)| i)
             .collect();
@@ -269,12 +332,36 @@ impl Picker {
         self.scroll_into_view();
     }
 
+    /// Show `paths` instead (after the owner changed its list), keeping
+    /// the typed text. The cursor goes to `focus` when it is shown, else
+    /// stays at the same row.
+    pub(crate) fn replace(&mut self, paths: &[(PathBuf, Option<String>)], focus: Option<&Path>) {
+        self.items = make_items(paths);
+        let cursor = self.cursor;
+        self.refilter();
+        self.cursor = focus
+            .and_then(|f| self.shown.iter().position(|&i| self.items[i].path == f))
+            .unwrap_or(cursor.min(self.shown.len().saturating_sub(1)));
+        self.scroll_into_view();
+    }
+
     pub(crate) fn clear(&mut self) {
         self.items.clear();
         self.refilter();
         self.cursor = 0;
         self.offset = 0;
     }
+}
+
+fn make_items(paths: &[(PathBuf, Option<String>)]) -> Vec<PickerItem> {
+    paths
+        .iter()
+        .map(|(p, name)| PickerItem {
+            path: p.clone(),
+            name: name.clone(),
+            missing: !probably_exists(p),
+        })
+        .collect()
 }
 
 /// Whether `p` is an existing directory. Network paths (`\\server\share`
@@ -373,5 +460,25 @@ mod tests {
         assert_eq!(p.total_count(), 9);
         p.clear();
         assert!(p.current().is_none());
+    }
+
+    #[test]
+    fn names_narrow_and_replace_keeps_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("a");
+        let b = tmp.path().join("b");
+        let items = vec![(a.clone(), Some("仕事".to_string())), (b.clone(), None)];
+        let mut p = Picker::with_names(PickerKind::Bookmarks, &items, None);
+        assert!(!p.is_narrowed());
+        p.edit(|i| i.insert('仕'));
+        assert!(p.is_narrowed());
+        assert_eq!(p.shown_count(), 1);
+        let shown: Vec<_> = p.shown_indexed().map(|(i, it)| (i, it.missing)).collect();
+        assert_eq!(shown, [(0, true)]);
+        // Swapped and renamed by the owner: the text stays, the cursor follows.
+        let items = vec![(b.clone(), Some("仕事2".into())), (a.clone(), None)];
+        p.replace(&items, Some(&b));
+        assert_eq!(p.current().unwrap().path, b);
+        assert_eq!(p.shown_count(), 1);
     }
 }

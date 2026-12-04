@@ -52,6 +52,16 @@ mouse = true
 # max = 50       # how many to keep, 0 to 1000; 0 turns the list off
 # save = true    # false: keep it for this session only, nothing on disk
 
+# Bookmarks (b: list, B: add the current directory, 1-9: go to that one)
+# are not set here: they are kept in bookmarks.toml in this file's folder,
+# which wfiler rewrites on each change (so your comments here stay intact).
+# You can edit it by hand:
+#   [[bookmark]]
+#   name = "Projects"      # optional
+#   path = "~/src"         # absolute, or starting with ~ (home)
+# ブックマーク（b: 一覧、B: 追加、1〜9: その番号へ移動）は、このファイルと
+# 同じフォルダの bookmarks.toml に保存されます（手で編集可）。
+
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
 #
@@ -64,6 +74,9 @@ mouse = true
 # history_back = ["Alt+Left", "["]     # previous directory of this pane
 # history_forward = ["Alt+Right", "]"]
 # recent_dirs = ["h"]       # list of recently used directories
+# bookmarks = ["b"]         # list of bookmarks
+# add_bookmark = ["B"]      # bookmark the current directory
+# bookmark_1 = ["1"]        # go to bookmark 1 (bookmark_1 .. bookmark_9)
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]
