@@ -206,6 +206,10 @@ impl Preset {
                 (".", ToggleHidden),
                 ("Ctrl+r", Refresh),
                 ("F5", Refresh),
+                ("/", Search),
+                ("n", SearchNext),
+                ("N", SearchPrev),
+                ("f", Filter),
                 ("c", Copy),
                 ("m", Move),
                 ("d", Delete),
@@ -245,6 +249,10 @@ impl Preset {
                 ("V", MarkAll),
                 ("z", ToggleHidden),
                 ("Ctrl+r", Refresh),
+                ("/", Search),
+                ("n", SearchNext),
+                ("N", SearchPrev),
+                ("f", Filter),
                 ("y", Copy),
                 ("p", Move),
                 ("D", Delete),
@@ -362,6 +370,21 @@ mod tests {
         assert_eq!(km.get(&chord("e")), Some(Action::Edit));
         assert_eq!(km.get(&chord("Backspace")), Some(Action::Parent));
         assert_eq!(km.get(&chord("Tab")), Some(Action::SwitchPane));
+        assert_eq!(km.get(&chord("/")), Some(Action::Search));
+        assert_eq!(km.get(&chord("n")), Some(Action::SearchNext));
+        assert_eq!(km.get(&chord("N")), Some(Action::SearchPrev));
+        assert_eq!(km.get(&chord("f")), Some(Action::Filter));
+    }
+
+    #[test]
+    fn presets_have_no_duplicate_keys() {
+        for preset in [Preset::Fd, Preset::Vim] {
+            let mut seen = std::collections::HashSet::new();
+            for (key, _) in preset.bindings() {
+                let c: KeyChord = key.parse().unwrap();
+                assert!(seen.insert(c), "{preset:?}: {key} bound twice");
+            }
+        }
     }
 
     #[test]

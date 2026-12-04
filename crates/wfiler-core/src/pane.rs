@@ -3,12 +3,18 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::entry::{self, Entry, EntryKind};
+use crate::search::Matcher;
 
 /// One side of the two-pane view: a directory, its listing, a cursor and marks.
 #[derive(Debug)]
 pub struct Pane {
     cwd: PathBuf,
+    /// Everything in the directory (after the hidden-file setting).
+    all: Vec<Entry>,
+    /// What is shown: `all` narrowed by `filter`. The cursor indexes this.
     entries: Vec<Entry>,
+    /// Show only names matching this. Cleared when the directory changes.
+    filter: Option<Matcher>,
     cursor: usize,
     /// Index of the first visible row. Kept here so every front end scrolls
     /// the same way; call [`Pane::scroll_into_view`] before drawing.
@@ -23,7 +29,9 @@ impl Pane {
         let entries = entry::read_dir(&cwd, show_hidden)?;
         Ok(Pane {
             cwd,
+            all: entries.clone(),
             entries,
+            filter: None,
             cursor: 0,
             offset: 0,
             marked: HashSet::new(),
@@ -61,6 +69,115 @@ impl Pane {
 
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
+    }
+
+    /// The filter in effect, as typed.
+    pub fn filter(&self) -> Option<&str> {
+        self.filter.as_ref().map(Matcher::query)
+    }
+
+    /// Number of entries in the directory, shown or not (without `..`).
+    pub fn total_count(&self) -> usize {
+        count_real(&self.all)
+    }
+
+    /// Number of entries shown (without `..`).
+    pub fn shown_count(&self) -> usize {
+        count_real(&self.entries)
+    }
+
+    /// Show only entries whose name matches `query` (`..` always stays);
+    /// `None` or an empty query shows everything. The cursor stays on the
+    /// same entry if it is still shown, else goes to the first match. Marks
+    /// on entries that get hidden are dropped, so an operation never acts
+    /// on files you cannot see.
+    pub fn set_filter(&mut self, query: Option<&str>) {
+        self.filter = query.and_then(Matcher::new);
+        // Off `..` when filtering, so the cursor lands on the first match.
+        let keep = self
+            .current()
+            .filter(|e| self.filter.is_none() || e.kind != EntryKind::Parent)
+            .map(|e| e.name.clone());
+        self.apply_filter();
+        let pos = keep
+            .and_then(|n| self.entries.iter().position(|e| e.name == n))
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .position(|e| e.kind != EntryKind::Parent)
+            });
+        self.cursor = pos.unwrap_or(0);
+        self.offset = 0;
+    }
+
+    fn apply_filter(&mut self) {
+        self.entries = match &self.filter {
+            None => self.all.clone(),
+            Some(m) => self
+                .all
+                .iter()
+                .filter(|e| e.kind == EntryKind::Parent || m.is_match(&e.name))
+                .cloned()
+                .collect(),
+        };
+        let shown: HashSet<&PathBuf> = self.entries.iter().map(|e| &e.path).collect();
+        self.marked.retain(|p| shown.contains(p));
+    }
+
+    /// Index of the next entry (not `..`) matching `m`, searching from
+    /// `from` in the given direction and wrapping around. `from` itself is
+    /// checked first only when `inclusive`.
+    pub fn find(&self, m: &Matcher, from: usize, forward: bool, inclusive: bool) -> Option<usize> {
+        let n = self.entries.len();
+        if n == 0 {
+            return None;
+        }
+        let from = from.min(n - 1);
+        let start = if inclusive { 0 } else { 1 };
+        (start..start + n)
+            .map(|k| {
+                if forward {
+                    (from + k) % n
+                } else {
+                    (from + n * 2 - k) % n
+                }
+            })
+            .find(|&i| {
+                let e = &self.entries[i];
+                e.kind != EntryKind::Parent && m.is_match(&e.name)
+            })
+    }
+
+    /// How many shown entries match `m`, and the 1-based position of the
+    /// cursor among them (0 if the cursor is not on a match).
+    pub fn match_stats(&self, m: &Matcher) -> (usize, usize) {
+        let mut count = 0;
+        let mut position = 0;
+        for (i, e) in self.entries.iter().enumerate() {
+            if e.kind != EntryKind::Parent && m.is_match(&e.name) {
+                count += 1;
+                if i == self.cursor {
+                    position = count;
+                }
+            }
+        }
+        (count, position)
+    }
+
+    /// Put the cursor on entry `index` (clamped).
+    pub fn set_cursor(&mut self, index: usize) {
+        self.cursor = index.min(self.entries.len().saturating_sub(1));
+    }
+
+    /// Put the cursor on the entry called `name`, if shown.
+    pub fn select(&mut self, name: &str) -> bool {
+        match self.entries.iter().position(|e| e.name == name) {
+            Some(i) => {
+                self.cursor = i;
+                true
+            }
+            None => false,
+        }
     }
 
     /// Paths an operation should act on: the marked entries, or the entry
@@ -110,12 +227,17 @@ impl Pane {
     }
 
     /// Change to `dir`, placing the cursor on `select` if it is listed.
+    /// Moving to another directory clears the filter.
     pub fn chdir(&mut self, dir: impl Into<PathBuf>, select: Option<&str>) -> io::Result<()> {
         let dir = normalize(dir.into())?;
         let entries = entry::read_dir(&dir, self.show_hidden)?;
+        if dir != self.cwd {
+            self.filter = None;
+        }
         self.cwd = dir;
-        self.entries = entries;
+        self.all = entries;
         self.marked.clear();
+        self.apply_filter();
         self.offset = 0;
         self.cursor = select
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
@@ -215,6 +337,13 @@ impl Pane {
         self.show_hidden = show;
         self.refresh()
     }
+}
+
+fn count_real(entries: &[Entry]) -> usize {
+    entries
+        .iter()
+        .filter(|e| e.kind != EntryKind::Parent)
+        .count()
 }
 
 /// Make `dir` absolute and canonical without the `\\?\` prefix on Windows.
@@ -318,6 +447,78 @@ mod tests {
         fs::remove_file(tmp.path().join("file.txt")).unwrap();
         pane.refresh().unwrap();
         assert_eq!(pane.current().unwrap().name, "sub");
+    }
+
+    fn names(pane: &Pane) -> Vec<&str> {
+        pane.entries().iter().map(|e| e.name.as_str()).collect()
+    }
+
+    #[test]
+    fn filter_narrows_and_keeps_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["a.txt", "b.TXT", "c.md", "報告書.txt"] {
+            fs::write(tmp.path().join(n), "").unwrap();
+        }
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        pane.select("c.md");
+        pane.toggle_mark(); // marks c.md
+        pane.select("a.txt");
+        pane.toggle_mark(); // marks a.txt
+        assert_eq!(pane.marked_count(), 2);
+
+        pane.set_filter(Some("*.txt"));
+        assert_eq!(names(&pane), ["..", "a.txt", "b.TXT", "報告書.txt"]);
+        assert_eq!((pane.shown_count(), pane.total_count()), (3, 4));
+        assert_eq!(pane.filter(), Some("*.txt"));
+        // The hidden c.md lost its mark; a.txt kept its.
+        assert_eq!(pane.marked_count(), 1);
+        let targets = pane.targets();
+        assert_eq!(targets.len(), 1);
+        assert!(targets[0].ends_with("a.txt"));
+
+        // Refresh keeps the filter; a new matching file shows up.
+        fs::write(tmp.path().join("d.txt"), "").unwrap();
+        pane.refresh().unwrap();
+        assert!(names(&pane).contains(&"d.txt"));
+
+        pane.set_filter(Some("報告"));
+        assert_eq!(names(&pane), ["..", "報告書.txt"]);
+        assert_eq!(pane.current().unwrap().name, "報告書.txt");
+
+        pane.set_filter(None);
+        assert_eq!(pane.shown_count(), 5);
+        assert_eq!(pane.current().unwrap().name, "報告書.txt");
+    }
+
+    #[test]
+    fn changing_directory_clears_filter() {
+        let tmp = setup();
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        pane.set_filter(Some("sub"));
+        assert_eq!(names(&pane), ["..", "sub"]);
+        assert!(pane.enter().unwrap());
+        assert_eq!(pane.filter(), None);
+        pane.go_parent().unwrap();
+        assert_eq!(names(&pane), ["..", "sub", "file.txt"]);
+    }
+
+    #[test]
+    fn find_wraps_and_skips_parent() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["a1", "b", "a2"] {
+            fs::write(tmp.path().join(n), "").unwrap();
+        }
+        // [.., a1, a2, b]
+        let pane = Pane::new(tmp.path(), false).unwrap();
+        let m = Matcher::new("a").unwrap();
+        assert_eq!(pane.find(&m, 0, true, true), Some(1));
+        assert_eq!(pane.find(&m, 1, true, true), Some(1));
+        assert_eq!(pane.find(&m, 1, true, false), Some(2));
+        assert_eq!(pane.find(&m, 2, true, false), Some(1));
+        assert_eq!(pane.find(&m, 1, false, false), Some(2));
+        assert_eq!(pane.find(&m, 3, false, false), Some(2));
+        assert_eq!(pane.find(&Matcher::new("zz").unwrap(), 0, true, true), None);
+        assert_eq!(pane.match_stats(&m), (2, 0));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Choice, Filer, Key, KeyChord, Outcome};
+use wfiler_core::{Choice, Filer, Key, KeyChord, LineInput, Outcome};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -61,9 +61,33 @@ pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         }
         return Outcome::Continue;
     }
-    let Some(input) = filer.dialog_input_mut() else {
-        return Outcome::Continue;
-    };
+    if let Some(input) = filer.dialog_input_mut() {
+        edit_line(input, ev);
+    }
+    Outcome::Continue
+}
+
+/// Handle a key while the search or filter line is open. These keys are
+/// fixed: letters always go into the text, so the field works the same
+/// whatever the key bindings are.
+pub fn prompt_key(filer: &mut Filer, ev: KeyEvent) {
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    match ev.code {
+        KeyCode::Esc => filer.prompt_cancel(),
+        KeyCode::Char('c' | 'g') if ctrl => filer.prompt_cancel(),
+        KeyCode::Enter => filer.prompt_accept(),
+        KeyCode::Down | KeyCode::Tab => filer.prompt_next(true),
+        KeyCode::Up | KeyCode::BackTab => filer.prompt_next(false),
+        KeyCode::Char('n') if ctrl => filer.prompt_next(true),
+        KeyCode::Char('p') if ctrl => filer.prompt_next(false),
+        _ => filer.edit_prompt(|input| edit_line(input, ev)),
+    }
+}
+
+/// Shared line editing for dialog text fields and the search line.
+fn edit_line(input: &mut LineInput, ev: KeyEvent) {
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = ev.modifiers.contains(KeyModifiers::ALT);
     match ev.code {
         KeyCode::Char('a') if ctrl => input.home(),
         KeyCode::Char('e') if ctrl => input.end(),
@@ -81,7 +105,6 @@ pub fn dialog_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         KeyCode::End => input.end(),
         _ => {}
     }
-    Outcome::Continue
 }
 
 #[cfg(test)]
@@ -121,6 +144,38 @@ mod tests {
         press(&mut f, KeyCode::Esc);
         assert!(f.dialog().is_none());
         assert!(!tmp.path().join("x").exists());
+    }
+
+    #[test]
+    fn prompt_keys_type_move_and_finish() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["nn1", "qq", "nn2"] {
+            std::fs::write(tmp.path().join(n), "").unwrap();
+        }
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let key = |f: &mut Filer, code, m| prompt_key(f, KeyEvent::new(code, m));
+        let cur = |f: &Filer| f.active_pane().current().unwrap().name.clone();
+        f.apply(wfiler_core::Action::Search, 10);
+        // Letters bound to actions ("n", "q") are typed, not run.
+        key(&mut f, KeyCode::Char('n'), KeyModifiers::NONE);
+        key(&mut f, KeyCode::Char('N'), KeyModifiers::SHIFT);
+        assert_eq!(f.prompt().unwrap().input().text(), "nN");
+        key(&mut f, KeyCode::Backspace, KeyModifiers::NONE);
+        assert_eq!(cur(&f), "nn1");
+        key(&mut f, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(cur(&f), "nn2");
+        key(&mut f, KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert_eq!(cur(&f), "nn1");
+        key(&mut f, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(f.prompt().is_none());
+        assert_eq!(cur(&f), "nn1");
+
+        f.apply(wfiler_core::Action::Filter, 10);
+        key(&mut f, KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(f.active_pane().shown_count(), 1);
+        key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(f.prompt().is_none());
+        assert_eq!(f.active_pane().shown_count(), 3);
     }
 
     #[test]

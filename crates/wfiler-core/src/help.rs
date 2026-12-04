@@ -53,6 +53,15 @@ const GROUPS: &[(&str, &[Action])] = &[
     ),
     ("Open and edit", &[Action::Open, Action::Edit]),
     (
+        "Search and filter",
+        &[
+            Action::Search,
+            Action::SearchNext,
+            Action::SearchPrev,
+            Action::Filter,
+        ],
+    ),
+    (
         "Select and view",
         &[
             Action::ToggleMark,
@@ -98,6 +107,19 @@ pub fn sections(keymap: &Keymap) -> Vec<HelpSection> {
                 .collect(),
         })
         .collect();
+    out.push(HelpSection {
+        title: "While typing a search or filter".into(),
+        entries: vec![
+            fixed(&["Down", "Up"], "Next / previous match"),
+            fixed(&["Ctrl+n", "Ctrl+p"], "Next / previous match"),
+            fixed(&["Enter"], "Done (keep the cursor / the filter)"),
+            fixed(&["Esc", "Ctrl+c"], "Cancel (back to where you were)"),
+            fixed(
+                &["Ctrl+u"],
+                "Clear the text (empty filter + Enter: show all)",
+            ),
+        ],
+    });
     out.push(HelpSection {
         title: "In dialogs".into(),
         entries: vec![
