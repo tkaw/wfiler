@@ -1,0 +1,498 @@
+//! Copy, move and delete in a background thread.
+//!
+//! A [`Job`] runs on its own thread so the front end stays responsive. It
+//! publishes a [`Progress`] snapshot, stops when asked to, and, when a
+//! destination already exists, sends a question back and waits for the
+//! answer. [`crate::Filer`] owns the job and turns those questions into
+//! dialogs.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::dialog::Choice;
+use crate::ops::{self, Monitor, Transfer};
+
+/// What a background job does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Copy,
+    Move,
+    /// Send to the trash (Recycle Bin on Windows).
+    Trash,
+    /// Delete for good.
+    Delete,
+}
+
+impl JobKind {
+    /// "Copying", "Moving", ... for progress displays.
+    pub fn present(self) -> &'static str {
+        match self {
+            JobKind::Copy => "Copying",
+            JobKind::Move => "Moving",
+            JobKind::Trash => "Moving to trash",
+            JobKind::Delete => "Deleting",
+        }
+    }
+
+    fn past(self) -> &'static str {
+        match self {
+            JobKind::Copy => "Copied",
+            JobKind::Move => "Moved",
+            JobKind::Trash => "Moved to trash:",
+            JobKind::Delete => "Deleted",
+        }
+    }
+
+    fn transfer(self) -> Option<Transfer> {
+        match self {
+            JobKind::Copy => Some(Transfer::Copy),
+            JobKind::Move => Some(Transfer::Move),
+            JobKind::Trash | JobKind::Delete => None,
+        }
+    }
+}
+
+/// A snapshot of a running job, for display.
+///
+/// Files are everything but directories. For [`JobKind::Trash`] each
+/// selected item counts as one file, since the trash moves whole trees.
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub kind: JobKind,
+    /// Still counting files to work out the totals.
+    pub scanning: bool,
+    pub files_done: u64,
+    pub files_total: u64,
+    pub bytes_done: u64,
+    pub bytes_total: u64,
+    /// The file being processed (or asked about).
+    pub current: Option<PathBuf>,
+    /// The job waits for an answer to a question.
+    pub waiting: bool,
+    /// Cancellation was requested; the job stops at the next chance.
+    pub cancelling: bool,
+    pub started: Instant,
+}
+
+impl Progress {
+    fn new(kind: JobKind) -> Self {
+        Progress {
+            kind,
+            scanning: true,
+            files_done: 0,
+            files_total: 0,
+            bytes_done: 0,
+            bytes_total: 0,
+            current: None,
+            waiting: false,
+            cancelling: false,
+            started: Instant::now(),
+        }
+    }
+
+    /// Completed share from 0.0 to 1.0, by bytes when there are any,
+    /// otherwise by files.
+    pub fn fraction(&self) -> f64 {
+        let (done, total) = if self.scanning {
+            (0, 1)
+        } else if self.bytes_total > 0 {
+            (self.bytes_done, self.bytes_total)
+        } else {
+            (self.files_done, self.files_total.max(1))
+        };
+        (done as f64 / total as f64).clamp(0.0, 1.0)
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    /// Average speed so far, once there is enough to measure.
+    pub fn bytes_per_sec(&self) -> Option<f64> {
+        let secs = self.elapsed().as_secs_f64();
+        (secs >= 1.0 && self.bytes_done > 0).then(|| self.bytes_done as f64 / secs)
+    }
+}
+
+/// How a job ended.
+#[derive(Debug, Default)]
+pub(crate) struct Summary {
+    pub total: usize,
+    pub done: usize,
+    pub skipped: usize,
+    pub errors: Vec<String>,
+    pub cancelled: bool,
+}
+
+impl Summary {
+    /// The status-bar message, and whether it reports a failure.
+    pub fn message(&self, kind: JobKind, dest_dir: Option<&Path>) -> (String, bool) {
+        let mut msg = String::new();
+        if self.cancelled {
+            msg.push_str("Cancelled. ");
+        }
+        if kind == JobKind::Delete && !self.errors.is_empty() {
+            msg.push_str(&format!("Deleted {} of {}", self.done, self.total));
+        } else {
+            msg.push_str(&format!("{} {}", kind.past(), items(self.done)));
+        }
+        if let Some(dir) = dest_dir {
+            msg.push_str(&format!(" to {}", dir.display()));
+        }
+        if self.skipped > 0 {
+            msg.push_str(&format!(", {} skipped", self.skipped));
+        }
+        let Some(first) = self.errors.first() else {
+            return (msg, false);
+        };
+        let more = match self.errors.len() {
+            1 => String::new(),
+            n => format!(" (+{} more errors)", n - 1),
+        };
+        msg.push_str(&format!("; failed: {first}{more}"));
+        if kind == JobKind::Trash {
+            msg.push_str(" (delete_permanently deletes without the trash)");
+        }
+        (msg, true)
+    }
+}
+
+pub(crate) fn items(n: usize) -> String {
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{n} items")
+    }
+}
+
+/// A message from the worker thread.
+#[derive(Debug)]
+pub(crate) enum Event {
+    /// `dst` exists: overwrite it? Answer with [`Job::answer`].
+    Ask {
+        src: PathBuf,
+        dst: PathBuf,
+    },
+    Done(Summary),
+}
+
+type Shared = Arc<Mutex<Progress>>;
+
+fn lock(p: &Shared) -> MutexGuard<'_, Progress> {
+    p.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Handle to a job running on its own thread. Dropping it cancels the job
+/// and waits for the thread to stop.
+#[derive(Debug)]
+pub(crate) struct Job {
+    pub kind: JobKind,
+    pub dest_dir: Option<PathBuf>,
+    progress: Shared,
+    cancel: Arc<AtomicBool>,
+    events: Receiver<Event>,
+    answers: Sender<Choice>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Job {
+    /// Start processing `items`. `dest_dir` is required for copy and move.
+    pub fn start(kind: JobKind, items: Vec<PathBuf>, dest_dir: Option<PathBuf>) -> Job {
+        let progress = Arc::new(Mutex::new(Progress::new(kind)));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (event_tx, events) = mpsc::channel();
+        let (answers, answer_rx) = mpsc::channel();
+        let worker = Worker {
+            kind,
+            dest_dir: dest_dir.clone(),
+            mon: Mon {
+                progress: progress.clone(),
+                cancel: cancel.clone(),
+            },
+            events: event_tx,
+            answers: answer_rx,
+            policy: None,
+        };
+        let thread = thread::Builder::new()
+            .name("wfiler-job".into())
+            .spawn(move || worker.run(items))
+            .ok();
+        let job = Job {
+            kind,
+            dest_dir,
+            progress,
+            cancel,
+            events,
+            answers,
+            thread,
+        };
+        if job.thread.is_none() {
+            // Could not spawn; the dropped worker closes the channel and
+            // poll() reports the failure.
+            lock(&job.progress).scanning = false;
+        }
+        job
+    }
+
+    pub fn progress(&self) -> Progress {
+        lock(&self.progress).clone()
+    }
+
+    /// Ask the job to stop. Files already processed stay as they are; a
+    /// file copied half way is removed.
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        lock(&self.progress).cancelling = true;
+        // Wake the worker if it waits for an answer.
+        let _ = self.answers.send(Choice::Cancel);
+    }
+
+    pub fn is_cancelling(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Answer the last [`Event::Ask`].
+    pub fn answer(&self, choice: Choice) {
+        if choice == Choice::Cancel {
+            self.cancel();
+        } else {
+            let _ = self.answers.send(choice);
+        }
+    }
+
+    /// The next event, waiting up to `wait` for one (or not at all).
+    pub fn poll(&self, wait: Option<Duration>) -> Option<Event> {
+        let lost = || {
+            Event::Done(Summary {
+                errors: vec!["the operation stopped unexpectedly".into()],
+                ..Summary::default()
+            })
+        };
+        match wait {
+            None => match self.events.try_recv() {
+                Ok(ev) => Some(ev),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(lost()),
+            },
+            Some(d) => match self.events.recv_timeout(d) {
+                Ok(ev) => Some(ev),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => Some(lost()),
+            },
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Some(t) = self.thread.take() {
+            if !t.is_finished() {
+                self.cancel();
+            }
+            let _ = t.join();
+        }
+    }
+}
+
+/// The worker's view of the shared state, passed to [`ops`] functions.
+struct Mon {
+    progress: Shared,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Monitor for Mon {
+    fn begin(&mut self, path: &Path) {
+        lock(&self.progress).current = Some(path.to_path_buf());
+    }
+
+    fn bytes(&mut self, n: u64) {
+        lock(&self.progress).bytes_done += n;
+    }
+
+    fn file_done(&mut self) {
+        lock(&self.progress).files_done += 1;
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
+}
+
+enum ItemResult {
+    Done,
+    Skipped,
+    Failed(String),
+    Cancelled,
+}
+
+struct Worker {
+    kind: JobKind,
+    dest_dir: Option<PathBuf>,
+    mon: Mon,
+    events: Sender<Event>,
+    answers: Receiver<Choice>,
+    /// `Some(true)`: overwrite all, `Some(false)`: skip all.
+    policy: Option<bool>,
+}
+
+impl Worker {
+    fn run(mut self, items: Vec<PathBuf>) {
+        let summary = self.process(&items);
+        let _ = self.events.send(Event::Done(summary));
+    }
+
+    /// Per-item (files, bytes), filling in the totals as it goes.
+    fn measure(&self, items: &[PathBuf]) -> Vec<(u64, u64)> {
+        if self.kind == JobKind::Trash {
+            lock(&self.mon.progress).files_total = items.len() as u64;
+            return vec![(1, 0); items.len()];
+        }
+        let mut sizes = Vec::with_capacity(items.len());
+        let (mut files, mut bytes) = (0, 0);
+        for p in items {
+            let progress = &self.mon.progress;
+            let size = ops::measure(p, &self.mon, &mut |f, b| {
+                let mut g = lock(progress);
+                g.files_total = files + f;
+                g.bytes_total = bytes + b;
+            });
+            files += size.0;
+            bytes += size.1;
+            sizes.push(size);
+        }
+        let mut g = lock(&self.mon.progress);
+        g.files_total = files;
+        g.bytes_total = bytes;
+        sizes
+    }
+
+    fn process(&mut self, items: &[PathBuf]) -> Summary {
+        let mut s = Summary {
+            total: items.len(),
+            ..Summary::default()
+        };
+        let sizes = self.measure(items);
+        lock(&self.mon.progress).scanning = false;
+        let mut base = (0, 0);
+        for (i, src) in items.iter().enumerate() {
+            if self.mon.cancelled() {
+                s.cancelled = true;
+                s.skipped += items.len() - i;
+                break;
+            }
+            let result = match (self.kind, self.kind.transfer()) {
+                (_, Some(t)) => self.transfer(t, src),
+                (JobKind::Trash, _) => {
+                    self.mon.begin(src);
+                    to_result(ops::move_to_trash(std::slice::from_ref(src)))
+                }
+                _ => match ops::remove_with(src, &mut self.mon) {
+                    Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
+                    r => to_result(r),
+                },
+            };
+            match result {
+                ItemResult::Done => s.done += 1,
+                ItemResult::Skipped => s.skipped += 1,
+                ItemResult::Failed(e) => s.errors.push(format!("{}: {e}", file_name(src))),
+                ItemResult::Cancelled => {
+                    s.cancelled = true;
+                    s.skipped += items.len() - i;
+                    break;
+                }
+            }
+            // Snap to the measured totals, whatever the item really did
+            // (a rename moves a whole tree at once, a skip moves nothing).
+            base.0 += sizes[i].0;
+            base.1 += sizes[i].1;
+            let mut g = lock(&self.mon.progress);
+            g.files_done = base.0;
+            g.bytes_done = base.1;
+        }
+        s
+    }
+
+    fn transfer(&mut self, kind: Transfer, src: &Path) -> ItemResult {
+        let dest_dir = self.dest_dir.as_deref().unwrap_or(Path::new("."));
+        let dst = match ops::destination(src, dest_dir) {
+            Ok(dst) => dst,
+            Err(e) => return ItemResult::Failed(e.to_string()),
+        };
+        let mut overwrite = false;
+        if ops::exists(&dst) {
+            let yes = match self.policy {
+                Some(p) => p,
+                None => match self.ask(src, &dst) {
+                    Choice::Yes => true,
+                    Choice::No => false,
+                    Choice::YesToAll => {
+                        self.policy = Some(true);
+                        true
+                    }
+                    Choice::NoToAll => {
+                        self.policy = Some(false);
+                        false
+                    }
+                    Choice::Cancel => {
+                        self.mon.cancel.store(true, Ordering::Relaxed);
+                        return ItemResult::Cancelled;
+                    }
+                },
+            };
+            if !yes {
+                return ItemResult::Skipped;
+            }
+            overwrite = true;
+        }
+        match ops::transfer(kind, src, &dst, overwrite, &mut self.mon) {
+            Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
+            r => to_result(r),
+        }
+    }
+
+    /// Send a question and wait for the answer. A cancelled job or a
+    /// vanished front end counts as Cancel.
+    fn ask(&mut self, src: &Path, dst: &Path) -> Choice {
+        if self.mon.cancelled() {
+            return Choice::Cancel;
+        }
+        // Drop answers left over from a cancel request sent while no
+        // question was open.
+        while self.answers.try_recv().is_ok() {}
+        if self.mon.cancelled() {
+            return Choice::Cancel;
+        }
+        {
+            let mut g = lock(&self.mon.progress);
+            g.current = Some(src.to_path_buf());
+            g.waiting = true;
+        }
+        let sent = self.events.send(Event::Ask {
+            src: src.to_path_buf(),
+            dst: dst.to_path_buf(),
+        });
+        let choice = match sent {
+            Ok(()) => self.answers.recv().unwrap_or(Choice::Cancel),
+            Err(_) => Choice::Cancel,
+        };
+        lock(&self.mon.progress).waiting = false;
+        choice
+    }
+}
+
+fn to_result(r: std::io::Result<()>) -> ItemResult {
+    match r {
+        Ok(()) => ItemResult::Done,
+        Err(e) => ItemResult::Failed(e.to_string()),
+    }
+}
+
+pub(crate) fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}

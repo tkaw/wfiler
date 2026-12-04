@@ -61,15 +61,21 @@ fn main() -> Result<()> {
 fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Result<()> {
     let mut page = 1;
     loop {
+        // Pick up questions and results from a background job.
+        filer.tick();
         terminal.draw(|frame| page = ui::draw(frame, filer, &config.keymap))?;
-        if !event::poll(Duration::from_millis(500))? {
+        // Redraw often while a job runs so its progress moves.
+        let timeout = if filer.is_busy() { 100 } else { 500 };
+        if !event::poll(Duration::from_millis(timeout))? {
             continue;
         }
         match event::read()? {
             // Windows reports key releases too; act on presses only.
             Event::Key(key) if key.kind != KeyEventKind::Release => {
                 if filer.dialog().is_some() {
-                    input::dialog_key(filer, key);
+                    if input::dialog_key(filer, key) == Outcome::Quit {
+                        return Ok(());
+                    }
                     continue;
                 }
                 let Some(chord) = input::to_chord(key) else {

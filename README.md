@@ -3,7 +3,8 @@
 Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows and Ubuntu.
 
 > Status: early development. Browsing, copy / move / delete (to the trash) /
-> rename / make directory work. Long operations block the UI for now.
+> rename / make directory work. Copy, move and delete run in the background
+> with a progress bar and can be cancelled.
 
 ## Build and run
 
@@ -36,9 +37,21 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
 | `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
+| `Esc` | Cancel the running copy / move / delete (asks first) |
 | `q` | Quit |
 
 A `vim` preset (hjkl movement) is also built in.
+
+### Background operations
+
+Copy, move and delete run in the background. While they run, a progress
+bar above the status line shows the percentage, files and bytes done, the
+speed and the current file, and you can keep browsing both panes. Other
+file operations wait until the current one ends. `Esc` stops it after
+confirmation: files already done stay done, and a file copied half way is
+removed. Quitting during an operation asks first and cancels it. A move
+between drives or file systems goes file by file, so a cancelled move never
+leaves a file in both places or in neither.
 
 ### Dialogs
 
