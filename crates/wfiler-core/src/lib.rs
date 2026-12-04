@@ -7,6 +7,7 @@
 //! a [`Keymap`], and feeds the resulting [`Action`]s to [`Filer::apply`].
 
 pub mod action;
+pub mod bookmark;
 pub mod columns;
 pub mod config;
 pub mod dialog;
@@ -27,6 +28,7 @@ pub mod search;
 pub mod sort;
 
 pub use action::Action;
+pub use bookmark::{Bookmark, Bookmarks};
 pub use columns::{Clock, Column};
 pub use config::Config;
 pub use dialog::{Choice, Dialog, DialogKind, DialogOption, LineInput};

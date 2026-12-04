@@ -24,7 +24,7 @@ pub const DEFAULT_MAX: usize = 50;
 /// The largest number allowed in the config file.
 pub const MAX_LIMIT: usize = 1000;
 /// Files larger than this are not read (they are not ours).
-const MAX_FILE_BYTES: u64 = 1 << 20;
+pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
 const HEADER: &str = "# wfiler recent directories v1";
 
 /// The recently used directories, most recent first.
@@ -145,7 +145,9 @@ fn recordable(dir: &Path) -> bool {
     dir.is_absolute() && dir.to_str().is_some_and(|s| !s.contains(['\n', '\r']))
 }
 
-fn read_list(file: &Path) -> io::Result<Vec<PathBuf>> {
+/// Read a small text file of ours (at most 1 MiB; invalid UTF-8 is
+/// replaced, not an error).
+pub(crate) fn read_capped(file: &Path) -> io::Result<String> {
     let f = fs::File::open(file)?;
     if f.metadata()?.len() > MAX_FILE_BYTES {
         return Err(io::Error::new(
@@ -155,7 +157,11 @@ fn read_list(file: &Path) -> io::Result<Vec<PathBuf>> {
     }
     let mut bytes = Vec::new();
     f.take(MAX_FILE_BYTES).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes);
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn read_list(file: &Path) -> io::Result<Vec<PathBuf>> {
+    let text = read_capped(file)?;
     let mut out: Vec<PathBuf> = Vec::new();
     for line in text.lines() {
         let line = line.trim_end_matches('\r');
@@ -171,7 +177,7 @@ fn read_list(file: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Replace `file` with `data`, readable by the owner only on Unix.
-fn write_private(file: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(file: &Path, data: &[u8]) -> io::Result<()> {
     let dir = file
         .parent()
         .filter(|d| !d.as_os_str().is_empty())

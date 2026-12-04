@@ -56,6 +56,22 @@ const GROUPS: &[(Text, &[Action])] = &[
         ],
     ),
     (
+        Text::new("Bookmarks", "ブックマーク"),
+        &[
+            Action::Bookmarks,
+            Action::AddBookmark,
+            Action::GoBookmark(1),
+            Action::GoBookmark(2),
+            Action::GoBookmark(3),
+            Action::GoBookmark(4),
+            Action::GoBookmark(5),
+            Action::GoBookmark(6),
+            Action::GoBookmark(7),
+            Action::GoBookmark(8),
+            Action::GoBookmark(9),
+        ],
+    ),
+    (
         Text::new("Open and edit", "開く・編集"),
         &[Action::Open, Action::Edit],
     ),
@@ -134,8 +150,8 @@ pub fn mouse_section(lang: Lang) -> HelpSection {
             fixed(
                 l,
                 &["Double-click"],
-                "Recent directories list: go there",
-                "最近使ったフォルダの一覧: そのフォルダへ移動",
+                "Recent directories / bookmarks list: go there",
+                "最近使ったフォルダ・ブックマークの一覧: そのフォルダへ移動",
             ),
             fixed(
                 l,
@@ -147,19 +163,45 @@ pub fn mouse_section(lang: Lang) -> HelpSection {
     }
 }
 
+/// The help rows of `actions`. With the default keys, bookmarks 1 to 9
+/// are one row ("1-9") instead of nine.
+fn entries_for(actions: &[Action], keymap: &Keymap, lang: Lang) -> Vec<HelpEntry> {
+    let keys =
+        |a: Action| -> Vec<String> { keymap.keys_for(a).iter().map(|k| k.to_string()).collect() };
+    let digits_only = (1..=9u8).all(|n| keys(Action::GoBookmark(n)) == [n.to_string()]);
+    let mut out = Vec::new();
+    for a in actions {
+        if let Action::GoBookmark(n) = a {
+            if digits_only {
+                if *n == 1 {
+                    out.push(HelpEntry {
+                        keys: vec!["1-9".into()],
+                        description: lang
+                            .pick(
+                                "Go to bookmark 1 to 9 (in list order)",
+                                "ブックマーク 1〜9 へ移動（一覧の順）",
+                            )
+                            .into(),
+                    });
+                }
+                continue;
+            }
+        }
+        out.push(HelpEntry {
+            keys: keys(*a),
+            description: a.description(lang).to_string(),
+        });
+    }
+    out
+}
+
 /// Build the help sections from the keymap in effect.
 pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
     let mut out: Vec<HelpSection> = GROUPS
         .iter()
         .map(|(title, actions)| HelpSection {
             title: title.get(lang).to_string(),
-            entries: actions
-                .iter()
-                .map(|a| HelpEntry {
-                    keys: keymap.keys_for(*a).iter().map(|k| k.to_string()).collect(),
-                    description: a.description(lang).to_string(),
-                })
-                .collect(),
+            entries: entries_for(actions, keymap, lang),
         })
         .collect();
     let l = lang;
@@ -235,6 +277,38 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 &["Shift+Delete"],
                 "Clear the whole list (asks first)",
                 "一覧をすべて消去（確認あり）",
+            ),
+            fixed(l, &["Esc", "Ctrl+c"], "Close", "閉じる"),
+        ],
+    });
+    out.push(HelpSection {
+        title: l.pick("In the bookmarks list", "ブックマークの一覧").into(),
+        entries: vec![
+            fixed(
+                l,
+                &["[text]", "Up", "Down"],
+                "Narrow / move, as in the recent directories list",
+                "絞り込み・移動は最近使ったフォルダの一覧と同じ",
+            ),
+            fixed(l, &["Enter"], "Go there", "選んだフォルダへ移動"),
+            fixed(
+                l,
+                &["Insert"],
+                "Bookmark the current directory",
+                "現在のフォルダを追加",
+            ),
+            fixed(l, &["F2"], "Change the name", "名前を変更"),
+            fixed(
+                l,
+                &["Ctrl+Up", "Ctrl+Down"],
+                "Move it up / down (also Alt+Up / Alt+Down)",
+                "上へ / 下へ移動（Alt+Up / Alt+Down も可）",
+            ),
+            fixed(
+                l,
+                &["Delete"],
+                "Remove the bookmark (the directory stays)",
+                "ブックマークを削除（フォルダ自体は消えません）",
             ),
             fixed(l, &["Esc", "Ctrl+c"], "Close", "閉じる"),
         ],
@@ -461,6 +535,18 @@ mod tests {
                 .count();
             assert_eq!(n, 1, "{name}");
         }
+    }
+
+    #[test]
+    fn bookmark_keys_in_one_row_unless_changed() {
+        let fd = sections(&Keymap::from_preset(Preset::Fd), Lang::En);
+        let e = entry_for(&fd, "Go to bookmark 1 to 9 (in list order)");
+        assert_eq!(e.keys, ["1-9"]);
+        let mut km = Keymap::from_preset(Preset::Fd);
+        km.rebind(Action::GoBookmark(3), &[chord("F3")]);
+        let s = sections(&km, Lang::En);
+        assert_eq!(entry_for(&s, "Go to bookmark 3").keys, ["F3"]);
+        assert_eq!(entry_for(&s, "Go to bookmark 9").keys, ["9"]);
     }
 
     #[test]

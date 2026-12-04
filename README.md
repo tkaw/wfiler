@@ -7,7 +7,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
 > quickly, and each pane can be sorted by name, extension, size or time.
-> The list shows each file's size and modification time.
+> The list shows each file's size and modification time. Recent
+> directories and bookmarks take you back to folders quickly.
 > Messages, dialogs and the help screen are in English or Japanese.
 
 ## Build and run
@@ -35,6 +36,9 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `Backspace` / `Left` | Parent directory |
 | `Alt+Left`, `[` / `Alt+Right`, `]` | Back / forward in this pane's directory history |
 | `h` | Recent directories: pick one to go there (kept across runs) |
+| `b` | Bookmarks: pick one to go there; rename, reorder, remove |
+| `B` | Bookmark the current directory (a name is optional) |
+| `1` … `9` | Go to bookmark 1 to 9 |
 | `Tab` | Switch pane |
 | `o` | Open the active pane's directory in the other pane |
 | `Space` | Mark / unmark and move down |
@@ -54,7 +58,8 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `q` | Quit |
 
 A `vim` preset (hjkl movement) is also built in; it also has `Ctrl+o` for
-back, and uses `H` for the recent directories.
+back, and uses `H` for the recent directories. Bookmarks use the same keys
+(`b`, `B`, `1`-`9`) in both presets.
 
 Each pane remembers the directories it has visited, like a web browser:
 back returns to the previous directory with the cursor on the entry it was
@@ -106,6 +111,69 @@ an earlier run is deleted when wfiler starts.
 保存したくない場合は設定の `[recent]` で `save = false`（このセッション
 の間だけ保持し、以前の保存ファイルは起動時に削除）、件数は `max` で
 変更できます（`0` で無効）。
+
+### Bookmarks
+
+`B` bookmarks the directory of the active pane. You may give it a name
+(for example `Projects`), or leave the name empty to show the path. `b`
+opens the list of bookmarks; the first nine are numbered, and `1` … `9` on
+the main screen go straight to that bookmark without opening the list.
+
+In the list, type to narrow it (by name or path, same rules as the
+search), move with `Up` / `Down` and press `Enter` to go there. Other keys:
+
+| Key | Action |
+| --- | --- |
+| `Insert` | Bookmark the current directory |
+| `F2` | Change the name |
+| `Ctrl+Up` / `Ctrl+Down` (or `Alt+Up` / `Alt+Down`) | Move the bookmark up / down (this changes its number) |
+| `Delete` | Remove the bookmark (the directory itself is not touched) |
+| `Esc` | Close |
+
+The mouse works as in the recent directories list. A bookmarked directory
+that cannot be found (deleted, or on a drive that is not connected) stays
+in the list, dimmed and marked `(not found)`, like the recent directories;
+`Delete` removes it.
+
+Bookmarks are kept in `bookmarks.toml` next to the config file:
+`~/.config/wfiler/bookmarks.toml` on Linux (readable by you only, mode 600)
+and `%APPDATA%\wfiler\bookmarks.toml` on Windows. It is a separate file
+rather than a `[bookmarks]` table in `config.toml` because wfiler rewrites
+it whenever you change a bookmark, and rewriting `config.toml` would lose
+your comments and layout there. It is plain TOML, easy to edit by hand,
+back up or copy to another machine:
+
+```toml
+[[bookmark]]
+name = "Projects"
+path = "~/src"          # absolute, or starting with ~ (your home folder)
+
+[[bookmark]]
+path = 'D:\Photos'      # single quotes: backslashes are kept as they are
+```
+
+The order in the file is the order of the list (and of the keys `1` … `9`).
+wfiler reads the file again when it has changed (an edit by hand, or
+another wfiler window), before showing the list and before each change, so
+your edit is not overwritten. If the file has a mistake, wfiler shows it in
+the status bar and does not save bookmarks until the file is fixed.
+Comments in the file are not kept when wfiler rewrites it.
+
+`B` で現在のフォルダをブックマークに追加します（名前は任意。空欄ならパスを
+表示）。`b` で一覧を開き、選んで `Enter` で移動します。先頭 9 件には番号が
+付き、通常画面で数字キー `1`〜`9` を押すと一覧を開かずにすぐ移動できます。
+一覧では文字入力で名前・パスから絞り込み、`Insert` で現在のフォルダを追加、
+`F2` で名前変更、`Ctrl+↑` / `Ctrl+↓`（または `Alt+↑` / `Alt+↓`）で並べ替え
+（番号が変わります）、`Delete` で一覧から削除（フォルダ自体は消えません）。
+見つからないフォルダは最近使ったフォルダと同じく `（見つかりません）` と
+薄く表示し、一覧には残します。
+保存先は設定ファイルと同じフォルダの `bookmarks.toml`（Linux:
+`~/.config/wfiler/bookmarks.toml`、所有者のみ読み書き可。Windows:
+`%APPDATA%\wfiler\bookmarks.toml`）。wfiler が変更のたびに書き直すため、
+コメントや書式を壊さないよう `config.toml` とは別ファイルにしています。
+手で編集でき（上の例を参照。`~` はホームフォルダ）、ファイルの順が一覧の順
+です。手で直した内容は次に一覧を開くときや変更するときに読み直すので上書き
+されません。書式に誤りがあるとステータスバーに表示し、直すまで保存しません。
 
 ### Help screen
 
@@ -281,7 +349,7 @@ The keyboard is the main way to use wfiler, but the mouse works too:
 | Wheel | Move the cursor in the pane under the pointer |
 | Click in a dialog | Pick that answer (`[y] Yes`, `Enter: OK`, ...); clicks elsewhere do nothing |
 | Click outside the help | Close the help |
-| In the recent directories list | Click to select, double-click to go there, wheel to move, click a key hint to run it, click outside to close |
+| In the recent directories or bookmarks list | Click to select, double-click to go there, wheel to move, click a key hint to run it, click outside to close |
 
 The mouse's back / forward (side) buttons cannot be used for the history
 yet: the terminal library wfiler uses (crossterm 0.29) does not report
@@ -342,6 +410,7 @@ mouse = true             # false: leave the mouse to the terminal (plain-drag te
 [recent]
 max = 50             # recent directories to keep; 0 turns them off
 save = true          # false: this session only, nothing on disk
+# Bookmarks are kept in bookmarks.toml next to this file (see above).
 
 [sort]
 by = "time"          # name | ext | size | time
@@ -369,8 +438,8 @@ crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
                  filter matching, sorting, size / time columns, key notation and keymap config,
-                 recent directories (recent.rs) and the directory list
-                 shared with future bookmarks (picker.rs),
+                 recent directories (recent.rs), bookmarks (bookmark.rs)
+                 and the directory list they share (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
                  detection (mouse.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
@@ -384,7 +453,8 @@ input goes to `Filer::click`, `Filer::click_mark` and `Filer::scroll`; a
 double click is `Filer::click` followed by `Action::Open`. While a
 directory list is open (`Filer::picker`), move and type in it with
 `Filer::picker_mut` and act with `Filer::picker_command`; the front end
-decides where the recent list is saved (`RecentDirs::load`).
+decides where the recent list and the bookmarks are saved
+(`RecentDirs::load`, `Bookmarks::load`).
 
 ## License
 

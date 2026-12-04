@@ -204,6 +204,17 @@ impl Preset {
                 ("Alt+Right", HistoryForward),
                 ("]", HistoryForward),
                 ("h", RecentDirs),
+                ("b", Bookmarks),
+                ("B", AddBookmark),
+                ("1", GoBookmark(1)),
+                ("2", GoBookmark(2)),
+                ("3", GoBookmark(3)),
+                ("4", GoBookmark(4)),
+                ("5", GoBookmark(5)),
+                ("6", GoBookmark(6)),
+                ("7", GoBookmark(7)),
+                ("8", GoBookmark(8)),
+                ("9", GoBookmark(9)),
                 ("Tab", SwitchPane),
                 ("o", SyncOtherPane),
                 ("Space", ToggleMark),
@@ -254,6 +265,17 @@ impl Preset {
                 ("Alt+Right", HistoryForward),
                 ("]", HistoryForward),
                 ("H", RecentDirs),
+                ("b", Bookmarks),
+                ("B", AddBookmark),
+                ("1", GoBookmark(1)),
+                ("2", GoBookmark(2)),
+                ("3", GoBookmark(3)),
+                ("4", GoBookmark(4)),
+                ("5", GoBookmark(5)),
+                ("6", GoBookmark(6)),
+                ("7", GoBookmark(7)),
+                ("8", GoBookmark(8)),
+                ("9", GoBookmark(9)),
                 ("Tab", SwitchPane),
                 ("=", SyncOtherPane),
                 ("Space", ToggleMark),
@@ -388,6 +410,11 @@ mod tests {
         assert_eq!(km.get(&chord("N")), Some(Action::SearchPrev));
         assert_eq!(km.get(&chord("f")), Some(Action::Filter));
         assert_eq!(km.get(&chord("s")), Some(Action::Sort));
+        assert_eq!(km.get(&chord("b")), Some(Action::Bookmarks));
+        assert_eq!(km.get(&chord("B")), Some(Action::AddBookmark));
+        assert_eq!(km.get(&chord("1")), Some(Action::GoBookmark(1)));
+        assert_eq!(km.get(&chord("9")), Some(Action::GoBookmark(9)));
+        assert_eq!(km.get(&chord("0")), None);
     }
 
     #[test]

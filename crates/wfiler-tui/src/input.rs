@@ -84,11 +84,13 @@ pub fn prompt_key(filer: &mut Filer, ev: KeyEvent) {
     }
 }
 
-/// Handle a key while a directory list (recent directories) is open.
-/// Like the search line, letters always go into the text that narrows the
-/// list; moving and the commands use fixed keys.
+/// Handle a key while a directory list (recent directories, bookmarks)
+/// is open. Like the search line, letters always go into the text that
+/// narrows the list; moving and the commands use fixed keys. A command the
+/// list does not offer does nothing.
 pub fn picker_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
     let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = ev.modifiers.contains(KeyModifiers::ALT);
     let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
     let cmd = match ev.code {
         KeyCode::Esc => Some(PickerCommand::Close),
@@ -96,6 +98,11 @@ pub fn picker_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         KeyCode::Enter => Some(PickerCommand::Open),
         KeyCode::Delete if shift => Some(PickerCommand::ClearAll),
         KeyCode::Delete => Some(PickerCommand::Remove),
+        KeyCode::Insert => Some(PickerCommand::Add),
+        KeyCode::F(2) => Some(PickerCommand::Rename),
+        // Alt as well: some terminals keep Ctrl+Up / Ctrl+Down.
+        KeyCode::Up if ctrl || alt => Some(PickerCommand::MoveUp),
+        KeyCode::Down if ctrl || alt => Some(PickerCommand::MoveDown),
         _ => None,
     };
     if let Some(cmd) = cmd {
@@ -259,6 +266,54 @@ mod tests {
         key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
         assert!(f.picker().is_none());
         assert_eq!(f.active_pane().cwd(), root.join("alpha"));
+    }
+
+    #[test]
+    fn bookmark_list_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["alpha", "beta"] {
+            std::fs::create_dir(tmp.path().join(n)).unwrap();
+        }
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let root = f.active_pane().cwd().to_path_buf();
+        let mut bm = wfiler_core::Bookmarks::in_memory();
+        for n in ["alpha", "beta"] {
+            bm.add(&root.join(n), None).unwrap();
+        }
+        f.set_bookmarks(bm);
+        let key = |f: &mut Filer, code, m| picker_key(f, KeyEvent::new(code, m));
+        let paths = |f: &Filer| -> Vec<_> {
+            f.bookmarks()
+                .items()
+                .iter()
+                .map(|b| b.path.clone())
+                .collect()
+        };
+        f.apply(wfiler_core::Action::Bookmarks, 10);
+        // Digits and letters are typed into the filter, not run.
+        key(&mut f, KeyCode::Char('2'), KeyModifiers::NONE);
+        assert_eq!(f.picker().unwrap().input().text(), "2");
+        key(&mut f, KeyCode::Char('u'), KeyModifiers::CONTROL);
+        key(&mut f, KeyCode::Down, KeyModifiers::CONTROL);
+        assert_eq!(paths(&f), [root.join("beta"), root.join("alpha")]);
+        key(&mut f, KeyCode::Up, KeyModifiers::ALT);
+        assert_eq!(paths(&f), [root.join("alpha"), root.join("beta")]);
+        key(&mut f, KeyCode::F(2), KeyModifiers::NONE);
+        assert!(f.dialog().is_some());
+        for c in "Ａ".chars() {
+            dialog_key(&mut f, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        dialog_key(&mut f, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(f.bookmarks().nth(1).unwrap().name.as_deref(), Some("Ａ"));
+        key(&mut f, KeyCode::Insert, KeyModifiers::NONE);
+        dialog_key(&mut f, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(f.bookmarks().items().len(), 3);
+        key(&mut f, KeyCode::Delete, KeyModifiers::NONE);
+        assert_eq!(f.bookmarks().items().len(), 2);
+        key(&mut f, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut f, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), root.join("beta"));
     }
 
     #[test]

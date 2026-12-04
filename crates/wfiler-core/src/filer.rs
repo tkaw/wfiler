@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::action::Action;
+use crate::bookmark::Bookmarks;
 use crate::columns::Column;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::EntryKind;
@@ -81,6 +82,14 @@ enum Pending {
     Sort,
     /// "Clear the list of recent directories?"
     ClearRecent,
+    /// The name for a new bookmark of `path`.
+    AddBookmark {
+        path: PathBuf,
+    },
+    /// A new name for the bookmark of `path`.
+    RenameBookmark {
+        path: PathBuf,
+    },
 }
 
 /// The whole two-pane file manager state.
@@ -116,8 +125,11 @@ pub struct Filer {
     /// A failure to save `recent` was reported; do not repeat it on every
     /// directory change.
     recent_error_shown: bool,
-    /// The open directory list (recent directories), if any.
+    /// The open directory list (recent directories or bookmarks), if any.
     picker: Option<Picker>,
+    /// Bookmarked directories (kept in memory until
+    /// [`Filer::set_bookmarks`]).
+    bookmarks: Bookmarks,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -152,6 +164,7 @@ impl Filer {
             recorded: [None, None],
             recent_error_shown: false,
             picker: None,
+            bookmarks: Bookmarks::in_memory(),
         })
     }
 
@@ -233,8 +246,207 @@ impl Filer {
         ));
     }
 
+    /// Use `bookmarks` (loaded by the front end, which knows where the
+    /// file lives).
+    pub fn set_bookmarks(&mut self, bookmarks: Bookmarks) {
+        self.bookmarks = bookmarks;
+    }
+
+    pub fn bookmarks(&self) -> &Bookmarks {
+        &self.bookmarks
+    }
+
+    /// The bookmarks as the list shows them.
+    fn bookmark_items(&self) -> Vec<(PathBuf, Option<String>)> {
+        self.bookmarks
+            .items()
+            .iter()
+            .map(|b| (b.path.clone(), b.name.clone()))
+            .collect()
+    }
+
+    /// Read the bookmarks file again if it changed, telling the user when
+    /// it cannot be read.
+    fn reload_bookmarks(&mut self) {
+        if self.bookmarks.reload_if_changed() {
+            self.report_bookmark_problem();
+        }
+    }
+
+    fn report_bookmark_problem(&mut self) {
+        if let Some(p) = self.bookmarks.problem() {
+            let file = self
+                .bookmarks
+                .file()
+                .map(|f| f.display().to_string())
+                .unwrap_or_default();
+            let msg = tr!(
+                self.lang,
+                "{file}: {p} (fix the file; bookmarks are not saved until then)",
+                "{file}: {p}（ファイルを直すまでブックマークの変更は保存されません）"
+            );
+            self.set_status(msg);
+        }
+    }
+
+    /// Report a failed change to the bookmarks.
+    fn bookmark_error(&mut self, e: io::Error) {
+        if e.kind() == io::ErrorKind::InvalidData && self.bookmarks.problem().is_some() {
+            self.report_bookmark_problem();
+        } else {
+            let file = self
+                .bookmarks
+                .file()
+                .map(|f| f.display().to_string())
+                .unwrap_or_default();
+            self.set_status(tr!(
+                self.lang,
+                "bookmarks: {e} ({file})",
+                "ブックマーク: {e}（{file}）"
+            ));
+        }
+    }
+
+    /// Show the bookmarks again in the open list (after a change), with
+    /// the cursor on `focus`.
+    fn refresh_bookmark_picker(&mut self, focus: Option<&Path>) {
+        let items = self.bookmark_items();
+        if let Some(p) = self
+            .picker
+            .as_mut()
+            .filter(|p| p.kind() == PickerKind::Bookmarks)
+        {
+            p.replace(&items, focus);
+        }
+    }
+
+    fn open_bookmarks(&mut self) {
+        self.reload_bookmarks();
+        let items = self.bookmark_items();
+        self.picker = Some(Picker::with_names(PickerKind::Bookmarks, &items, None));
+    }
+
+    /// Ask for a name, then bookmark the active pane's directory.
+    fn ask_add_bookmark(&mut self) {
+        self.reload_bookmarks();
+        let dir = self.active_pane().cwd().to_path_buf();
+        let lang = self.lang;
+        if let Some(n) = self.bookmarks.number_of(&dir) {
+            let d = dir.display();
+            self.info(tr!(
+                lang,
+                "Already bookmarked as number {n}: {d}",
+                "すでに {n} 番に登録されています: {d}"
+            ));
+            return;
+        }
+        let mut dialog = Dialog::text_input(
+            lang.pick("Add bookmark", "ブックマークに追加"),
+            LineInput::default(),
+        );
+        dialog.lines = vec![
+            dir.display().to_string(),
+            lang.pick(
+                "Name (optional; leave empty to show the path):",
+                "名前（任意。空欄ならパスを表示）:",
+            )
+            .to_string(),
+        ];
+        self.dialog = Some(dialog);
+        self.pending = Some(Pending::AddBookmark { path: dir });
+    }
+
+    fn add_bookmark(&mut self, dir: &Path, name: &str) {
+        let lang = self.lang;
+        match self.bookmarks.add(dir, Some(name)) {
+            Ok(added) => {
+                let n = self.bookmarks.number_of(dir).unwrap_or(0);
+                let d = dir.display();
+                if added {
+                    self.info(tr!(
+                        lang,
+                        "Bookmarked as number {n}: {d}",
+                        "{n} 番にブックマークしました: {d}"
+                    ));
+                } else {
+                    self.info(tr!(
+                        lang,
+                        "Already bookmarked as number {n}: {d}",
+                        "すでに {n} 番に登録されています: {d}"
+                    ));
+                }
+            }
+            Err(e) => self.bookmark_error(e),
+        }
+        self.refresh_bookmark_picker(Some(dir));
+    }
+
+    fn ask_rename_bookmark(&mut self, dir: PathBuf) {
+        let lang = self.lang;
+        let current = self
+            .bookmarks
+            .items()
+            .iter()
+            .find(|b| b.path == dir)
+            .and_then(|b| b.name.clone())
+            .unwrap_or_default();
+        let mut dialog = Dialog::text_input(
+            lang.pick("Bookmark name", "ブックマークの名前"),
+            LineInput::new(&current),
+        );
+        dialog.lines = vec![
+            dir.display().to_string(),
+            lang.pick(
+                "Name (leave empty to show the path):",
+                "名前（空欄ならパスを表示）:",
+            )
+            .to_string(),
+        ];
+        self.dialog = Some(dialog);
+        self.pending = Some(Pending::RenameBookmark { path: dir });
+    }
+
+    fn rename_bookmark(&mut self, dir: &Path, name: &str) {
+        match self.bookmarks.rename(dir, Some(name)) {
+            Ok(true) => {}
+            Ok(false) => {
+                let d = dir.display();
+                self.set_status(tr!(
+                    self.lang,
+                    "Not bookmarked any more: {d}",
+                    "ブックマークにありません: {d}"
+                ));
+            }
+            Err(e) => self.bookmark_error(e),
+        }
+        self.refresh_bookmark_picker(Some(dir));
+    }
+
+    /// Go to bookmark `n` (from 1) in the active pane.
+    fn go_bookmark(&mut self, n: usize) {
+        self.reload_bookmarks();
+        let lang = self.lang;
+        let Some(dir) = self.bookmarks.nth(n).map(|b| b.path.clone()) else {
+            self.info(tr!(
+                lang,
+                "No bookmark {n}",
+                "ブックマーク {n} はありません"
+            ));
+            return;
+        };
+        if let Err(e) = self.active_pane_mut().chdir(&dir, None) {
+            let d = dir.display();
+            self.set_status(tr!(
+                lang,
+                "bookmark {n}: {d}: {e}",
+                "ブックマーク {n}: {d}: {e}"
+            ));
+        }
+    }
+
     /// Act on the open directory list: go to the selected directory,
-    /// remove it from the list, clear the list (asks first) or close.
+    /// remove it from the list, clear the list (asks first), close, and
+    /// for bookmarks also add, rename and reorder.
     pub fn picker_command(&mut self, cmd: PickerCommand) -> Outcome {
         if self.dialog.is_some() {
             return Outcome::Continue;
@@ -247,14 +459,15 @@ impl Filer {
             return Outcome::Continue;
         }
         let selected = picker.current().map(|it| it.path.clone());
+        let narrowed = picker.is_narrowed();
         let lang = self.lang;
+        self.status = None;
         match cmd {
             PickerCommand::Close => self.picker = None,
             PickerCommand::Open => {
                 let Some(dir) = selected else {
                     return Outcome::Continue;
                 };
-                self.status = None;
                 match self.active_pane_mut().chdir(&dir, None) {
                     Ok(()) => {
                         self.picker = None;
@@ -274,12 +487,20 @@ impl Filer {
                 let Some(dir) = selected else {
                     return Outcome::Continue;
                 };
-                let r = self.recent.remove(&dir);
-                if let Some(p) = self.picker.as_mut() {
-                    p.remove(&dir);
+                let r = match kind {
+                    PickerKind::Recent => self.recent.remove(&dir),
+                    PickerKind::Bookmarks => self.bookmarks.remove(&dir),
+                };
+                match kind {
+                    PickerKind::Recent => {
+                        if let Some(p) = self.picker.as_mut() {
+                            p.remove(&dir);
+                        }
+                    }
+                    PickerKind::Bookmarks => self.refresh_bookmark_picker(None),
                 }
-                // A pane showing it now does not add it back until it
-                // leaves and comes back.
+                // A pane showing it now does not add it back to the recent
+                // list until it leaves and comes back.
                 match r {
                     Ok(_) => {
                         let d = dir.display();
@@ -289,7 +510,10 @@ impl Filer {
                             "一覧から削除しました: {d}"
                         ));
                     }
-                    Err(e) => self.set_status(format!("recent: {e}")),
+                    Err(e) => match kind {
+                        PickerKind::Recent => self.set_status(format!("recent: {e}")),
+                        PickerKind::Bookmarks => self.bookmark_error(e),
+                    },
                 }
             }
             PickerCommand::ClearAll => {
@@ -316,6 +540,29 @@ impl Filer {
                     true,
                 ));
                 self.pending = Some(Pending::ClearRecent);
+            }
+            PickerCommand::Add => self.ask_add_bookmark(),
+            PickerCommand::Rename => {
+                if let Some(dir) = selected {
+                    self.ask_rename_bookmark(dir);
+                }
+            }
+            PickerCommand::MoveUp | PickerCommand::MoveDown => {
+                let Some(dir) = selected else {
+                    return Outcome::Continue;
+                };
+                if narrowed {
+                    self.set_status(lang.pick(
+                        "Clear the typed text first (Ctrl+u) to reorder",
+                        "並べ替えるには先に入力を消してください（Ctrl+u）",
+                    ));
+                    return Outcome::Continue;
+                }
+                let up = cmd == PickerCommand::MoveUp;
+                if let Err(e) = self.bookmarks.move_one(&dir, up) {
+                    self.bookmark_error(e);
+                }
+                self.refresh_bookmark_picker(Some(&dir));
             }
         }
         Outcome::Continue
@@ -869,6 +1116,18 @@ impl Filer {
                 self.open_recent();
                 Ok(())
             }
+            Action::Bookmarks => {
+                self.open_bookmarks();
+                Ok(())
+            }
+            Action::AddBookmark => {
+                self.ask_add_bookmark();
+                Ok(())
+            }
+            Action::GoBookmark(n) => {
+                self.go_bookmark(usize::from(n));
+                Ok(())
+            }
             Action::Search => {
                 self.open_prompt(PromptKind::Search);
                 Ok(())
@@ -997,6 +1256,16 @@ impl Filer {
             Pending::ClearRecent => {
                 if choice == Choice::Yes {
                     self.clear_recent();
+                }
+            }
+            Pending::AddBookmark { path } => {
+                if let (Choice::Yes, Some(name)) = (choice, text) {
+                    self.add_bookmark(&path, &name);
+                }
+            }
+            Pending::RenameBookmark { path } => {
+                if let (Choice::Yes, Some(name)) = (choice, text) {
+                    self.rename_bookmark(&path, &name);
                 }
             }
         }
@@ -2097,5 +2366,121 @@ mod tests {
         assert!(f.status().is_none());
         // Still recorded for this session.
         assert_eq!(f.recent().dirs().len(), 3);
+    }
+
+    fn type_in_dialog(f: &mut Filer, text: &str) {
+        let input = f.dialog_input_mut().unwrap();
+        text.chars().for_each(|c| input.insert(c));
+    }
+
+    #[test]
+    fn bookmarks_add_go_rename_reorder_remove() {
+        let (a, _b, mut f) = setup();
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join("bookmarks.toml");
+        let (bm, err) = Bookmarks::load(&file, None);
+        assert!(err.is_none());
+        f.set_bookmarks(bm);
+        let root = f.active_pane().cwd().to_path_buf();
+        let dir = root.join("dir");
+
+        // Nothing yet.
+        f.apply(Action::GoBookmark(1), 10);
+        assert_eq!(f.status(), Some("No bookmark 1"));
+        // Add the current directory with a name, then "dir" without one.
+        f.apply(Action::AddBookmark, 10);
+        assert!(f.dialog().unwrap().lines[0].contains(&*root.to_string_lossy()));
+        type_in_dialog(&mut f, "ホーム");
+        f.choose(Choice::Yes);
+        assert_eq!(
+            f.status(),
+            Some("Bookmarked as number 1: ".to_string() + &root.display().to_string()).as_deref()
+        );
+        f.apply(Action::AddBookmark, 10);
+        assert!(f.dialog().is_none(), "already bookmarked: no question");
+        assert!(f
+            .status()
+            .unwrap()
+            .contains("Already bookmarked as number 1"));
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        f.apply(Action::AddBookmark, 10);
+        f.choose(Choice::Yes);
+        assert_eq!(f.bookmarks().items().len(), 2);
+        assert_eq!(f.bookmarks().nth(2).unwrap().name, None);
+        // Saved for the next run.
+        let (again, _) = Bookmarks::load(&file, None);
+        assert_eq!(again.items(), f.bookmarks().items());
+
+        // Number keys go there.
+        f.apply(Action::GoBookmark(1), 10);
+        assert_eq!(f.active_pane().cwd(), root);
+        f.apply(Action::GoBookmark(2), 10);
+        assert_eq!(f.active_pane().cwd(), dir);
+
+        // The list: starts at the top; the name narrows it.
+        f.apply(Action::Bookmarks, 10);
+        assert_eq!(f.picker().unwrap().kind(), PickerKind::Bookmarks);
+        assert_eq!(f.picker().unwrap().current().unwrap().path, root);
+        f.picker_mut().unwrap().move_cursor(1);
+        // Rename "dir".
+        f.picker_command(PickerCommand::Rename);
+        assert_eq!(f.dialog().unwrap().input().unwrap().text(), "");
+        type_in_dialog(&mut f, "作業");
+        f.choose(Choice::Yes);
+        assert_eq!(f.bookmarks().nth(2).unwrap().name.as_deref(), Some("作業"));
+        assert_eq!(picker_names(&f).len(), 2);
+        // Reorder: refused while narrowed, then moves with the cursor.
+        f.picker_mut().unwrap().edit(|i| i.insert('作'));
+        f.picker_command(PickerCommand::MoveUp);
+        assert!(f.status().unwrap().contains("Clear the typed text"));
+        f.picker_mut().unwrap().edit(LineInput::clear_to_start);
+        f.picker_command(PickerCommand::MoveUp);
+        assert_eq!(f.bookmarks().nth(1).unwrap().path, dir);
+        assert_eq!(f.picker().unwrap().current().unwrap().path, dir);
+        assert_eq!(f.picker().unwrap().cursor(), 0);
+        // Remove: the directory itself stays.
+        f.picker_command(PickerCommand::Remove);
+        assert_eq!(f.bookmarks().items().len(), 1);
+        assert!(dir.is_dir());
+        assert_eq!(picker_names(&f).len(), 1);
+        // Add from inside the list (the active pane shows "dir").
+        f.picker_command(PickerCommand::Add);
+        f.choose(Choice::Yes);
+        assert_eq!(f.bookmarks().items().len(), 2);
+        assert_eq!(f.picker().unwrap().current().unwrap().path, dir);
+        // Clear all is only for the recent list.
+        f.picker_command(PickerCommand::ClearAll);
+        assert!(f.dialog().is_none());
+        f.picker_command(PickerCommand::Close);
+
+        // A missing directory: an error, it stays bookmarked.
+        fs::remove_dir_all(a.path().join("dir")).unwrap();
+        f.apply(Action::GoBookmark(1), 10);
+        f.apply(Action::GoBookmark(2), 10);
+        assert!(f.status_is_error());
+        assert_eq!(f.bookmarks().items().len(), 2);
+        f.apply(Action::Bookmarks, 10);
+        assert!(f.picker().unwrap().shown().nth(1).unwrap().missing);
+    }
+
+    #[test]
+    fn broken_bookmarks_file_is_reported_and_kept() {
+        let (_a, _b, mut f) = setup();
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join("bookmarks.toml");
+        fs::write(&file, "[[bookmark]]\npath = 'relative'\n").unwrap();
+        let (bm, err) = Bookmarks::load(&file, None);
+        assert!(err.unwrap().contains("not absolute"));
+        f.set_bookmarks(bm);
+        f.apply(Action::Bookmarks, 10);
+        f.picker_command(PickerCommand::Add);
+        f.choose(Choice::Yes);
+        assert!(f.status_is_error());
+        assert!(f.status().unwrap().contains("not saved until then"));
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "[[bookmark]]\npath = 'relative'\n"
+        );
     }
 }

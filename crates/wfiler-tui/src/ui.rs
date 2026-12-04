@@ -209,6 +209,14 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
         .map(|c| (format!("{}:{}", c.key(), c.label(lang)), *c))
         .collect();
     let hints_w: usize = commands.iter().map(|(t, _)| display_width(t) + 2).sum();
+    let numbered = picker.kind().numbered();
+    // "1 " before each item of a numbered list (blank after the ninth).
+    let number_w = if numbered { 2 } else { 0 };
+    let name_w = picker
+        .shown()
+        .filter_map(|it| it.name.as_deref().map(display_width))
+        .max()
+        .map_or(0, |w| w.min(30) + 2);
     let longest = picker
         .shown()
         .map(|it| {
@@ -216,7 +224,9 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
             display_width(&it.path.to_string_lossy()) + display_width(note) + 2
         })
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        + number_w
+        + name_w;
     let max_w = (area.width as usize * 9 / 10).max(20);
     // Borders and margins take four columns.
     let w = (longest.max(hints_w) + 4)
@@ -224,8 +234,16 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
         .min(max_w)
         .min(area.width as usize) as u16;
     // Borders, the text field and the hint row around the list.
+    // The key hints wrap onto a second row when they do not fit.
+    let inner_w = (w as usize).saturating_sub(4).max(1);
+    let hint_rows = hint_layout(&commands, inner_w)
+        .iter()
+        .map(|(_, row)| *row)
+        .max()
+        .unwrap_or(0) as u16
+        + 1;
     let rows = picker.total_count().clamp(3, 20) as u16;
-    let h = (rows + 4).min(area.height);
+    let h = (rows + 3 + hint_rows).min(area.height);
     let rect = Rect {
         x: area.x + (area.width - w) / 2,
         y: area.y + (area.height - h) / 2,
@@ -244,10 +262,10 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
     let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
     frame.render_widget(Clear, rect);
     frame.render_widget(block, rect);
-    let [field_row, list, hint_row] = Layout::vertical([
+    let [field_row, list, hint_area] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(0),
-        Constraint::Length(1),
+        Constraint::Length(hint_rows),
     ])
     .areas(inner);
 
@@ -265,58 +283,109 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
     let width = list.width as usize;
     let lines: Vec<Line> = if picker.shown_count() == 0 {
         let msg = if picker.total_count() == 0 {
-            lang.pick("(no directories yet)", "（まだありません）")
+            picker.kind().empty_message(lang)
         } else {
             lang.pick("(no match)", "（一致なし）")
         };
         vec![Line::styled(msg, Style::new().fg(Color::DarkGray))]
     } else {
         picker
-            .shown()
+            .shown_indexed()
             .enumerate()
             .skip(picker.offset())
             .take(list.height as usize)
-            .map(|(i, it)| {
+            .map(|(i, (index, it))| {
                 let note = if it.missing { missing_note } else { "" };
-                // Keep the end of long paths: the folder name matters most.
-                let room = width.saturating_sub(1 + display_width(note));
-                let path = truncate_start(&it.path.to_string_lossy(), room);
-                let text = format!(" {path}{note}");
-                let pad = width.saturating_sub(display_width(&text));
-                let mut style = if it.missing {
-                    Style::new().fg(Color::DarkGray)
-                } else {
-                    Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD)
+                let number = match (numbered, index) {
+                    (true, 0..=8) => format!("{} ", index + 1),
+                    (true, _) => "  ".to_string(),
+                    _ => String::new(),
                 };
+                let name = match &it.name {
+                    Some(n) => {
+                        let n = truncate(n, 30);
+                        let pad = name_w.saturating_sub(display_width(&n));
+                        format!("{n}{}", " ".repeat(pad))
+                    }
+                    None if name_w > 0 => " ".repeat(name_w),
+                    None => String::new(),
+                };
+                // Keep the end of long paths: the folder name matters most.
+                let used = 1 + display_width(&number) + display_width(&name);
+                let room = width.saturating_sub(used + display_width(note));
+                let path = truncate_start(&it.path.to_string_lossy(), room);
+                let (main, dim) = if it.missing {
+                    let s = Style::new().fg(Color::DarkGray);
+                    (s, s)
+                } else {
+                    (
+                        Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                        Style::new().fg(Color::Gray),
+                    )
+                };
+                let text = format!(" {number}{name}{path}{note}");
+                let pad = width.saturating_sub(display_width(&text));
+                // With a name, the name stands out and the path is quieter.
+                let path_style = if it.name.is_some() { dim } else { main };
+                let mut spans = vec![
+                    Span::styled(format!(" {number}"), Style::new().fg(Color::Cyan)),
+                    Span::styled(name, main),
+                    Span::styled(format!("{path}{note}{}", " ".repeat(pad)), path_style),
+                ];
                 if i == picker.cursor() {
-                    style = style.add_modifier(Modifier::REVERSED);
+                    for s in &mut spans {
+                        s.style = s.style.add_modifier(Modifier::REVERSED);
+                    }
                 }
-                Line::styled(format!("{text}{}", " ".repeat(pad)), style)
+                Line::from(spans)
             })
             .collect()
     };
     frame.render_widget(Paragraph::new(lines), list);
 
     let hint = Style::new().fg(Color::DarkGray);
-    let mut spans = Vec::new();
+    let mut lines: Vec<Vec<Span>> = vec![Vec::new(); hint_rows as usize];
     let mut buttons = Vec::new();
-    let mut x = hint_row.x;
-    for (text, cmd) in &commands {
+    let placed = hint_layout(&commands, hint_area.width as usize);
+    for ((text, cmd), (x, row)) in commands.iter().zip(placed) {
+        let Some(line) = lines.get_mut(row) else {
+            continue;
+        };
         let w = display_width(text) as u16;
-        let r = Rect::new(x, hint_row.y, w, 1).intersection(hint_row);
+        let r = Rect::new(hint_area.x + x as u16, hint_area.y + row as u16, w, 1)
+            .intersection(hint_area);
         if !r.is_empty() {
             buttons.push((r, *cmd));
         }
-        spans.push(Span::styled(text.clone(), hint));
-        spans.push(Span::raw("  "));
-        x = x.saturating_add(w + 2);
+        if !line.is_empty() {
+            line.push(Span::raw("  "));
+        }
+        line.push(Span::styled(text.clone(), hint));
     }
-    frame.render_widget(Paragraph::new(Line::from(spans)), hint_row);
+    let lines: Vec<Line> = lines.into_iter().map(Line::from).collect();
+    frame.render_widget(Paragraph::new(lines), hint_area);
     PickerHits {
         area: rect,
         list,
         commands: buttons,
     }
+}
+
+/// Where each key hint goes in rows `width` wide: (column, row). A hint
+/// that does not fit on the row starts the next one.
+fn hint_layout(commands: &[(String, PickerCommand)], width: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let (mut x, mut row) = (0, 0);
+    for (text, _) in commands {
+        let w = display_width(text);
+        if x > 0 && x + w > width {
+            x = 0;
+            row += 1;
+        }
+        out.push((x, row));
+        x += w + 2;
+    }
+    out
 }
 
 /// A centered box with the dialog's title, body and options (or text field).
@@ -736,6 +805,7 @@ const STATUS_HINTS: &[(Action, Text)] = &[
     (Action::Search, Text::new("search", "検索")),
     (Action::Filter, Text::new("filter", "絞込")),
     (Action::RecentDirs, Text::new("recent", "履歴")),
+    (Action::Bookmarks, Text::new("bookmarks", "ブックマーク")),
     (Action::Sort, Text::new("sort", "並替")),
     (Action::Copy, Text::new("copy", "コピー")),
     (Action::Move, Text::new("move", "移動")),
@@ -976,6 +1046,48 @@ mod help_tests {
         })
         .unwrap();
         assert!(screen(&term).contains("（一致なし）"));
+    }
+
+    #[test]
+    fn bookmark_list_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("src")).unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let root = filer.active_pane().cwd().to_path_buf();
+        let mut bm = wfiler_core::Bookmarks::in_memory();
+        bm.add(&root.join("src"), Some("ソース")).unwrap();
+        bm.add(&root.join("消えた"), None).unwrap();
+        filer.set_bookmarks(bm);
+        let km = Config::default().keymap;
+        filer.apply(Action::Bookmarks, 10);
+        for (lang, title, hint) in [
+            (Lang::En, " Bookmarks ", "F2:name"),
+            (Lang::Ja, " ブックマーク ", "F2:名前変更"),
+        ] {
+            filer.set_lang(lang);
+            let mut term = Terminal::new(TestBackend::new(110, 20)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &km, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            assert!(s.contains(title), "{s}");
+            assert!(s.contains(" 1 ソース"), "{s}");
+            assert!(s.contains(" 2 "), "{s}");
+            assert!(s.contains(hint), "{s}");
+            assert!(s.contains("Ctrl+Down"), "{s}");
+        }
+        filer.picker_command(wfiler_core::PickerCommand::Remove);
+        filer.picker_command(wfiler_core::PickerCommand::Remove);
+        let mut term = Terminal::new(TestBackend::new(110, 20)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut filer, &km, None);
+        })
+        .unwrap();
+        assert!(screen(&term).contains("Insert で現在のフォルダを追加"));
     }
 
     #[test]

@@ -27,6 +27,13 @@ pub enum Action {
     HistoryForward,
     /// Pick a recently used directory from a list.
     RecentDirs,
+    /// Bookmark the active pane's directory (asks for an optional name).
+    AddBookmark,
+    /// Pick a bookmarked directory from a list (also rename, reorder,
+    /// remove).
+    Bookmarks,
+    /// Go to bookmark number 1 to 9 (in list order).
+    GoBookmark(u8),
     /// Switch focus between the left and right pane.
     SwitchPane,
     /// Make the inactive pane show the same directory as the active one.
@@ -76,6 +83,17 @@ impl Action {
         (Action::HistoryBack, "history_back"),
         (Action::HistoryForward, "history_forward"),
         (Action::RecentDirs, "recent_dirs"),
+        (Action::AddBookmark, "add_bookmark"),
+        (Action::Bookmarks, "bookmarks"),
+        (Action::GoBookmark(1), "bookmark_1"),
+        (Action::GoBookmark(2), "bookmark_2"),
+        (Action::GoBookmark(3), "bookmark_3"),
+        (Action::GoBookmark(4), "bookmark_4"),
+        (Action::GoBookmark(5), "bookmark_5"),
+        (Action::GoBookmark(6), "bookmark_6"),
+        (Action::GoBookmark(7), "bookmark_7"),
+        (Action::GoBookmark(8), "bookmark_8"),
+        (Action::GoBookmark(9), "bookmark_9"),
         (Action::SwitchPane, "switch_pane"),
         (Action::SyncOtherPane, "sync_other_pane"),
         (Action::ToggleMark, "toggle_mark"),
@@ -133,6 +151,18 @@ impl Action {
                 "Recent directories: pick one to go there",
                 "最近使ったフォルダの一覧から選んで移動",
             ),
+            Action::AddBookmark => Text::new(
+                "Bookmark this directory (name optional)",
+                "このフォルダをブックマークに追加（名前は任意）",
+            ),
+            Action::Bookmarks => Text::new(
+                "Bookmarks: pick one to go there, rename, reorder",
+                "ブックマークの一覧から選んで移動（名前変更・並べ替え）",
+            ),
+            Action::GoBookmark(n) => GO_BOOKMARK
+                .get(usize::from(n).wrapping_sub(1))
+                .copied()
+                .unwrap_or(Text::new("Go to a bookmark", "ブックマークへ移動")),
             Action::SwitchPane => Text::new("Switch pane", "左右のペインを切り替え"),
             Action::SyncOtherPane => Text::new(
                 "Show this directory in the other pane",
@@ -182,6 +212,18 @@ impl Action {
         t.get(lang)
     }
 }
+
+const GO_BOOKMARK: [Text; 9] = [
+    Text::new("Go to bookmark 1", "ブックマーク 1 へ移動"),
+    Text::new("Go to bookmark 2", "ブックマーク 2 へ移動"),
+    Text::new("Go to bookmark 3", "ブックマーク 3 へ移動"),
+    Text::new("Go to bookmark 4", "ブックマーク 4 へ移動"),
+    Text::new("Go to bookmark 5", "ブックマーク 5 へ移動"),
+    Text::new("Go to bookmark 6", "ブックマーク 6 へ移動"),
+    Text::new("Go to bookmark 7", "ブックマーク 7 へ移動"),
+    Text::new("Go to bookmark 8", "ブックマーク 8 へ移動"),
+    Text::new("Go to bookmark 9", "ブックマーク 9 へ移動"),
+];
 
 impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
