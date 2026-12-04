@@ -1,0 +1,98 @@
+use std::fmt;
+use std::str::FromStr;
+
+/// Every command a user can trigger. Key bindings map keys to these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    CursorUp,
+    CursorDown,
+    PageUp,
+    PageDown,
+    CursorTop,
+    CursorBottom,
+    /// Enter the directory under the cursor.
+    Enter,
+    /// Go to the parent directory.
+    Parent,
+    /// Switch focus between the left and right pane.
+    SwitchPane,
+    /// Make the inactive pane show the same directory as the active one.
+    SyncOtherPane,
+    /// Toggle the mark on the entry under the cursor and move down.
+    ToggleMark,
+    MarkAll,
+    ToggleHidden,
+    Refresh,
+    Copy,
+    Move,
+    Delete,
+    Rename,
+    MakeDir,
+    Quit,
+}
+
+impl Action {
+    /// All actions with their configuration names, in display order.
+    pub const ALL: &'static [(Action, &'static str)] = &[
+        (Action::CursorUp, "cursor_up"),
+        (Action::CursorDown, "cursor_down"),
+        (Action::PageUp, "page_up"),
+        (Action::PageDown, "page_down"),
+        (Action::CursorTop, "cursor_top"),
+        (Action::CursorBottom, "cursor_bottom"),
+        (Action::Enter, "enter"),
+        (Action::Parent, "parent"),
+        (Action::SwitchPane, "switch_pane"),
+        (Action::SyncOtherPane, "sync_other_pane"),
+        (Action::ToggleMark, "toggle_mark"),
+        (Action::MarkAll, "mark_all"),
+        (Action::ToggleHidden, "toggle_hidden"),
+        (Action::Refresh, "refresh"),
+        (Action::Copy, "copy"),
+        (Action::Move, "move"),
+        (Action::Delete, "delete"),
+        (Action::Rename, "rename"),
+        (Action::MakeDir, "make_dir"),
+        (Action::Quit, "quit"),
+    ];
+
+    /// The name used in configuration files, e.g. `"cursor_up"`.
+    pub fn name(self) -> &'static str {
+        Self::ALL
+            .iter()
+            .find(|(a, _)| *a == self)
+            .map(|(_, n)| *n)
+            .expect("every action has a name")
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for Action {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .iter()
+            .find(|(_, n)| *n == s)
+            .map(|(a, _)| *a)
+            .ok_or_else(|| format!("unknown action: {s:?}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_round_trip() {
+        for (action, name) in Action::ALL {
+            assert_eq!(action.name(), *name);
+            assert_eq!(name.parse::<Action>().unwrap(), *action);
+        }
+    }
+}

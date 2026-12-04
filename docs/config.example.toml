@@ -1,0 +1,25 @@
+# wfiler configuration
+#
+# Location:
+#   Linux:   ~/.config/wfiler/config.toml
+#   Windows: %APPDATA%\wfiler\config.toml
+#   or any path given in the WFILER_CONFIG environment variable.
+
+# Built-in key binding preset: "fd" (default) or "vim".
+preset = "fd"
+
+# Show dotfiles (and, on Windows, files with the hidden attribute).
+show_hidden = false
+
+# Per-action overrides. Listing an action replaces all of its preset keys.
+# A single string or a list of strings is accepted; [] unbinds the action.
+#
+# Key notation: "c", "C" (= Shift+c), "Enter", "Backspace", "Tab", "Esc",
+# "Space", "Up"/"Down"/"Left"/"Right", "Home", "End", "PageUp", "PageDown",
+# "Insert", "Delete", "F1".."F24", with optional "Ctrl+", "Alt+", "Shift+".
+[keys]
+# quit = ["q", "Ctrl+q"]
+# copy = ["c", "F5"]
+# move = ["m", "F6"]
+# make_dir = ["k", "F7"]
+# delete = ["d", "Delete", "F8"]
