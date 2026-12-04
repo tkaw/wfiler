@@ -51,6 +51,7 @@ const GROUPS: &[(&str, &[Action])] = &[
             Action::SyncOtherPane,
         ],
     ),
+    ("Open and edit", &[Action::Open, Action::Edit]),
     (
         "Select and view",
         &[

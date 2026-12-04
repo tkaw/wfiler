@@ -13,6 +13,7 @@ rust-version = "1.89"
 wfiler-core = { path = "crates/wfiler-core" }
 anyhow = "1"
 dirs = "7"
+open = { version = "5", features = ["shellexecute-on-windows"] }
 ratatui = "0.30"
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
