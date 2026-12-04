@@ -33,6 +33,8 @@ pub enum Action {
     MakeDir,
     /// Stop the copy, move or delete running in the background.
     CancelJob,
+    /// Show the list of key bindings.
+    Help,
     Quit,
 }
 
@@ -60,6 +62,7 @@ impl Action {
         (Action::Rename, "rename"),
         (Action::MakeDir, "make_dir"),
         (Action::CancelJob, "cancel_job"),
+        (Action::Help, "help"),
         (Action::Quit, "quit"),
     ];
 
@@ -70,6 +73,37 @@ impl Action {
             .find(|(a, _)| *a == self)
             .map(|(_, n)| *n)
             .expect("every action has a name")
+    }
+}
+
+impl Action {
+    /// A short description for the help screen.
+    pub fn description(self) -> &'static str {
+        match self {
+            Action::CursorUp => "Cursor up",
+            Action::CursorDown => "Cursor down",
+            Action::PageUp => "Page up",
+            Action::PageDown => "Page down",
+            Action::CursorTop => "Jump to the top",
+            Action::CursorBottom => "Jump to the bottom",
+            Action::Enter => "Enter directory",
+            Action::Parent => "Parent directory",
+            Action::SwitchPane => "Switch pane",
+            Action::SyncOtherPane => "Show this directory in the other pane",
+            Action::ToggleMark => "Mark / unmark and move down",
+            Action::MarkAll => "Mark all / clear marks",
+            Action::ToggleHidden => "Show / hide hidden files",
+            Action::Refresh => "Refresh both panes",
+            Action::Copy => "Copy to the other pane",
+            Action::Move => "Move to the other pane",
+            Action::Delete => "Delete (to the trash by default)",
+            Action::DeletePermanently => "Delete permanently",
+            Action::Rename => "Rename",
+            Action::MakeDir => "Make directory",
+            Action::CancelJob => "Cancel the running copy / move / delete",
+            Action::Help => "Show this help",
+            Action::Quit => "Quit",
+        }
     }
 }
 
