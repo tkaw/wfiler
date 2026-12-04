@@ -62,6 +62,15 @@ delete_to_trash = true
 #                    # "desc" (largest / newest first) for size and time.
 # dirs_first = true  # list directories before files
 
+# How the file list looks.
+[view]
+# Detail columns after the name, in screen order: "size" and "time"
+# (modification time, local: "12/04 21:25" this year, "2020/06/15" before).
+# When a pane is too narrow, the columns listed last are hidden first so the
+# name keeps its room. [] shows names only.
+# 名前の右に出す列と順番。狭いときは後ろの列から省きます。
+# columns = ["size", "time"]
+
 # Checks before "open" hands a file to its default app. When one matches,
 # wfiler asks first (default answer: No).
 [open]

@@ -12,6 +12,7 @@ rust-version = "1.89"
 [workspace.dependencies]
 wfiler-core = { path = "crates/wfiler-core" }
 anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dirs = "7"
 open = { version = "5", features = ["shellexecute-on-windows"] }
 ratatui = "0.30"

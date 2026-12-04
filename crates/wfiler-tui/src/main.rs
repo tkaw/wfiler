@@ -52,6 +52,7 @@ fn main() -> Result<()> {
     filer.set_lang(config.lang());
     filer.set_delete_to_trash(config.delete_to_trash);
     filer.set_sort(config.sort);
+    filer.set_columns(config.columns.clone());
     filer.set_open_policy(config.open_policy.clone());
     if let Some(err) = config_error {
         filer.set_status(err);

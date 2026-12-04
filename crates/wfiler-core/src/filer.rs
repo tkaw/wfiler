@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::action::Action;
+use crate::columns::Column;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::EntryKind;
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
@@ -101,6 +102,8 @@ pub struct Filer {
     last_search: Option<Matcher>,
     /// The language of messages and dialogs.
     lang: Lang,
+    /// Detail columns shown after the name, in screen order.
+    columns: Vec<Column>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -130,6 +133,7 @@ impl Filer {
             prompt: None,
             last_search: None,
             lang: Lang::default(),
+            columns: Column::DEFAULT.to_vec(),
         })
     }
 
@@ -147,6 +151,17 @@ impl Filer {
 
     pub fn lang(&self) -> Lang {
         self.lang
+    }
+
+    /// The detail columns to show after the name (size and time by
+    /// default). Narrow panes drop them from the end; see
+    /// [`crate::columns::fit`].
+    pub fn set_columns(&mut self, columns: Vec<Column>) {
+        self.columns = columns;
+    }
+
+    pub fn columns(&self) -> &[Column] {
+        &self.columns
     }
 
     /// Whether [`Action::Delete`] sends files to the trash (the default)
