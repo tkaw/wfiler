@@ -21,6 +21,10 @@ pub enum Action {
     Edit,
     /// Go to the parent directory.
     Parent,
+    /// Go back to the directory visited before (per pane).
+    HistoryBack,
+    /// Go forward again after [`Action::HistoryBack`].
+    HistoryForward,
     /// Switch focus between the left and right pane.
     SwitchPane,
     /// Make the inactive pane show the same directory as the active one.
@@ -67,6 +71,8 @@ impl Action {
         (Action::Open, "open"),
         (Action::Edit, "edit"),
         (Action::Parent, "parent"),
+        (Action::HistoryBack, "history_back"),
+        (Action::HistoryForward, "history_forward"),
         (Action::SwitchPane, "switch_pane"),
         (Action::SyncOtherPane, "sync_other_pane"),
         (Action::ToggleMark, "toggle_mark"),
@@ -116,6 +122,10 @@ impl Action {
             ),
             Action::Edit => Text::new("Edit file in the text editor", "テキストエディタで編集"),
             Action::Parent => Text::new("Parent directory", "親フォルダへ"),
+            Action::HistoryBack => {
+                Text::new("Back to the previous directory", "前に居たフォルダへ戻る")
+            }
+            Action::HistoryForward => Text::new("Forward again", "戻る前のフォルダへ進む"),
             Action::SwitchPane => Text::new("Switch pane", "左右のペインを切り替え"),
             Action::SyncOtherPane => Text::new(
                 "Show this directory in the other pane",

@@ -33,6 +33,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `Right` | Enter directory (never opens a file) |
 | `e`, `F4` | Edit the file in your text editor |
 | `Backspace` / `Left` | Parent directory |
+| `Alt+Left`, `[` / `Alt+Right`, `]` | Back / forward in this pane's directory history |
 | `Tab` | Switch pane |
 | `o` | Open the active pane's directory in the other pane |
 | `Space` | Mark / unmark and move down |
@@ -51,7 +52,15 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `?`, `F1` | Show the key list |
 | `q` | Quit |
 
-A `vim` preset (hjkl movement) is also built in.
+A `vim` preset (hjkl movement) is also built in; it also has `Ctrl+o` for
+back.
+
+Each pane remembers the directories it has visited, like a web browser:
+back returns to the previous directory with the cursor on the entry it was
+on, and forward undoes it. `[` and `]` are there for terminals that keep
+`Alt+Left` / `Alt+Right` for themselves.
+ペインごとにフォルダの移動履歴を持ち、ブラウザのように戻る / 進むができます
+（戻るとカーソルも元の項目に戻ります）。
 
 ### Help screen
 
@@ -227,6 +236,14 @@ The keyboard is the main way to use wfiler, but the mouse works too:
 | Wheel | Move the cursor in the pane under the pointer |
 | Click in a dialog | Pick that answer (`[y] Yes`, `Enter: OK`, ...); clicks elsewhere do nothing |
 | Click outside the help | Close the help |
+
+The mouse's back / forward (side) buttons cannot be used for the history
+yet: the terminal library wfiler uses (crossterm 0.29) does not report
+them, and Windows Terminal does not pass them to programs. Use the keys
+above instead.
+マウスの戻る / 進むボタン（サイドボタン）は、使用している端末ライブラリ
+crossterm がまだ対応しておらず（Windows Terminal も送ってこない）、今は
+使えません。キーの `Alt+←` / `Alt+→`（または `[` / `]`）を使ってください。
 
 While wfiler takes the mouse, the terminal no longer selects text with a
 plain drag. Hold `Shift` while dragging to select text (Windows Terminal,

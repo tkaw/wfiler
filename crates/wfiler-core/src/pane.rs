@@ -24,6 +24,27 @@ pub struct Pane {
     show_hidden: bool,
     /// How entries are ordered. Kept when the directory changes.
     sort: SortOrder,
+    /// Directories left behind, newest last ("back").
+    back: Vec<Visit>,
+    /// Directories gone back from, newest last ("forward").
+    forward: Vec<Visit>,
+}
+
+/// A directory in the history and the name the cursor was on there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Visit {
+    dir: PathBuf,
+    name: Option<String>,
+}
+
+/// How many directories each history direction keeps.
+const HISTORY_MAX: usize = 100;
+
+fn push_capped(stack: &mut Vec<Visit>, v: Visit) {
+    if stack.len() >= HISTORY_MAX {
+        stack.remove(0);
+    }
+    stack.push(v);
 }
 
 impl Pane {
@@ -41,6 +62,8 @@ impl Pane {
             marked: HashSet::new(),
             show_hidden,
             sort,
+            back: Vec::new(),
+            forward: Vec::new(),
         })
     }
 
@@ -253,11 +276,23 @@ impl Pane {
 
     /// Change to `dir`, placing the cursor on `select` if it is listed.
     /// Moving to another directory clears the filter.
+    ///
+    /// Moving to another directory records the one left in the history
+    /// (see [`Pane::back`]) and forgets the "forward" directories.
     pub fn chdir(&mut self, dir: impl Into<PathBuf>, select: Option<&str>) -> io::Result<()> {
-        let dir = normalize(dir.into())?;
+        self.change_dir(dir.into(), select, true)
+    }
+
+    fn change_dir(&mut self, dir: PathBuf, select: Option<&str>, record: bool) -> io::Result<()> {
+        let dir = normalize(dir)?;
         let entries = entry::read_dir(&dir, self.show_hidden, &self.sort)?;
         if dir != self.cwd {
             self.filter = None;
+            if record {
+                let here = self.visit();
+                push_capped(&mut self.back, here);
+                self.forward.clear();
+            }
         }
         self.cwd = dir;
         self.all = entries;
@@ -268,6 +303,55 @@ impl Pane {
             .and_then(|name| self.entries.iter().position(|e| e.name == name))
             .unwrap_or(0);
         Ok(())
+    }
+
+    fn visit(&self) -> Visit {
+        Visit {
+            dir: self.cwd.clone(),
+            name: self.current().map(|e| e.name.clone()),
+        }
+    }
+
+    /// Go back to the directory visited before this one, with the cursor
+    /// on the entry it was on. Returns `Ok(false)` when there is none.
+    /// A directory that can no longer be opened is dropped from the
+    /// history and its error returned.
+    pub fn back(&mut self) -> io::Result<bool> {
+        self.step(true)
+    }
+
+    /// Undo a [`Pane::back`]. Returns `Ok(false)` when there is nothing
+    /// to go forward to.
+    pub fn forward(&mut self) -> io::Result<bool> {
+        self.step(false)
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    fn step(&mut self, back: bool) -> io::Result<bool> {
+        let target = if back {
+            self.back.pop()
+        } else {
+            self.forward.pop()
+        };
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        let here = self.visit();
+        self.change_dir(target.dir, target.name.as_deref(), false)?;
+        let other = if back {
+            &mut self.forward
+        } else {
+            &mut self.back
+        };
+        push_capped(other, here);
+        Ok(true)
     }
 
     /// Enter the directory under the cursor. Returns `Ok(false)` if the
@@ -603,5 +687,72 @@ mod tests {
         pane.cursor_top();
         pane.scroll_into_view(5);
         assert_eq!(pane.offset(), 0);
+    }
+
+    fn name(p: &Pane) -> String {
+        p.current().unwrap().name.clone()
+    }
+
+    #[test]
+    fn history_goes_back_and_forward() {
+        let tmp = setup();
+        fs::create_dir(tmp.path().join("sub").join("deep")).unwrap();
+        let mut p = Pane::new(tmp.path(), false).unwrap();
+        let root = p.cwd().to_path_buf();
+        assert!(!p.can_go_back());
+        assert!(!p.back().unwrap());
+
+        p.select("sub");
+        p.enter().unwrap(); // root -> sub
+        p.select("deep");
+        p.enter().unwrap(); // sub -> deep
+        assert!(p.cwd().ends_with("deep"));
+        // Refreshing is not a move.
+        p.refresh().unwrap();
+
+        assert!(p.back().unwrap());
+        assert!(p.cwd().ends_with("sub"));
+        assert_eq!(name(&p), "deep", "cursor back where it was");
+        assert!(p.back().unwrap());
+        assert_eq!(p.cwd(), root);
+        assert_eq!(name(&p), "sub");
+        assert!(!p.back().unwrap());
+
+        assert!(p.forward().unwrap());
+        assert!(p.forward().unwrap());
+        assert!(p.cwd().ends_with("deep"));
+        assert!(!p.forward().unwrap());
+
+        // A new move forgets the forward list; going up counts as a move.
+        p.back().unwrap();
+        p.go_parent().unwrap();
+        assert_eq!(p.cwd(), root);
+        assert!(!p.can_go_forward());
+        p.back().unwrap();
+        assert!(p.cwd().ends_with("sub"));
+    }
+
+    #[test]
+    fn history_skips_removed_dirs() {
+        let tmp = setup();
+        let mut p = Pane::new(tmp.path().join("sub"), false).unwrap();
+        p.chdir(tmp.path(), None).unwrap();
+        fs::remove_dir_all(tmp.path().join("sub")).unwrap();
+        assert!(p.back().is_err());
+        assert_eq!(p.cwd(), normalize(tmp.path().to_path_buf()).unwrap());
+        // The dead entry is gone.
+        assert!(!p.can_go_back());
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let tmp = setup();
+        let mut p = Pane::new(tmp.path(), false).unwrap();
+        let sub = tmp.path().join("sub");
+        for _ in 0..(HISTORY_MAX + 20) {
+            p.chdir(&sub, None).unwrap();
+            p.chdir(tmp.path(), None).unwrap();
+        }
+        assert_eq!(p.back.len(), HISTORY_MAX);
     }
 }

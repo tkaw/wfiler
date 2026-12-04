@@ -615,6 +615,18 @@ impl Filer {
                 None => Ok(()),
             },
             Action::Parent => pane.go_parent(),
+            Action::HistoryBack | Action::HistoryForward => {
+                let back = action == Action::HistoryBack;
+                let moved = if back { pane.back() } else { pane.forward() };
+                if let Ok(false) = moved {
+                    self.info(if back {
+                        lang.pick("No earlier directory", "これより前の履歴はありません")
+                    } else {
+                        lang.pick("No later directory", "これより先の履歴はありません")
+                    });
+                }
+                moved.map(|_| ())
+            }
             Action::SwitchPane => {
                 self.active = self.active.other();
                 Ok(())
@@ -1737,5 +1749,26 @@ mod tests {
         f.click(Side::Left, up);
         f.apply(Action::Open, 10);
         assert_eq!(f.active_pane().current().unwrap().name, "dir");
+    }
+
+    #[test]
+    fn history_actions_per_pane() {
+        let (_a, b, mut f) = setup();
+        fs::create_dir(b.path().join("other")).unwrap();
+        f.apply(Action::Refresh, 10);
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        // The right pane has its own history.
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::HistoryBack, 10);
+        assert_eq!(f.status(), Some("No earlier directory"));
+        assert!(!f.status_is_error());
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::HistoryBack, 10);
+        assert_eq!(f.active_pane().current().unwrap().name, "dir");
+        f.apply(Action::HistoryForward, 10);
+        assert!(f.active_pane().cwd().ends_with("dir"));
+        f.apply(Action::HistoryForward, 10);
+        assert_eq!(f.status(), Some("No later directory"));
     }
 }

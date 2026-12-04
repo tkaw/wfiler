@@ -48,6 +48,8 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::CursorBottom,
             Action::Enter,
             Action::Parent,
+            Action::HistoryBack,
+            Action::HistoryForward,
             Action::SwitchPane,
             Action::SyncOtherPane,
         ],
