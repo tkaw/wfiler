@@ -233,6 +233,10 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         .borders(Borders::ALL)
         .border_style(border)
         .title(Span::styled(title, border.add_modifier(Modifier::BOLD)));
+    block = block.title_bottom(Line::styled(
+        format!(" {} ", pane.sort().short_label()),
+        border,
+    ));
     if let Some(filter) = pane.filter() {
         let text = format!(
             " Filter: {filter}  {}/{} ",
@@ -524,6 +528,7 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
                 (Action::ToggleMark, "mark"),
                 (Action::Search, "search"),
                 (Action::Filter, "filter"),
+                (Action::Sort, "sort"),
                 (Action::Copy, "copy"),
                 (Action::Move, "move"),
                 (Action::Delete, "del"),
@@ -670,5 +675,36 @@ mod help_tests {
         filer.edit_prompt(|i| i.insert('x'));
         let s = render(&mut filer);
         assert!(s.contains("no match"));
+    }
+
+    #[test]
+    fn sort_label_and_menu() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "").unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+        let mut render = |filer: &mut Filer| {
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            s
+        };
+        assert_eq!(render(&mut filer).matches(" Name ↑ ").count(), 2);
+
+        filer.apply(Action::Sort, 10);
+        let s = render(&mut filer);
+        assert!(s.contains("Now: Name, A to Z, directories first"));
+        assert!(s.contains("[t] Time"));
+        filer.choose(wfiler_core::Choice::Pick('t'));
+        let s = render(&mut filer);
+        assert!(s.contains(" Time ↓ "), "{s}");
+        assert!(s.contains(" Name ↑ "), "the other pane keeps its order");
+        assert!(s.contains("Sort: Time, newest first"));
     }
 }

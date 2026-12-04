@@ -6,7 +6,7 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > rename / make directory work. Copy, move and delete run in the background
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
-> quickly.
+> quickly, and each pane can be sorted by name, extension, size or time.
 
 ## Build and run
 
@@ -40,6 +40,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `/` | Incremental search: the cursor jumps to matching names as you type |
 | `n` / `N` | Next / previous match of the last search |
 | `f` | Filter: show only matching names (`*.txt` and other wildcards work) |
+| `s` | Sort menu: name / extension / size / time, reverse, directories first |
 | `c` / `m` | Copy / move the marked files (or the one under the cursor) to the other pane |
 | `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
@@ -96,6 +97,35 @@ How names match, for both:
 While typing, the line editing keys of dialogs work (`Left`/`Right`,
 `Home`/`End`, `Backspace`/`Delete`, `Ctrl+u`), and every letter goes into
 the text, so letters bound to commands never fire by accident.
+
+### Sorting
+
+`s` opens the sort menu for the active pane:
+
+| Key | Sort by |
+| --- | --- |
+| `n` | Name (A to Z) |
+| `e` | Extension, then name (A to Z) |
+| `s` | Size (largest first) |
+| `t` | Modification time (newest first) |
+| `r` | Reverse the current order |
+| `d` | Directories first on / off |
+
+Picking the key already in use reverses the order, so `s` `t` `s` `t`
+switches between newest and oldest first. `Enter` or `Esc` closes the menu
+unchanged. The bottom border of each pane shows its order (`Name ↑`,
+`Time ↓`; `mixed` when directories are not listed first).
+
+- Each pane keeps its own order, also when you change directory.
+- Names sort naturally: numbers compare by value (`file2` before
+  `file10`) and case is ignored.
+- Directories are listed first by default (they have no extension or
+  size, so they sort by name for those keys); `..` is always on top.
+- Ties in size or time fall back to the name.
+- The cursor stays on the same file, and marks, the filter and the last
+  search stay as they are.
+
+The order both panes start with is set in the config file (`[sort]`).
 
 ### Opening and editing files
 
@@ -162,6 +192,11 @@ show_hidden = false
 delete_to_trash = true   # false: "d" deletes for good
 editor = "code --wait"   # default: $VISUAL, $EDITOR, then the OS default
 
+[sort]
+by = "time"          # name | ext | size | time
+order = "desc"       # asc | desc (default: asc for name / ext, desc for size / time)
+dirs_first = true
+
 [open]
 confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # replaces the built-in list
 
@@ -179,7 +214,7 @@ notation and every option.
 crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
-                 filter matching, key notation and keymap config
+                 filter matching, sorting, key notation and keymap config
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

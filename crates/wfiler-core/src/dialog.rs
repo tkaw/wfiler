@@ -14,6 +14,8 @@ pub enum Choice {
     /// Skip this and every later conflict of the same operation.
     NoToAll,
     Cancel,
+    /// A menu item, named by its key (see [`DialogKind::Sort`]).
+    Pick(char),
 }
 
 /// One button of a dialog: the key that picks it and its label.
@@ -38,6 +40,15 @@ const CONFLICT: &[DialogOption] = &[
     opt('c', "Cancel", Choice::Cancel),
 ];
 
+const SORT: &[DialogOption] = &[
+    opt('n', "Name", Choice::Pick('n')),
+    opt('e', "Extension", Choice::Pick('e')),
+    opt('s', "Size", Choice::Pick('s')),
+    opt('t', "Time", Choice::Pick('t')),
+    opt('r', "Reverse", Choice::Pick('r')),
+    opt('d', "Dirs first", Choice::Pick('d')),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogKind {
     /// A yes / no question, e.g. "Delete 3 items?".
@@ -46,6 +57,8 @@ pub enum DialogKind {
     Conflict,
     /// A line of text, e.g. a new name.
     Input(LineInput),
+    /// The sort menu: pick a key, reverse, or toggle directories first.
+    Sort,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +91,15 @@ impl Dialog {
         }
     }
 
+    pub fn sort_menu(title: impl Into<String>, lines: Vec<String>) -> Self {
+        Dialog {
+            title: title.into(),
+            lines,
+            kind: DialogKind::Sort,
+            danger: false,
+        }
+    }
+
     pub fn text_input(title: impl Into<String>, input: LineInput) -> Self {
         Dialog {
             title: title.into(),
@@ -93,6 +115,7 @@ impl Dialog {
         match self.kind {
             DialogKind::Confirm => CONFIRM,
             DialogKind::Conflict => CONFLICT,
+            DialogKind::Sort => SORT,
             DialogKind::Input(_) => &[],
         }
     }
@@ -104,6 +127,8 @@ impl Dialog {
             DialogKind::Confirm if self.danger => Choice::No,
             DialogKind::Confirm => Choice::Yes,
             DialogKind::Conflict => Choice::No,
+            // Enter just closes the menu.
+            DialogKind::Sort => Choice::Cancel,
             DialogKind::Input(_) => Choice::Yes,
         }
     }

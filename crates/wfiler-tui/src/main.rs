@@ -50,6 +50,7 @@ fn main() -> Result<()> {
     let mut filer = Filer::new(&left, &right, config.show_hidden)
         .with_context(|| format!("cannot open {} / {}", left.display(), right.display()))?;
     filer.set_delete_to_trash(config.delete_to_trash);
+    filer.set_sort(config.sort);
     filer.set_open_policy(config.open_policy.clone());
     if let Some(err) = config_error {
         filer.set_status(err);

@@ -12,6 +12,7 @@ use crate::ops;
 use crate::pane::Pane;
 use crate::safety::{self, OpenPolicy};
 use crate::search::{Matcher, Prompt, PromptKind};
+use crate::sort::{SortKey, SortOrder};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -71,6 +72,8 @@ enum Pending {
     Open {
         path: PathBuf,
     },
+    /// The sort menu of the active pane.
+    Sort,
 }
 
 /// The whole two-pane file manager state.
@@ -123,6 +126,13 @@ impl Filer {
             prompt: None,
             last_search: None,
         })
+    }
+
+    /// Set the sort order of both panes (the configured default).
+    pub fn set_sort(&mut self, order: SortOrder) {
+        for p in &mut self.panes {
+            p.set_sort(order);
+        }
     }
 
     /// Whether [`Action::Delete`] sends files to the trash (the default)
@@ -513,6 +523,18 @@ impl Filer {
                     .try_for_each(|p| p.set_show_hidden(show))
             }
             Action::Refresh => self.panes.iter_mut().try_for_each(Pane::refresh),
+            Action::Sort => {
+                let now = pane.sort().describe();
+                self.dialog = Some(Dialog::sort_menu(
+                    "Sort",
+                    vec![
+                        format!("Now: {now}"),
+                        "Pick the same key again to reverse.".into(),
+                    ],
+                ));
+                self.pending = Some(Pending::Sort);
+                Ok(())
+            }
             Action::Search => {
                 self.open_prompt(PromptKind::Search);
                 Ok(())
@@ -629,8 +651,29 @@ impl Filer {
                     self.launch(&path);
                 }
             }
+            Pending::Sort => {
+                if let Choice::Pick(key) = choice {
+                    self.pick_sort(key);
+                }
+            }
         }
         Outcome::Continue
+    }
+
+    /// Apply a sort menu answer to the active pane.
+    fn pick_sort(&mut self, key: char) {
+        let mut order = self.active_pane().sort();
+        match key {
+            'n' => order.pick(SortKey::Name),
+            'e' => order.pick(SortKey::Ext),
+            's' => order.pick(SortKey::Size),
+            't' => order.pick(SortKey::Time),
+            'r' => order.descending = !order.descending,
+            'd' => order.dirs_first = !order.dirs_first,
+            _ => return,
+        }
+        self.active_pane_mut().set_sort(order);
+        self.info(format!("Sort: {}", order.describe()));
     }
 
     fn ask_cancel_job(&mut self) {
@@ -1034,6 +1077,43 @@ mod tests {
         f.set_delete_to_trash(false);
         f.apply(Action::Delete, 10);
         assert!(f.dialog().unwrap().title.contains("permanently"));
+    }
+
+    #[test]
+    fn sort_menu_changes_active_pane_only() {
+        let (_a, _b, mut f) = setup();
+        fs::write(f.active_pane().cwd().join("big.bin"), vec![0u8; 4096]).unwrap();
+        f.apply(Action::Refresh, 10);
+        select(&mut f, "one.txt");
+        f.apply(Action::Sort, 10);
+        let d = f.dialog().unwrap();
+        assert_eq!(d.default_choice(), Choice::Cancel);
+        assert_eq!(d.choice_for_key('s'), Some(Choice::Pick('s')));
+        f.choose(Choice::Pick('s'));
+        assert!(f.dialog().is_none());
+        let order = f.active_pane().sort();
+        assert_eq!((order.key, order.descending), (SortKey::Size, true));
+        assert_eq!(names(&f, Side::Left)[1], "big.bin");
+        // The cursor followed its entry.
+        assert_eq!(f.active_pane().current().unwrap().name, "one.txt");
+        assert_eq!(f.pane(Side::Right).sort(), SortOrder::default());
+        assert!(f.status().unwrap().contains("largest first"));
+
+        // Same key again reverses; r reverses too; d toggles dirs first.
+        f.apply(Action::Sort, 10);
+        f.choose(Choice::Pick('s'));
+        assert!(!f.active_pane().sort().descending);
+        f.apply(Action::Sort, 10);
+        f.choose(Choice::Pick('r'));
+        assert!(f.active_pane().sort().descending);
+        f.apply(Action::Sort, 10);
+        f.choose(Choice::Pick('d'));
+        assert!(!f.active_pane().sort().dirs_first);
+        // Esc / Enter close the menu without a change.
+        f.apply(Action::Sort, 10);
+        f.choose(Choice::Cancel);
+        assert!(f.dialog().is_none());
+        assert!(!f.active_pane().sort().dirs_first);
     }
 
     #[test]

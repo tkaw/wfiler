@@ -67,6 +67,7 @@ const GROUPS: &[(&str, &[Action])] = &[
             Action::ToggleMark,
             Action::MarkAll,
             Action::ToggleHidden,
+            Action::Sort,
             Action::Refresh,
         ],
     ),
@@ -118,6 +119,17 @@ pub fn sections(keymap: &Keymap) -> Vec<HelpSection> {
                 &["Ctrl+u"],
                 "Clear the text (empty filter + Enter: show all)",
             ),
+        ],
+    });
+    out.push(HelpSection {
+        title: "In the sort menu".into(),
+        entries: vec![
+            fixed(
+                &["n", "e", "s", "t"],
+                "Name / extension / size / time (same key again: reverse)",
+            ),
+            fixed(&["r"], "Reverse the order"),
+            fixed(&["d"], "Directories first on / off"),
         ],
     });
     out.push(HelpSection {

@@ -210,6 +210,7 @@ impl Preset {
                 ("n", SearchNext),
                 ("N", SearchPrev),
                 ("f", Filter),
+                ("s", Sort),
                 ("c", Copy),
                 ("m", Move),
                 ("d", Delete),
@@ -253,6 +254,7 @@ impl Preset {
                 ("n", SearchNext),
                 ("N", SearchPrev),
                 ("f", Filter),
+                ("s", Sort),
                 ("y", Copy),
                 ("p", Move),
                 ("D", Delete),
@@ -374,6 +376,7 @@ mod tests {
         assert_eq!(km.get(&chord("n")), Some(Action::SearchNext));
         assert_eq!(km.get(&chord("N")), Some(Action::SearchPrev));
         assert_eq!(km.get(&chord("f")), Some(Action::Filter));
+        assert_eq!(km.get(&chord("s")), Some(Action::Sort));
     }
 
     #[test]
