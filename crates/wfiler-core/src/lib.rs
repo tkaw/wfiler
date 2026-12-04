@@ -1,0 +1,21 @@
+//! UI-independent core of wfiler.
+//!
+//! This crate knows nothing about terminals. It owns the file-system model
+//! (directory listings, cursor, marks), the set of user [`Action`]s, and the
+//! key-binding configuration. A front end (the TUI today, possibly a GUI
+//! later) translates its own input events into [`KeyChord`]s, looks them up in
+//! a [`Keymap`], and feeds the resulting [`Action`]s to [`Filer::apply`].
+
+pub mod action;
+pub mod config;
+pub mod entry;
+pub mod filer;
+pub mod keymap;
+pub mod pane;
+
+pub use action::Action;
+pub use config::Config;
+pub use entry::{Entry, EntryKind};
+pub use filer::{Filer, Outcome, Side};
+pub use keymap::{Key, KeyChord, Keymap, Preset};
+pub use pane::Pane;
