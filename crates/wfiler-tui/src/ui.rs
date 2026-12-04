@@ -10,7 +10,7 @@ use unicode_width::UnicodeWidthChar;
 use wfiler_core::columns::{self, human_size};
 use wfiler_core::{
     tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap,
-    Lang, LineInput, Progress, Prompt, PromptKind, Side, Text,
+    Lang, LineInput, Picker, PickerCommand, Progress, Prompt, PromptKind, Side, Text,
 };
 
 /// Where things were drawn, so mouse clicks can be matched to them.
@@ -25,6 +25,16 @@ pub struct HitMap {
     /// The dialog box and its clickable answers, while one is shown.
     pub dialog: Option<Rect>,
     pub buttons: Vec<(Rect, Choice)>,
+    /// The directory list (recent directories) while it is open: its box,
+    /// its rows, and the clickable command hints.
+    pub picker: Option<PickerHits>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PickerHits {
+    pub area: Rect,
+    pub list: Rect,
+    pub commands: Vec<(Rect, PickerCommand)>,
 }
 
 impl HitMap {
@@ -38,6 +48,20 @@ impl HitMap {
                 let row = list.contains(pos).then(|| (pos.y - list.y) as usize);
                 (*side, row)
             })
+    }
+
+    /// The row of the directory list at `pos` (0 = top visible row).
+    pub fn picker_row_at(&self, pos: Position) -> Option<usize> {
+        let p = self.picker.as_ref()?;
+        p.list.contains(pos).then(|| (pos.y - p.list.y) as usize)
+    }
+
+    pub fn picker_command_at(&self, pos: Position) -> Option<PickerCommand> {
+        let p = self.picker.as_ref()?;
+        p.commands
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, c)| *c)
     }
 
     pub fn button_at(&self, pos: Position) -> Option<Choice> {
@@ -88,6 +112,9 @@ pub fn draw(
     }
     if let Some(help) = help {
         hits.help = Some(draw_help(frame, help, main, lang));
+    }
+    if let Some(picker) = filer.picker_mut() {
+        hits.picker = Some(draw_picker(frame, picker, main, lang));
     }
     if let Some(dialog) = filer.dialog() {
         let (rect, buttons) = draw_dialog(frame, dialog, frame.area(), lang);
@@ -168,6 +195,128 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) -> 
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
     rect
+}
+
+/// The directory list in a centered box over the panes: the text that
+/// narrows it, the directories (missing ones dimmed), and the commands.
+fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -> PickerHits {
+    let accent = Style::new().fg(Color::Cyan);
+    let missing_note = lang.pick("  (not found)", "  （見つかりません）");
+    let commands: Vec<(String, PickerCommand)> = picker
+        .kind()
+        .commands()
+        .iter()
+        .map(|c| (format!("{}:{}", c.key(), c.label(lang)), *c))
+        .collect();
+    let hints_w: usize = commands.iter().map(|(t, _)| display_width(t) + 2).sum();
+    let longest = picker
+        .shown()
+        .map(|it| {
+            let note = if it.missing { missing_note } else { "" };
+            display_width(&it.path.to_string_lossy()) + display_width(note) + 2
+        })
+        .max()
+        .unwrap_or(0);
+    let max_w = (area.width as usize * 9 / 10).max(20);
+    // Borders and margins take four columns.
+    let w = (longest.max(hints_w) + 4)
+        .max(50)
+        .min(max_w)
+        .min(area.width as usize) as u16;
+    // Borders, the text field and the hint row around the list.
+    let rows = picker.total_count().clamp(3, 20) as u16;
+    let h = (rows + 4).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let count = format!(" {}/{} ", picker.shown_count(), picker.total_count());
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(accent)
+        .title(Span::styled(
+            format!(" {} ", picker.kind().title(lang)),
+            accent.add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::styled(count, accent).right_aligned());
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    let [field_row, list, hint_row] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(inner);
+
+    let label = "> ";
+    let [label_area, field] =
+        Layout::horizontal([Constraint::Length(label.len() as u16), Constraint::Min(1)])
+            .areas(field_row);
+    frame.render_widget(
+        Paragraph::new(Span::styled(label, accent.add_modifier(Modifier::BOLD))),
+        label_area,
+    );
+    draw_input(frame, picker.input(), field);
+
+    picker.set_height(list.height as usize);
+    let width = list.width as usize;
+    let lines: Vec<Line> = if picker.shown_count() == 0 {
+        let msg = if picker.total_count() == 0 {
+            lang.pick("(no directories yet)", "（まだありません）")
+        } else {
+            lang.pick("(no match)", "（一致なし）")
+        };
+        vec![Line::styled(msg, Style::new().fg(Color::DarkGray))]
+    } else {
+        picker
+            .shown()
+            .enumerate()
+            .skip(picker.offset())
+            .take(list.height as usize)
+            .map(|(i, it)| {
+                let note = if it.missing { missing_note } else { "" };
+                // Keep the end of long paths: the folder name matters most.
+                let room = width.saturating_sub(1 + display_width(note));
+                let path = truncate_start(&it.path.to_string_lossy(), room);
+                let text = format!(" {path}{note}");
+                let pad = width.saturating_sub(display_width(&text));
+                let mut style = if it.missing {
+                    Style::new().fg(Color::DarkGray)
+                } else {
+                    Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD)
+                };
+                if i == picker.cursor() {
+                    style = style.add_modifier(Modifier::REVERSED);
+                }
+                Line::styled(format!("{text}{}", " ".repeat(pad)), style)
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), list);
+
+    let hint = Style::new().fg(Color::DarkGray);
+    let mut spans = Vec::new();
+    let mut buttons = Vec::new();
+    let mut x = hint_row.x;
+    for (text, cmd) in &commands {
+        let w = display_width(text) as u16;
+        let r = Rect::new(x, hint_row.y, w, 1).intersection(hint_row);
+        if !r.is_empty() {
+            buttons.push((r, *cmd));
+        }
+        spans.push(Span::styled(text.clone(), hint));
+        spans.push(Span::raw("  "));
+        x = x.saturating_add(w + 2);
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), hint_row);
+    PickerHits {
+        area: rect,
+        list,
+        commands: buttons,
+    }
 }
 
 /// A centered box with the dialog's title, body and options (or text field).
@@ -586,6 +735,7 @@ const STATUS_HINTS: &[(Action, Text)] = &[
     (Action::ToggleMark, Text::new("mark", "マーク")),
     (Action::Search, Text::new("search", "検索")),
     (Action::Filter, Text::new("filter", "絞込")),
+    (Action::RecentDirs, Text::new("recent", "履歴")),
     (Action::Sort, Text::new("sort", "並替")),
     (Action::Copy, Text::new("copy", "コピー")),
     (Action::Move, Text::new("move", "移動")),
@@ -773,6 +923,59 @@ mod help_tests {
         assert!(s.contains(" Time ↓ "), "{s}");
         assert!(s.contains(" Name ↑ "), "the other pane keeps its order");
         assert!(s.contains("Sort: Time, newest first"));
+    }
+
+    #[test]
+    fn recent_list_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("作業")).unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        // As the pane shows it (normalized, like what is recorded).
+        let root = filer.active_pane().cwd().to_path_buf();
+        let mut recent = wfiler_core::RecentDirs::in_memory(10);
+        recent.touch(&root.join("消えた")).unwrap();
+        recent.touch(&root.join("作業")).unwrap();
+        filer.set_recent(recent);
+        let km = Config::default().keymap;
+        filer.apply(Action::RecentDirs, 10);
+        for (lang, title, missing, hint) in [
+            (
+                Lang::En,
+                " Recent directories ",
+                "(not found)",
+                "Delete:remove",
+            ),
+            (
+                Lang::Ja,
+                " 最近使ったフォルダ ",
+                "（見つかりません）",
+                "Delete:一覧から削除",
+            ),
+        ] {
+            filer.set_lang(lang);
+            let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &km, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            assert!(s.contains(title), "{s}");
+            assert!(s.contains(" 3/3 "), "{s}");
+            assert!(s.contains("作業"));
+            assert!(s.contains(missing), "{s}");
+            assert!(s.contains(hint), "{s}");
+        }
+        // Narrowed to nothing.
+        filer.picker_mut().unwrap().edit(|i| i.insert('#'));
+        let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut filer, &km, None);
+        })
+        .unwrap();
+        assert!(screen(&term).contains("（一致なし）"));
     }
 
     #[test]

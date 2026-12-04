@@ -50,6 +50,7 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::Parent,
             Action::HistoryBack,
             Action::HistoryForward,
+            Action::RecentDirs,
             Action::SwitchPane,
             Action::SyncOtherPane,
         ],
@@ -132,6 +133,12 @@ pub fn mouse_section(lang: Lang) -> HelpSection {
             ),
             fixed(
                 l,
+                &["Double-click"],
+                "Recent directories list: go there",
+                "最近使ったフォルダの一覧: そのフォルダへ移動",
+            ),
+            fixed(
+                l,
                 &["Shift+drag"],
                 "Select text (in most terminals)",
                 "文字列の選択（多くの端末で）",
@@ -191,6 +198,45 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 "Clear the text (empty filter + Enter: show all)",
                 "入力を消去（空のまま Enter ですべて表示）",
             ),
+        ],
+    });
+    out.push(HelpSection {
+        title: l
+            .pick("In the recent directories list", "最近使ったフォルダの一覧")
+            .into(),
+        entries: vec![
+            fixed(
+                l,
+                &["[text]"],
+                "Narrow the list (same rules as search)",
+                "入力で絞り込み（検索と同じ規則）",
+            ),
+            fixed(
+                l,
+                &["Up", "Down", "Ctrl+p", "Ctrl+n"],
+                "Previous / next directory",
+                "前 / 次のフォルダ",
+            ),
+            fixed(l, &["PageUp", "PageDown"], "Move a page", "1 ページ移動"),
+            fixed(
+                l,
+                &["Enter"],
+                "Go there in the active pane",
+                "選んだフォルダへ移動（アクティブなペイン）",
+            ),
+            fixed(
+                l,
+                &["Delete"],
+                "Remove it from the list",
+                "選んだフォルダを一覧から削除",
+            ),
+            fixed(
+                l,
+                &["Shift+Delete"],
+                "Clear the whole list (asks first)",
+                "一覧をすべて消去（確認あり）",
+            ),
+            fixed(l, &["Esc", "Ctrl+c"], "Close", "閉じる"),
         ],
     });
     out.push(HelpSection {

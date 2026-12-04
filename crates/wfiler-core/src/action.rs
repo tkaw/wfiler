@@ -25,6 +25,8 @@ pub enum Action {
     HistoryBack,
     /// Go forward again after [`Action::HistoryBack`].
     HistoryForward,
+    /// Pick a recently used directory from a list.
+    RecentDirs,
     /// Switch focus between the left and right pane.
     SwitchPane,
     /// Make the inactive pane show the same directory as the active one.
@@ -73,6 +75,7 @@ impl Action {
         (Action::Parent, "parent"),
         (Action::HistoryBack, "history_back"),
         (Action::HistoryForward, "history_forward"),
+        (Action::RecentDirs, "recent_dirs"),
         (Action::SwitchPane, "switch_pane"),
         (Action::SyncOtherPane, "sync_other_pane"),
         (Action::ToggleMark, "toggle_mark"),
@@ -126,6 +129,10 @@ impl Action {
                 Text::new("Back to the previous directory", "前に居たフォルダへ戻る")
             }
             Action::HistoryForward => Text::new("Forward again", "戻る前のフォルダへ進む"),
+            Action::RecentDirs => Text::new(
+                "Recent directories: pick one to go there",
+                "最近使ったフォルダの一覧から選んで移動",
+            ),
             Action::SwitchPane => Text::new("Switch pane", "左右のペインを切り替え"),
             Action::SyncOtherPane => Text::new(
                 "Show this directory in the other pane",

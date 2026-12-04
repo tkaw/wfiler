@@ -34,6 +34,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `e`, `F4` | Edit the file in your text editor |
 | `Backspace` / `Left` | Parent directory |
 | `Alt+Left`, `[` / `Alt+Right`, `]` | Back / forward in this pane's directory history |
+| `h` | Recent directories: pick one to go there (kept across runs) |
 | `Tab` | Switch pane |
 | `o` | Open the active pane's directory in the other pane |
 | `Space` | Mark / unmark and move down |
@@ -53,7 +54,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `q` | Quit |
 
 A `vim` preset (hjkl movement) is also built in; it also has `Ctrl+o` for
-back.
+back, and uses `H` for the recent directories.
 
 Each pane remembers the directories it has visited, like a web browser:
 back returns to the previous directory with the cursor on the entry it was
@@ -61,6 +62,50 @@ on, and forward undoes it. `[` and `]` are there for terminals that keep
 `Alt+Left` / `Alt+Right` for themselves.
 ペインごとにフォルダの移動履歴を持ち、ブラウザのように戻る / 進むができます
 （戻るとカーソルも元の項目に戻ります）。
+
+### Recent directories
+
+`h` opens the list of directories you used recently, newest first, over
+the panes. Type to narrow it (same rules as the search: part of the path or
+wildcards, smart case, full / half width, hiragana = katakana), move with
+`Up` / `Down` (or `Ctrl+p` / `Ctrl+n`, `PageUp` / `PageDown`) and press
+`Enter` to go there in the active pane. The cursor starts on the directory
+before the one you are in, so `h` `Enter` toggles between the last two.
+`Esc` closes the list. With the mouse: click to select, double-click to go,
+wheel to move, click outside to close; the key hints at the bottom are
+clickable too.
+
+Every directory a pane shows is recorded. Directories that cannot be found
+any more (deleted, or on a drive that is not connected) stay listed, dimmed
+and marked `(not found)`, so they work again when the drive is back;
+`Delete` removes the selected one from the list. `Shift+Delete` clears the
+whole list after asking, and deletes the saved file.
+
+The list is saved to `recent.txt` in wfiler's data folder:
+`~/.local/share/wfiler/` on Linux (or `$XDG_DATA_HOME/wfiler/`) and
+`%LOCALAPPDATA%\wfiler\` on Windows. On Linux the file is readable by you
+only (mode 600). Settings:
+
+```toml
+[recent]
+max = 50        # how many to keep (0 to 1000); 0 turns the list off
+save = true     # false: keep the list for this session only
+```
+
+With `save = false` (or `max = 0`) nothing is written, and a list saved by
+an earlier run is deleted when wfiler starts.
+
+`h` で最近使ったフォルダの一覧（新しい順）を開き、選んで `Enter`
+（ダブルクリック）でアクティブなペインをそのフォルダへ移動します。
+文字を入力すると検索と同じ規則（パスの一部やワイルドカード、全角半角・
+ひらがなカタカナの同一視）で絞り込めます。見つからなくなったフォルダは
+`（見つかりません）` と薄く表示し、`Delete` で一覧から削除、`Shift+Delete`
+で確認のうえ一覧をすべて消去（保存ファイルも削除）します。一覧は起動を
+またいで保存されます（Linux: `~/.local/share/wfiler/recent.txt`、所有者
+のみ読み書き可。Windows: `%LOCALAPPDATA%\wfiler\recent.txt`）。
+保存したくない場合は設定の `[recent]` で `save = false`（このセッション
+の間だけ保持し、以前の保存ファイルは起動時に削除）、件数は `max` で
+変更できます（`0` で無効）。
 
 ### Help screen
 
@@ -236,6 +281,7 @@ The keyboard is the main way to use wfiler, but the mouse works too:
 | Wheel | Move the cursor in the pane under the pointer |
 | Click in a dialog | Pick that answer (`[y] Yes`, `Enter: OK`, ...); clicks elsewhere do nothing |
 | Click outside the help | Close the help |
+| In the recent directories list | Click to select, double-click to go there, wheel to move, click a key hint to run it, click outside to close |
 
 The mouse's back / forward (side) buttons cannot be used for the history
 yet: the terminal library wfiler uses (crossterm 0.29) does not report
@@ -293,6 +339,10 @@ delete_to_trash = true   # false: "d" deletes for good
 editor = "code --wait"   # default: $VISUAL, $EDITOR, then the OS default
 mouse = true             # false: leave the mouse to the terminal (plain-drag text selection)
 
+[recent]
+max = 50             # recent directories to keep; 0 turns them off
+save = true          # false: this session only, nothing on disk
+
 [sort]
 by = "time"          # name | ext | size | time
 order = "desc"       # asc | desc (default: asc for name / ext, desc for size / time)
@@ -319,6 +369,8 @@ crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
                  filter matching, sorting, size / time columns, key notation and keymap config,
+                 recent directories (recent.rs) and the directory list
+                 shared with future bookmarks (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
                  detection (mouse.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
@@ -329,7 +381,10 @@ The core crate has no terminal dependency, so another front end (for
 example a GUI) can reuse it: translate input into `KeyChord`s, look them up
 in a `Keymap`, and pass the resulting `Action`s to `Filer::apply`. Mouse
 input goes to `Filer::click`, `Filer::click_mark` and `Filer::scroll`; a
-double click is `Filer::click` followed by `Action::Open`.
+double click is `Filer::click` followed by `Action::Open`. While a
+directory list is open (`Filer::picker`), move and type in it with
+`Filer::picker_mut` and act with `Filer::picker_command`; the front end
+decides where the recent list is saved (`RecentDirs::load`).
 
 ## License
 

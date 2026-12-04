@@ -5,12 +5,21 @@ use std::time::Instant;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 use wfiler_core::mouse::WHEEL_STEP;
-use wfiler_core::{Action, ClickTracker, Filer, HelpView, Outcome, Side};
+use wfiler_core::{Action, ClickTracker, Filer, HelpView, Outcome, PickerCommand, Side};
 
 use crate::ui::HitMap;
 
-/// A double click is two presses on the same entry of the same pane.
-pub type Clicks = ClickTracker<(Side, usize)>;
+/// What a press landed on, for telling double clicks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// An entry (by index) of a pane.
+    Entry(Side, usize),
+    /// A directory (by row among the shown ones) of the directory list.
+    Picked(usize),
+}
+
+/// A double click is two presses on the same target.
+pub type Clicks = ClickTracker<Target>;
 
 /// Handle one mouse event. `hits` is the last drawn screen.
 pub fn handle(
@@ -47,6 +56,10 @@ pub fn handle(
         return Outcome::Continue;
     }
 
+    if filer.picker().is_some() {
+        return picker_mouse(filer, hits, pos, press, wheel, clicks, now);
+    }
+
     if let Some(view) = help.as_mut() {
         if wheel != 0 {
             view.scroll_by(wheel);
@@ -70,7 +83,7 @@ pub fn handle(
                 return Outcome::Continue;
             }
             let at = filer.pane(side).cursor();
-            if clicks.press((side, at), now) {
+            if clicks.press(Target::Entry(side, at), now) {
                 // Same as Enter: directories are entered, files go through
                 // the usual safety questions before they are opened.
                 return filer.apply(Action::Open, hits.rows);
@@ -84,8 +97,52 @@ pub fn handle(
     Outcome::Continue
 }
 
+/// The directory list is open: the wheel moves in it, a click picks a
+/// row (a double click goes there), a click on a command hint runs it, and
+/// a click outside the list closes it.
+fn picker_mouse(
+    filer: &mut Filer,
+    hits: &HitMap,
+    pos: Position,
+    press: Option<MouseButton>,
+    wheel: isize,
+    clicks: &mut Clicks,
+    now: Instant,
+) -> Outcome {
+    if wheel != 0 {
+        if let Some(p) = filer.picker_mut() {
+            p.scroll(wheel);
+        }
+        return Outcome::Continue;
+    }
+    if press != Some(MouseButton::Left) {
+        return Outcome::Continue;
+    }
+    if let Some(cmd) = hits.picker_command_at(pos) {
+        return filer.picker_command(cmd);
+    }
+    let inside = hits.picker.as_ref().is_some_and(|p| p.area.contains(pos));
+    if !inside {
+        return filer.picker_command(PickerCommand::Close);
+    }
+    let Some(row) = hits.picker_row_at(pos) else {
+        return Outcome::Continue;
+    };
+    let Some(picker) = filer.picker_mut() else {
+        return Outcome::Continue;
+    };
+    if !picker.click_row(row) {
+        clicks.reset();
+        return Outcome::Continue;
+    }
+    if clicks.press(Target::Picked(picker.cursor()), now) {
+        return filer.picker_command(PickerCommand::Open);
+    }
+    Outcome::Continue
+}
+
 /// Forget the last click unless this is a left press on a list row of
-/// a pane with nothing in front of it.
+/// a pane (or of the directory list) with nothing in front of it.
 fn clicks_hold(
     clicks: &mut Clicks,
     filer: &Filer,
@@ -93,12 +150,12 @@ fn clicks_hold(
     pos: Position,
     press: Option<MouseButton>,
 ) {
-    let on_list = matches!(hits.pane_at(pos), Some((_, Some(_))));
-    if press != Some(MouseButton::Left)
-        || !on_list
-        || filer.dialog().is_some()
-        || hits.help.is_some()
-    {
+    let on_list = if filer.picker().is_some() {
+        hits.picker_row_at(pos).is_some()
+    } else {
+        matches!(hits.pane_at(pos), Some((_, Some(_)))) && hits.help.is_none()
+    };
+    if press != Some(MouseButton::Left) || !on_list || filer.dialog().is_some() {
         clicks.reset();
     }
 }
@@ -282,5 +339,75 @@ mod tests {
         let outside = mouse(MouseEventKind::Down(MouseButton::Left), 0, 19);
         handle(&mut f, outside, &hits, &mut help, &mut clicks, now);
         assert!(help.is_none());
+    }
+
+    #[test]
+    fn recent_list_click_double_click_wheel_and_close() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in 0..12 {
+            std::fs::create_dir(tmp.path().join(format!("d{n:02}"))).unwrap();
+        }
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        // As the pane shows it (normalized, like what is recorded).
+        let root = f.active_pane().cwd().to_path_buf();
+        let mut recent = wfiler_core::RecentDirs::in_memory(50);
+        for n in 0..12 {
+            recent.touch(&root.join(format!("d{n:02}"))).unwrap();
+        }
+        f.set_recent(recent);
+        let mut clicks = Clicks::default();
+        let mut help = None;
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let left = MouseEventKind::Down(MouseButton::Left);
+        let cur = |f: &Filer| f.picker().unwrap().current().unwrap().path.clone();
+
+        f.apply(Action::RecentDirs, 10);
+        let hits = draw(&mut f, None);
+        let p = hits.picker.clone().unwrap();
+        // Rows: root (now), d11, d10, ...; click the third row.
+        let (x, y) = (p.list.x + 2, p.list.y + 2);
+        handle(&mut f, mouse(left, x, y), &hits, &mut help, &mut clicks, t0);
+        assert_eq!(cur(&f), root.join("d10"));
+        // Clicks on panes behind it do nothing to them.
+        assert_eq!(f.active_pane().cwd(), root);
+        // The wheel moves in the list.
+        let down = mouse(MouseEventKind::ScrollDown, x, y);
+        handle(&mut f, down, &hits, &mut help, &mut clicks, t0);
+        assert_eq!(cur(&f), root.join("d07"));
+        // A double click goes there.
+        let hits = draw(&mut f, None);
+        let row = (f.picker().unwrap().cursor() - f.picker().unwrap().offset()) as u16;
+        let (x, y) = (p.list.x + 2, hits.picker.as_ref().unwrap().list.y + row);
+        handle(&mut f, mouse(left, x, y), &hits, &mut help, &mut clicks, t0);
+        handle(
+            &mut f,
+            mouse(left, x, y),
+            &hits,
+            &mut help,
+            &mut clicks,
+            t0 + ms(100),
+        );
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), root.join("d07"));
+
+        // Command hints are clickable; a click outside closes the list.
+        f.apply(Action::RecentDirs, 10);
+        let hits = draw(&mut f, None);
+        let p = hits.picker.clone().unwrap();
+        let (r, cmd) = p.commands[1];
+        assert_eq!(cmd, PickerCommand::Remove);
+        let removed = cur(&f);
+        handle(
+            &mut f,
+            mouse(left, r.x, r.y),
+            &hits,
+            &mut help,
+            &mut clicks,
+            t0,
+        );
+        assert!(!f.recent().dirs().contains(&removed));
+        handle(&mut f, mouse(left, 0, 0), &hits, &mut help, &mut clicks, t0);
+        assert!(f.picker().is_none());
     }
 }

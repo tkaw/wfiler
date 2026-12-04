@@ -12,6 +12,8 @@ use crate::lang::Lang;
 use crate::launch;
 use crate::ops;
 use crate::pane::Pane;
+use crate::picker::{Picker, PickerCommand, PickerKind};
+use crate::recent::RecentDirs;
 use crate::safety::{self, OpenPolicy};
 use crate::search::{Matcher, Prompt, PromptKind};
 use crate::sort::{SortKey, SortOrder};
@@ -77,6 +79,8 @@ enum Pending {
     },
     /// The sort menu of the active pane.
     Sort,
+    /// "Clear the list of recent directories?"
+    ClearRecent,
 }
 
 /// The whole two-pane file manager state.
@@ -104,6 +108,16 @@ pub struct Filer {
     lang: Lang,
     /// Detail columns shown after the name, in screen order.
     columns: Vec<Column>,
+    /// Recently used directories (empty and off until
+    /// [`Filer::set_recent`]).
+    recent: RecentDirs,
+    /// The directory of each pane when it was last recorded in `recent`.
+    recorded: [Option<PathBuf>; 2],
+    /// A failure to save `recent` was reported; do not repeat it on every
+    /// directory change.
+    recent_error_shown: bool,
+    /// The open directory list (recent directories), if any.
+    picker: Option<Picker>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -134,7 +148,191 @@ impl Filer {
             last_search: None,
             lang: Lang::default(),
             columns: Column::DEFAULT.to_vec(),
+            recent: RecentDirs::in_memory(0),
+            recorded: [None, None],
+            recent_error_shown: false,
+            picker: None,
         })
+    }
+
+    /// Use `recent` for the recently used directories and record the
+    /// directories shown now (the active pane's first).
+    pub fn set_recent(&mut self, recent: RecentDirs) {
+        self.recent = recent;
+        self.recorded = [None, None];
+        self.recent_error_shown = false;
+        self.track_dirs();
+    }
+
+    pub fn recent(&self) -> &RecentDirs {
+        &self.recent
+    }
+
+    /// Record the panes' directories in the recent list when they changed
+    /// since last time. Called after everything that can change a
+    /// directory.
+    fn track_dirs(&mut self) {
+        let order = [self.active.other(), self.active];
+        for side in order {
+            let i = side.index();
+            let cwd = self.panes[i].cwd();
+            if self.recorded[i].as_deref() == Some(cwd) {
+                continue;
+            }
+            let cwd = cwd.to_path_buf();
+            let r = self.recent.touch(&cwd);
+            self.recorded[i] = Some(cwd);
+            self.report_recent_error(r.map(|_| ()));
+        }
+    }
+
+    fn report_recent_error(&mut self, r: io::Result<()>) {
+        match r {
+            Err(e) if !self.recent_error_shown => {
+                self.recent_error_shown = true;
+                let file = self
+                    .recent
+                    .file()
+                    .map(|f| f.display().to_string())
+                    .unwrap_or_default();
+                self.set_status(tr!(
+                    self.lang,
+                    "cannot save recent directories to {file}: {e}",
+                    "最近使ったフォルダを {file} に保存できません: {e}"
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    /// The open directory list, if any. While it is open,
+    /// [`Filer::apply`] does nothing; move in it and type with
+    /// [`Filer::picker_mut`], and act with [`Filer::picker_command`].
+    pub fn picker(&self) -> Option<&Picker> {
+        self.picker.as_ref()
+    }
+
+    pub fn picker_mut(&mut self) -> Option<&mut Picker> {
+        self.picker.as_mut()
+    }
+
+    fn open_recent(&mut self) {
+        if !self.recent.is_enabled() {
+            self.info(self.lang.pick(
+                "Recent directories are turned off ([recent] max = 0 in the config)",
+                "最近使ったフォルダは無効です（設定の [recent] max = 0）",
+            ));
+            return;
+        }
+        self.track_dirs();
+        let current = self.active_pane().cwd().to_path_buf();
+        self.picker = Some(Picker::new(
+            PickerKind::Recent,
+            self.recent.dirs(),
+            Some(&current),
+        ));
+    }
+
+    /// Act on the open directory list: go to the selected directory,
+    /// remove it from the list, clear the list (asks first) or close.
+    pub fn picker_command(&mut self, cmd: PickerCommand) -> Outcome {
+        if self.dialog.is_some() {
+            return Outcome::Continue;
+        }
+        let Some(picker) = self.picker.as_ref() else {
+            return Outcome::Continue;
+        };
+        let kind = picker.kind();
+        if !kind.commands().contains(&cmd) {
+            return Outcome::Continue;
+        }
+        let selected = picker.current().map(|it| it.path.clone());
+        let lang = self.lang;
+        match cmd {
+            PickerCommand::Close => self.picker = None,
+            PickerCommand::Open => {
+                let Some(dir) = selected else {
+                    return Outcome::Continue;
+                };
+                self.status = None;
+                match self.active_pane_mut().chdir(&dir, None) {
+                    Ok(()) => {
+                        self.picker = None;
+                        self.track_dirs();
+                    }
+                    Err(e) => {
+                        let d = dir.display();
+                        self.set_status(tr!(
+                            lang,
+                            "{d}: {e} (Delete removes it from the list)",
+                            "{d}: {e}（Delete で一覧から削除できます）"
+                        ));
+                    }
+                }
+            }
+            PickerCommand::Remove => {
+                let Some(dir) = selected else {
+                    return Outcome::Continue;
+                };
+                let r = self.recent.remove(&dir);
+                if let Some(p) = self.picker.as_mut() {
+                    p.remove(&dir);
+                }
+                // A pane showing it now does not add it back until it
+                // leaves and comes back.
+                match r {
+                    Ok(_) => {
+                        let d = dir.display();
+                        self.info(tr!(
+                            lang,
+                            "Removed from the list: {d}",
+                            "一覧から削除しました: {d}"
+                        ));
+                    }
+                    Err(e) => self.set_status(format!("recent: {e}")),
+                }
+            }
+            PickerCommand::ClearAll => {
+                let n = self.recent.dirs().len();
+                if n == 0 {
+                    return Outcome::Continue;
+                }
+                let mut lines = vec![lang
+                    .pick(
+                        "The list is emptied and its saved file deleted.",
+                        "一覧を空にし、保存ファイルも削除します。",
+                    )
+                    .to_string()];
+                if let Some(f) = self.recent.file() {
+                    lines.push(f.display().to_string());
+                }
+                self.dialog = Some(Dialog::confirm(
+                    tr!(
+                        lang,
+                        "Clear all {n} recent directories?",
+                        "最近使ったフォルダ {n} 件をすべて消去しますか？"
+                    ),
+                    lines,
+                    true,
+                ));
+                self.pending = Some(Pending::ClearRecent);
+            }
+        }
+        Outcome::Continue
+    }
+
+    fn clear_recent(&mut self) {
+        let r = self.recent.clear();
+        if let Some(p) = self.picker.as_mut() {
+            p.clear();
+        }
+        match r {
+            Ok(()) => self.info(self.lang.pick(
+                "Recent directories cleared",
+                "最近使ったフォルダを消去しました",
+            )),
+            Err(e) => self.set_status(format!("recent: {e}")),
+        }
     }
 
     /// Set the sort order of both panes (the configured default).
@@ -246,6 +444,9 @@ impl Filer {
     /// this regularly (every redraw); it never blocks.
     pub fn tick(&mut self) {
         self.pump(None);
+        // A refresh after the job may have moved a pane whose directory
+        // was removed.
+        self.track_dirs();
     }
 
     /// Block until the background job finishes or needs an answer. Mainly
@@ -444,7 +645,7 @@ impl Filer {
     /// Ignored while a dialog is open. An open search or filter line is
     /// finished first, as if Enter was pressed.
     pub fn click(&mut self, side: Side, row: Option<usize>) -> bool {
-        if self.dialog.is_some() {
+        if self.dialog.is_some() || self.picker.is_some() {
             return false;
         }
         if self.prompt.is_some() {
@@ -481,7 +682,7 @@ impl Filer {
     /// changing the active pane. Ignored while a dialog or the search /
     /// filter line is open.
     pub fn scroll(&mut self, side: Side, delta: isize) {
-        if self.dialog.is_some() || self.prompt.is_some() {
+        if self.dialog.is_some() || self.prompt.is_some() || self.picker.is_some() {
             return;
         }
         self.pane_mut(side).move_cursor(delta);
@@ -512,9 +713,15 @@ impl Filer {
 
     /// Run one action. `page` is the number of visible rows, used for paging.
     pub fn apply(&mut self, action: Action, page: usize) -> Outcome {
-        if self.dialog.is_some() || self.prompt.is_some() {
+        if self.dialog.is_some() || self.prompt.is_some() || self.picker.is_some() {
             return Outcome::Continue;
         }
+        let outcome = self.run_action(action, page);
+        self.track_dirs();
+        outcome
+    }
+
+    fn run_action(&mut self, action: Action, page: usize) -> Outcome {
         self.status = None;
         if let Some(job) = &self.job {
             match action {
@@ -658,6 +865,10 @@ impl Filer {
                 self.pending = Some(Pending::Sort);
                 Ok(())
             }
+            Action::RecentDirs => {
+                self.open_recent();
+                Ok(())
+            }
             Action::Search => {
                 self.open_prompt(PromptKind::Search);
                 Ok(())
@@ -723,6 +934,7 @@ impl Filer {
         let outcome = self.answer(choice);
         // Show a question the job asked meanwhile, or the job's result.
         self.tick();
+        self.track_dirs();
         outcome
     }
 
@@ -780,6 +992,11 @@ impl Filer {
             Pending::Sort => {
                 if let Choice::Pick(key) = choice {
                     self.pick_sort(key);
+                }
+            }
+            Pending::ClearRecent => {
+                if choice == Choice::Yes {
+                    self.clear_recent();
                 }
             }
         }
@@ -1770,5 +1987,115 @@ mod tests {
         assert!(f.active_pane().cwd().ends_with("dir"));
         f.apply(Action::HistoryForward, 10);
         assert_eq!(f.status(), Some("No later directory"));
+    }
+
+    fn picker_names(f: &Filer) -> Vec<String> {
+        f.picker()
+            .unwrap()
+            .shown()
+            .map(|it| it.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn recent_dirs_record_pick_remove_and_clear() {
+        let (a, _b, mut f) = setup();
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join("recent.txt");
+        let (recent, err) = RecentDirs::load(&file, 10);
+        assert!(err.is_none());
+        f.set_recent(recent);
+        // Both start directories are recorded, the active pane's first.
+        // The panes' own (normalized) paths, as recorded.
+        let ca = f.pane(Side::Left).cwd().to_path_buf();
+        let cb = f.pane(Side::Right).cwd().to_path_buf();
+        assert_eq!(f.recent().dirs(), [ca.clone(), cb.clone()]);
+
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        assert_eq!(f.recent().dirs(), [ca.join("dir"), ca.clone(), cb.clone()]);
+        // Saved across runs.
+        let (again, _) = RecentDirs::load(&file, 10);
+        assert_eq!(again.dirs(), f.recent().dirs());
+
+        // The list opens on the directory before this one; keys are
+        // blocked meanwhile.
+        f.apply(Action::RecentDirs, 10);
+        let p = f.picker().unwrap();
+        assert_eq!(p.current().unwrap().path, ca);
+        f.apply(Action::Quit, 10);
+        assert!(f.picker().is_some());
+        f.picker_command(PickerCommand::Open);
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), ca);
+        assert_eq!(f.recent().dirs()[0], ca);
+
+        // A directory that is gone is marked and cannot be entered.
+        fs::remove_dir_all(a.path().join("dir")).unwrap();
+        f.apply(Action::RecentDirs, 10);
+        // A wildcard matches the whole path: only ".../dir".
+        f.picker_mut()
+            .unwrap()
+            .edit(|i| "*dir".chars().for_each(|c| i.insert(c)));
+        assert_eq!(picker_names(&f), ["dir"]);
+        assert!(f.picker().unwrap().current().unwrap().missing);
+        f.picker_command(PickerCommand::Open);
+        assert!(f.picker().is_some());
+        assert!(f.status_is_error());
+        f.picker_command(PickerCommand::Remove);
+        assert!(f.picker().unwrap().current().is_none());
+        assert_eq!(f.recent().dirs(), [ca.clone(), cb.clone()]);
+
+        // Clear all asks first, then empties the list and deletes the file.
+        f.picker_command(PickerCommand::ClearAll);
+        assert!(f.dialog().unwrap().danger);
+        f.choose(Choice::No);
+        assert_eq!(f.recent().dirs().len(), 2);
+        f.picker_command(PickerCommand::ClearAll);
+        f.choose(Choice::Yes);
+        assert!(f.recent().dirs().is_empty());
+        assert!(!file.exists());
+        assert!(f.picker().is_some());
+        f.picker_command(PickerCommand::Close);
+        assert!(f.picker().is_none());
+        // Directories shown while clearing are not added straight back.
+        f.apply(Action::Refresh, 10);
+        assert!(f.recent().dirs().is_empty());
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::SyncOtherPane, 10);
+        // The left pane now shows the right one's directory.
+        assert_eq!(f.recent().dirs(), std::slice::from_ref(&cb));
+    }
+
+    #[test]
+    fn recent_dirs_off_or_in_memory() {
+        let (_a, _b, mut f) = setup();
+        // Off by default (max = 0) until the front end sets a list.
+        f.apply(Action::RecentDirs, 10);
+        assert!(f.picker().is_none());
+        assert!(f.status().unwrap().contains("turned off"));
+        f.set_recent(RecentDirs::in_memory(5));
+        assert_eq!(f.recent().dirs().len(), 2);
+        assert!(f.recent().file().is_none());
+        f.apply(Action::RecentDirs, 10);
+        assert!(f.picker().is_some());
+    }
+
+    #[test]
+    fn recent_save_error_is_reported_once() {
+        let (_a, _b, mut f) = setup();
+        let store = tempfile::tempdir().unwrap();
+        // A file where the directory should be: saving fails.
+        let blocker = store.path().join("blocker");
+        fs::write(&blocker, "").unwrap();
+        let (recent, _) = RecentDirs::load(blocker.join("recent.txt"), 10);
+        f.set_recent(recent);
+        assert!(f.status_is_error());
+        assert!(f.status().unwrap().contains("cannot save"));
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        assert!(f.status().is_none());
+        // Still recorded for this session.
+        assert_eq!(f.recent().dirs().len(), 3);
     }
 }
