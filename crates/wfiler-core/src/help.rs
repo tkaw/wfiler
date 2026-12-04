@@ -53,6 +53,8 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::RecentDirs,
             Action::SwitchPane,
             Action::SyncOtherPane,
+            Action::SyncFromOtherPane,
+            Action::SwapPanes,
         ],
     ),
     (

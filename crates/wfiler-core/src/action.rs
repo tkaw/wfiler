@@ -38,6 +38,13 @@ pub enum Action {
     SwitchPane,
     /// Make the inactive pane show the same directory as the active one.
     SyncOtherPane,
+    /// Go to the directory the inactive pane shows (the reverse of
+    /// [`Action::SyncOtherPane`]).
+    SyncFromOtherPane,
+    /// Swap the left and right panes with everything they hold (directory,
+    /// cursor, marks, sort, filter, history). The focus moves with the
+    /// pane it was on.
+    SwapPanes,
     /// Toggle the mark on the entry under the cursor and move down.
     ToggleMark,
     MarkAll,
@@ -96,6 +103,8 @@ impl Action {
         (Action::GoBookmark(9), "bookmark_9"),
         (Action::SwitchPane, "switch_pane"),
         (Action::SyncOtherPane, "sync_other_pane"),
+        (Action::SyncFromOtherPane, "sync_from_other_pane"),
+        (Action::SwapPanes, "swap_panes"),
         (Action::ToggleMark, "toggle_mark"),
         (Action::MarkAll, "mark_all"),
         (Action::ToggleHidden, "toggle_hidden"),
@@ -168,6 +177,13 @@ impl Action {
                 "Show this directory in the other pane",
                 "反対側のペインにも同じフォルダを表示",
             ),
+            Action::SyncFromOtherPane => Text::new(
+                "Go to the other pane's directory",
+                "反対側のペインと同じフォルダへ移動",
+            ),
+            Action::SwapPanes => {
+                Text::new("Swap the left and right panes", "左右のペインを入れ替え")
+            }
             Action::ToggleMark => Text::new(
                 "Mark / unmark and move down",
                 "マークを付ける / 外す（カーソルは下へ）",
