@@ -7,8 +7,10 @@ use crate::action::Action;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::EntryKind;
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
+use crate::launch;
 use crate::ops;
 use crate::pane::Pane;
+use crate::safety::{self, OpenPolicy};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -32,14 +34,20 @@ impl Side {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Continue,
     Quit,
     /// The user asked for the key list; the front end shows a
     /// [`HelpView`](crate::HelpView) built from its keymap.
     ShowHelp,
+    /// Edit this file: the front end hands the terminal (or a window) to
+    /// the editor from [`launch::resolve_editor`], then refreshes.
+    Edit(PathBuf),
 }
+
+/// Opens a file with its default app; replaceable for tests.
+pub type Opener = fn(&Path) -> io::Result<()>;
 
 /// What a dialog's answer will act on.
 #[derive(Debug)]
@@ -58,6 +66,10 @@ enum Pending {
         path: PathBuf,
     },
     MakeDir,
+    /// "Open this program?"
+    Open {
+        path: PathBuf,
+    },
 }
 
 /// The whole two-pane file manager state.
@@ -75,6 +87,8 @@ pub struct Filer {
     job: Option<Job>,
     /// A question from the job not shown yet (another dialog was open).
     ask: Option<(PathBuf, PathBuf)>,
+    open_policy: OpenPolicy,
+    opener: Opener,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -99,6 +113,8 @@ impl Filer {
             delete_to_trash: true,
             job: None,
             ask: None,
+            open_policy: OpenPolicy::default(),
+            opener: launch::open_with_default_app,
         })
     }
 
@@ -106,6 +122,17 @@ impl Filer {
     /// or deletes them for good.
     pub fn set_delete_to_trash(&mut self, on: bool) {
         self.delete_to_trash = on;
+    }
+
+    /// What to ask about before opening a file with its app.
+    pub fn set_open_policy(&mut self, policy: OpenPolicy) {
+        self.open_policy = policy;
+    }
+
+    /// Replace how files are opened (the OS default app). For tests and
+    /// front ends with their own launcher.
+    pub fn set_opener(&mut self, opener: Opener) {
+        self.opener = opener;
     }
 
     pub fn active(&self) -> Side {
@@ -294,6 +321,21 @@ impl Filer {
                 Ok(())
             }
             Action::Enter => pane.enter().map(|_| ()),
+            Action::Open => {
+                if pane
+                    .current()
+                    .is_some_and(|e| e.is_dir_like() || e.kind == EntryKind::Parent)
+                {
+                    pane.enter().map(|_| ())
+                } else {
+                    self.open_current();
+                    Ok(())
+                }
+            }
+            Action::Edit => match self.current_file("edit") {
+                Some(path) => return Outcome::Edit(path),
+                None => Ok(()),
+            },
             Action::Parent => pane.go_parent(),
             Action::SwitchPane => {
                 self.active = self.active.other();
@@ -399,6 +441,11 @@ impl Filer {
                     self.make_dir(&name);
                 }
             }
+            Pending::Open { path } => {
+                if choice == Choice::Yes {
+                    self.launch(&path);
+                }
+            }
         }
         Outcome::Continue
     }
@@ -486,6 +533,47 @@ impl Filer {
         }
         self.dialog = Some(Dialog::confirm(title, lines, !to_trash));
         self.pending = Some(Pending::Delete { paths, to_trash });
+    }
+
+    /// The file (not directory) under the cursor, or a status message.
+    fn current_file(&mut self, what: &str) -> Option<PathBuf> {
+        match self.active_pane().current() {
+            Some(e) if e.kind != EntryKind::Parent && !e.is_dir_like() => Some(e.path.clone()),
+            Some(e) if e.kind != EntryKind::Parent => {
+                self.set_status(format!("{what}: {} is a directory", e.name));
+                None
+            }
+            _ => {
+                self.set_status(format!("{what}: nothing selected"));
+                None
+            }
+        }
+    }
+
+    /// Open the file under the cursor with its app, asking first when it
+    /// would run a program or looks disguised.
+    fn open_current(&mut self) {
+        let Some(path) = self.current_file("open") else {
+            return;
+        };
+        let check = safety::assess(&path, &self.open_policy);
+        if !check.needs_confirmation() {
+            self.launch(&path);
+            return;
+        }
+        let mut lines = vec![entry_label(&path), String::new()];
+        lines.extend(check.reasons);
+        lines.push(String::new());
+        lines.push("Open it only if you trust where it came from.".into());
+        self.dialog = Some(Dialog::confirm("Run or open this file?", lines, true));
+        self.pending = Some(Pending::Open { path });
+    }
+
+    fn launch(&mut self, path: &Path) {
+        match (self.opener)(path) {
+            Ok(()) => self.info(format!("Opened {}", file_name(path))),
+            Err(e) => self.set_status(format!("open {}: {e}", file_name(path))),
+        }
     }
 
     fn ask_rename(&mut self) {
@@ -876,5 +964,85 @@ mod tests {
         let status = f.status().unwrap();
         assert!(status.starts_with("Cancelled. Copied 1 item"), "{status}");
         assert!(status.contains("2 skipped"), "{status}");
+    }
+
+    thread_local! {
+        static OPENED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    fn record_open(p: &Path) -> io::Result<()> {
+        OPENED.with(|o| o.borrow_mut().push(p.to_path_buf()));
+        Ok(())
+    }
+
+    fn opened() -> Vec<String> {
+        OPENED.with(|o| o.borrow_mut().drain(..).map(|p| file_name(&p)).collect())
+    }
+
+    #[test]
+    fn open_enters_dirs_and_opens_documents() {
+        let (_a, _b, mut f) = setup();
+        f.set_opener(record_open);
+        select(&mut f, "one.txt");
+        f.apply(Action::Open, 10);
+        assert_eq!(opened(), ["one.txt"]);
+        assert!(!f.status_is_error());
+        assert_eq!(f.status(), Some("Opened one.txt"));
+        // Enter (dir only) never opens a file.
+        f.apply(Action::Enter, 10);
+        assert!(opened().is_empty());
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        // Compare names only: Windows may expand the temp dir's 8.3 short name.
+        assert!(f.active_pane().cwd().ends_with("dir"));
+        assert!(opened().is_empty());
+    }
+
+    #[test]
+    fn open_asks_before_running_programs() {
+        let (a, _b, mut f) = setup();
+        f.set_opener(record_open);
+        fs::write(a.path().join("invoice.pdf.exe"), "MZ").unwrap();
+        f.apply(Action::Refresh, 10);
+        select(&mut f, "invoice.pdf.exe");
+        f.apply(Action::Open, 10);
+        let d = f.dialog().expect("asks first");
+        assert!(d.lines.iter().any(|l| l.contains("double extension")));
+        assert_eq!(d.default_choice(), Choice::No);
+        f.choose(d.default_choice());
+        assert!(opened().is_empty());
+        f.apply(Action::Open, 10);
+        f.choose(Choice::Yes);
+        assert_eq!(opened(), ["invoice.pdf.exe"]);
+        // With an empty list it opens right away.
+        f.set_open_policy(OpenPolicy::default().with_extensions::<&str>(&[]));
+        f.apply(Action::Open, 10);
+        assert!(f.dialog().is_none());
+        assert_eq!(opened(), ["invoice.pdf.exe"]);
+    }
+
+    #[test]
+    fn open_failure_is_reported() {
+        let (_a, _b, mut f) = setup();
+        f.set_opener(|_| Err(io::Error::other("no app")));
+        select(&mut f, "one.txt");
+        f.apply(Action::Open, 10);
+        assert!(f.status_is_error());
+        assert!(f.status().unwrap().contains("no app"));
+    }
+
+    #[test]
+    fn edit_returns_the_file() {
+        let (_a, _b, mut f) = setup();
+        select(&mut f, "two.txt");
+        match f.apply(Action::Edit, 10) {
+            Outcome::Edit(p) => assert_eq!(p, f.active_pane().cwd().join("two.txt")),
+            other => panic!("{other:?}"),
+        }
+        select(&mut f, "dir");
+        assert_eq!(f.apply(Action::Edit, 10), Outcome::Continue);
+        assert!(f.status().unwrap().contains("is a directory"));
+        f.active_pane_mut().cursor_top(); // ".."
+        assert_eq!(f.apply(Action::Edit, 10), Outcome::Continue);
     }
 }

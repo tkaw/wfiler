@@ -1,0 +1,384 @@
+//! Checks run before a file is handed to its default app.
+//!
+//! Opening a file with "its app" runs it when the file is itself a program
+//! or script. [`assess`] looks for that and for the usual tricks used to
+//! disguise one (a document-looking double extension, right-to-left
+//! control characters, a download from the internet, a link to somewhere
+//! else) so the front end can ask first.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Extensions that run code when opened, on Windows or Linux. Compared
+/// case-insensitively, without the dot. Replaceable in the config
+/// (`[open] confirm_extensions`).
+pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
+    // Windows programs and installers
+    "exe",
+    "com",
+    "scr",
+    "pif",
+    "cpl",
+    "msi",
+    "msp",
+    "msc",
+    "appx",
+    "msix",
+    "appref-ms",
+    // Windows scripts and shortcuts
+    "bat",
+    "cmd",
+    "ps1",
+    "psm1",
+    "vbs",
+    "vbe",
+    "js",
+    "jse",
+    "wsf",
+    "wsh",
+    "hta",
+    "reg",
+    "lnk",
+    "url",
+    "scf",
+    "inf", // cross-platform
+    "jar",
+    "py",
+    "pyw",
+    "pl",
+    "rb", // Linux
+    "sh",
+    "bash",
+    "zsh",
+    "csh",
+    "desktop",
+    "run",
+    "bin",
+    "appimage",
+    "deb",
+    "rpm",
+];
+
+/// What to check before opening a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenPolicy {
+    /// Lower-case extensions without the dot.
+    pub confirm_extensions: Vec<String>,
+    /// Ask for files with an execute permission bit (Unix only). Turn off
+    /// on file systems that mark every file executable.
+    pub confirm_executable_bit: bool,
+}
+
+impl Default for OpenPolicy {
+    fn default() -> Self {
+        OpenPolicy {
+            confirm_extensions: DEFAULT_CONFIRM_EXTENSIONS
+                .iter()
+                .map(|e| e.to_string())
+                .collect(),
+            confirm_executable_bit: true,
+        }
+    }
+}
+
+impl OpenPolicy {
+    /// Normalize user-given extensions: lower case, no leading dot.
+    pub fn with_extensions<S: AsRef<str>>(mut self, exts: &[S]) -> Self {
+        self.confirm_extensions = exts
+            .iter()
+            .map(|e| e.as_ref().trim().trim_start_matches('.').to_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect();
+        self
+    }
+
+    fn is_risky_ext(&self, ext: &str) -> bool {
+        let ext = ext.to_lowercase();
+        self.confirm_extensions.contains(&ext)
+    }
+}
+
+/// Reasons to ask before opening a file. Empty means open right away.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Assessment {
+    /// One line per reason, for the confirmation dialog.
+    pub reasons: Vec<String>,
+    /// The real file when `path` is a symbolic link (or a link chain).
+    pub link_target: Option<PathBuf>,
+}
+
+impl Assessment {
+    pub fn needs_confirmation(&self) -> bool {
+        !self.reasons.is_empty()
+    }
+}
+
+/// Check `path` (the name shown in the pane) against `policy`.
+pub fn assess(path: &Path, policy: &OpenPolicy) -> Assessment {
+    let mut out = Assessment::default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+
+    if has_bidi_controls(&name) {
+        out.reasons.push(
+            "The name contains invisible text-direction characters that can disguise its real extension."
+                .into(),
+        );
+    }
+
+    // A link is judged by what it points to: "notes.txt" -> "evil.exe".
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    let real = if is_link {
+        fs::canonicalize(path).ok().map(|p| display_path(&p))
+    } else {
+        None
+    };
+    let mut names = vec![name.clone()];
+    if let Some(target_name) = real
+        .as_ref()
+        .and_then(|r| r.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+    {
+        names.push(target_name);
+    }
+    let risky = names
+        .iter()
+        .filter_map(|n| extension(n))
+        .find(|e| policy.is_risky_ext(e));
+    if let Some(ext) = risky {
+        out.reasons.push(format!(
+            "It is a program or script (.{ext}) and will be run."
+        ));
+        if let Some(n) = names.iter().find(|n| has_double_extension(n)) {
+            out.reasons.push(format!(
+                "{n:?} has a double extension: it looks like a document but is not."
+            ));
+        }
+    } else if policy.confirm_executable_bit && is_executable(real.as_deref().unwrap_or(path)) {
+        out.reasons
+            .push("It has execute permission and may be run as a program.".into());
+    }
+
+    if let Some(zone) = downloaded_zone(path) {
+        out.reasons
+            .push(format!("It was downloaded from {zone} (Mark of the Web)."));
+    }
+
+    if is_link {
+        if let Some(r) = &real {
+            out.reasons.push(format!("It is a link to {}", r.display()));
+        }
+        // A link alone is no reason to ask; it is only shown with others.
+        if out.reasons.len() == 1 {
+            out.reasons.clear();
+        }
+        out.link_target = real;
+    }
+    out
+}
+
+/// The extension after the last dot, if the name has one (not a dotfile).
+fn extension(name: &str) -> Option<&str> {
+    let (stem, ext) = name.trim_end().rsplit_once('.')?;
+    (!stem.is_empty() && !ext.is_empty()).then_some(ext)
+}
+
+/// `report.pdf.exe`, `photo.jpg   .scr`: something that looks like an
+/// extension before the real one.
+fn has_double_extension(name: &str) -> bool {
+    let Some((stem, _)) = name.trim_end().rsplit_once('.') else {
+        return false;
+    };
+    let stem = stem.trim_end();
+    match stem.rsplit_once('.') {
+        Some((before, ext)) => {
+            !before.is_empty()
+                && (1..=5).contains(&ext.len())
+                && ext.chars().all(|c| c.is_ascii_alphanumeric())
+        }
+        None => false,
+    }
+}
+
+/// Unicode controls that reorder how text is displayed (RLO and friends).
+pub fn has_bidi_controls(s: &str) -> bool {
+    s.chars().any(|c| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(_: &Path) -> bool {
+    false
+}
+
+/// Windows records where a download came from in an alternate data stream
+/// named `Zone.Identifier`. Zone 3 is the internet, 4 a restricted site.
+#[cfg(windows)]
+fn downloaded_zone(path: &Path) -> Option<&'static str> {
+    let mut ads = path.as_os_str().to_os_string();
+    ads.push(":Zone.Identifier");
+    let text = fs::read_to_string(PathBuf::from(ads)).ok()?;
+    parse_zone(&text)
+}
+
+#[cfg(not(windows))]
+fn downloaded_zone(_: &Path) -> Option<&'static str> {
+    None
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_zone(text: &str) -> Option<&'static str> {
+    let id = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("ZoneId="))?
+        .trim()
+        .parse::<u32>()
+        .ok()?;
+    match id {
+        3 => Some("the internet"),
+        4 => Some("a restricted site"),
+        _ => None,
+    }
+}
+
+/// Drop the `\\?\` prefix Windows adds to canonical paths, for display.
+fn display_path(p: &Path) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        p.to_path_buf()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(dir: &Path, name: &str) -> Assessment {
+        let p = dir.join(name);
+        fs::write(&p, "x").unwrap();
+        assess(&p, &OpenPolicy::default())
+    }
+
+    #[test]
+    fn documents_open_directly() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["a.txt", "photo.JPG", "README", ".bashrc", "v1.2.pdf"] {
+            assert!(!check(tmp.path(), n).needs_confirmation(), "{n}");
+        }
+    }
+
+    #[test]
+    fn programs_need_confirmation() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in [
+            "setup.exe",
+            "RUN.BAT",
+            "x.ps1",
+            "app.desktop",
+            "go.sh",
+            "a.lnk",
+        ] {
+            let a = check(tmp.path(), n);
+            assert!(a.needs_confirmation(), "{n}");
+            assert!(a.reasons[0].contains("program or script"), "{n}");
+        }
+    }
+
+    #[test]
+    fn double_extension_and_bidi() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = check(tmp.path(), "invoice.pdf.exe");
+        assert!(a.reasons.iter().any(|r| r.contains("double extension")));
+        let a = check(tmp.path(), "photo.jpg     .scr");
+        assert!(a.reasons.iter().any(|r| r.contains("double extension")));
+        // "invoice\u{202E}fdp.exe" displays as "invoiceexe.pdf".
+        let a = check(tmp.path(), "invoice\u{202E}fdp.exe");
+        assert!(a.reasons[0].contains("text-direction"));
+        assert!(!has_double_extension("setup.exe"));
+    }
+
+    #[test]
+    fn configurable_extensions() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("doc.docm");
+        fs::write(&p, "").unwrap();
+        let policy = OpenPolicy::default().with_extensions(&[".DOCM", " exe "]);
+        assert_eq!(policy.confirm_extensions, ["docm", "exe"]);
+        assert!(assess(&p, &policy).needs_confirmation());
+        let none = OpenPolicy::default().with_extensions::<&str>(&[]);
+        let exe = tmp.path().join("x.exe");
+        fs::write(&exe, "").unwrap();
+        assert!(!assess(&exe, &none).needs_confirmation());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn executable_bit_and_links() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("tool");
+        fs::write(&tool, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(assess(&tool, &OpenPolicy::default()).needs_confirmation());
+        let lax = OpenPolicy {
+            confirm_executable_bit: false,
+            ..OpenPolicy::default()
+        };
+        assert!(!assess(&tool, &lax).needs_confirmation());
+
+        // A harmless-looking link to a script is judged by its target.
+        let real = tmp.path().join("evil.sh");
+        fs::write(&real, "").unwrap();
+        let link = tmp.path().join("notes.txt");
+        symlink(&real, &link).unwrap();
+        let a = assess(&link, &OpenPolicy::default());
+        assert!(a.needs_confirmation());
+        assert!(a.reasons.iter().any(|r| r.contains("evil.sh")));
+        assert!(a.link_target.unwrap().ends_with("evil.sh"));
+
+        // A link to a document opens directly.
+        let doc = tmp.path().join("doc.txt");
+        fs::write(&doc, "").unwrap();
+        let link = tmp.path().join("doc-link");
+        symlink(&doc, &link).unwrap();
+        let a = assess(&link, &OpenPolicy::default());
+        assert!(!a.needs_confirmation());
+        assert!(a.link_target.is_some());
+    }
+
+    #[test]
+    fn zone_identifier() {
+        assert_eq!(
+            parse_zone("[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://x\r\n"),
+            Some("the internet")
+        );
+        assert_eq!(parse_zone("[ZoneTransfer]\nZoneId=2\n"), None);
+        assert_eq!(parse_zone("garbage"), None);
+    }
+
+    #[test]
+    fn strips_verbatim_prefix() {
+        assert_eq!(display_path(Path::new(r"\\?\C:\a")), PathBuf::from(r"C:\a"));
+        assert_eq!(
+            display_path(Path::new(r"\\?\UNC\srv\share")),
+            PathBuf::from(r"\\srv\share")
+        );
+        assert_eq!(display_path(Path::new("/a/b")), PathBuf::from("/a/b"));
+    }
+}

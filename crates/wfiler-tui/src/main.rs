@@ -3,13 +3,15 @@
 mod input;
 mod ui;
 
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
-use wfiler_core::{Config, Filer, HelpOutcome, HelpView, Outcome};
+use wfiler_core::{launch, Action, Config, Filer, HelpOutcome, HelpView, Outcome};
 
 const USAGE: &str = "\
 Usage: wfiler [LEFT_DIR] [RIGHT_DIR]
@@ -48,6 +50,7 @@ fn main() -> Result<()> {
     let mut filer = Filer::new(&left, &right, config.show_hidden)
         .with_context(|| format!("cannot open {} / {}", left.display(), right.display()))?;
     filer.set_delete_to_trash(config.delete_to_trash);
+    filer.set_open_policy(config.open_policy.clone());
     if let Some(err) = config_error {
         filer.set_status(err);
     }
@@ -92,6 +95,9 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                     match filer.apply(action, page) {
                         Outcome::Quit => return Ok(()),
                         Outcome::ShowHelp => help = Some(HelpView::new(&config.keymap)),
+                        Outcome::Edit(path) => {
+                            edit(terminal, filer, config, &path, page);
+                        }
                         Outcome::Continue => {}
                     }
                 }
@@ -99,6 +105,57 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
             _ => {}
         }
     }
+}
+
+/// Hand the terminal to the editor for `path`, then take it back.
+///
+/// The program and its arguments are passed directly (no shell), so file
+/// names are never interpreted.
+fn edit(
+    terminal: &mut DefaultTerminal,
+    filer: &mut Filer,
+    config: &Config,
+    path: &Path,
+    page: usize,
+) {
+    let editor = launch::resolve_editor(config.editor.as_deref());
+    let mut cmd = match launch::edit_command(&editor, path) {
+        Ok(cmd) => cmd,
+        Err(e) => {
+            filer.set_status(format!("edit: {e}"));
+            return;
+        }
+    };
+    let result = suspend(terminal, || {
+        // Shown while a GUI editor (e.g. notepad) keeps the terminal idle.
+        println!("wfiler: editing {} with {}", path.display(), editor[0]);
+        cmd.status()
+    });
+    filer.apply(Action::Refresh, page);
+    match result {
+        Ok(status) if status.success() => {}
+        Ok(status) => filer.set_status(format!("edit: {} exited with {status}", editor[0])),
+        Err(e) => filer.set_status(format!(
+            "edit: cannot run {:?}: {e} (set `editor` in the config or $EDITOR)",
+            editor[0]
+        )),
+    }
+}
+
+/// Leave the TUI (main screen, cooked mode), run `f`, and come back.
+fn suspend<T>(
+    terminal: &mut DefaultTerminal,
+    f: impl FnOnce() -> std::io::Result<T>,
+) -> std::io::Result<T> {
+    let mut out = std::io::stdout();
+    let _ = terminal::disable_raw_mode();
+    let _ = execute!(out, terminal::LeaveAlternateScreen, cursor::Show);
+    let _ = out.flush();
+    let result = f();
+    let _ = terminal::enable_raw_mode();
+    let _ = execute!(out, terminal::EnterAlternateScreen, cursor::Hide);
+    let _ = terminal.clear();
+    result
 }
 
 /// Load the user config. Errors are not fatal: we fall back to defaults and

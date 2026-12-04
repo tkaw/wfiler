@@ -193,8 +193,10 @@ impl Preset {
                 ("PageDown", PageDown),
                 ("Home", CursorTop),
                 ("End", CursorBottom),
-                ("Enter", Enter),
+                ("Enter", Open),
                 ("Right", Enter),
+                ("e", Edit),
+                ("F4", Edit),
                 ("Backspace", Parent),
                 ("Left", Parent),
                 ("Tab", SwitchPane),
@@ -229,8 +231,10 @@ impl Preset {
                 ("g", CursorTop),
                 ("G", CursorBottom),
                 ("l", Enter),
-                ("Enter", Enter),
+                ("Enter", Open),
                 ("Right", Enter),
+                ("e", Edit),
+                ("F4", Edit),
                 ("h", Parent),
                 ("Left", Parent),
                 ("Backspace", Parent),
@@ -353,7 +357,9 @@ mod tests {
         assert_eq!(km.get(&chord("m")), Some(Action::Move));
         assert_eq!(km.get(&chord("d")), Some(Action::Delete));
         assert_eq!(km.get(&chord("q")), Some(Action::Quit));
-        assert_eq!(km.get(&chord("Enter")), Some(Action::Enter));
+        assert_eq!(km.get(&chord("Enter")), Some(Action::Open));
+        assert_eq!(km.get(&chord("Right")), Some(Action::Enter));
+        assert_eq!(km.get(&chord("e")), Some(Action::Edit));
         assert_eq!(km.get(&chord("Backspace")), Some(Action::Parent));
         assert_eq!(km.get(&chord("Tab")), Some(Action::SwitchPane));
     }

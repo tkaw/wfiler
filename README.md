@@ -4,7 +4,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 
 > Status: early development. Browsing, copy / move / delete (to the trash) /
 > rename / make directory work. Copy, move and delete run in the background
-> with a progress bar and can be cancelled.
+> with a progress bar and can be cancelled. Files open in their default app
+> or in your text editor.
 
 ## Build and run
 
@@ -25,7 +26,9 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | --- | --- |
 | `Up` / `Down` | Move cursor |
 | `PageUp` / `PageDown`, `Home` / `End` | Page / jump to top or bottom |
-| `Enter` / `Right` | Enter directory |
+| `Enter` | Enter directory, or open a file with its app (asks first for programs) |
+| `Right` | Enter directory (never opens a file) |
+| `e`, `F4` | Edit the file in your text editor |
 | `Backspace` / `Left` | Parent directory |
 | `Tab` | Switch pane |
 | `o` | Open the active pane's directory in the other pane |
@@ -50,6 +53,38 @@ effect, so it shows your preset and any overrides from the config file
 (an action with no key shows `(none)`). Scroll with `Up`/`Down`, `j`/`k`,
 `PageUp`/`PageDown`, `Space`, `Home`/`End` or your own cursor keys, and close
 it with `Esc`, `q`, `?` or `F1`.
+
+### Opening and editing files
+
+`Enter` on a file opens it with the app your system associates with it
+(ShellExecute on Windows, `xdg-open` and friends on Linux). The app runs
+detached from the terminal, so it never draws over wfiler. On Linux without
+a desktop (no `DISPLAY` / `WAYLAND_DISPLAY`, e.g. over SSH) wfiler says so
+instead; use `e`.
+
+`e` or `F4` edits the file in the terminal: wfiler steps aside while the
+editor runs and comes back, refreshed, when it exits. The editor is the
+config's `editor`, else `$VISUAL`, else `$EDITOR`, else `sensible-editor`,
+`editor`, `nano` or `vi` on Linux and `notepad` on Windows. A GUI editor
+works too if it waits until closed (e.g. `code --wait`).
+
+### Safety when opening files
+
+Opening a program runs it, so `Enter` asks first (default answer: No) when
+the file:
+
+- has an extension that runs code: `.exe .bat .cmd .ps1 .vbs .js .msi .scr
+  .lnk ...` on Windows, `.sh .desktop .appimage ...` on Linux (the list is in
+  the config, `[open] confirm_extensions`);
+- has an execute permission bit (Linux; `[open] confirm_executable_bit`);
+- hides its real extension behind a document-like one (`invoice.pdf.exe`)
+  or behind invisible right-to-left characters;
+- was downloaded from the internet (Windows "Mark of the Web").
+
+A symbolic link is judged by the file it points to, and the dialog shows
+that real path. File names are never passed through a shell (`cmd /c`,
+`sh -c`), for opening or for the editor, so special characters in a name
+cannot run commands.
 
 ### Background operations
 
@@ -82,6 +117,10 @@ on Windows. Pick a preset and override any action:
 preset = "fd"        # or "vim"
 show_hidden = false
 delete_to_trash = true   # false: "d" deletes for good
+editor = "code --wait"   # default: $VISUAL, $EDITOR, then the OS default
+
+[open]
+confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # replaces the built-in list
 
 [keys]
 quit = ["q", "Ctrl+q"]

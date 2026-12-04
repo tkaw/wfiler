@@ -12,6 +12,11 @@ pub enum Action {
     CursorBottom,
     /// Enter the directory under the cursor.
     Enter,
+    /// Enter a directory, or open a file with the app the OS associates
+    /// with it.
+    Open,
+    /// Edit the file under the cursor in a text editor.
+    Edit,
     /// Go to the parent directory.
     Parent,
     /// Switch focus between the left and right pane.
@@ -48,6 +53,8 @@ impl Action {
         (Action::CursorTop, "cursor_top"),
         (Action::CursorBottom, "cursor_bottom"),
         (Action::Enter, "enter"),
+        (Action::Open, "open"),
+        (Action::Edit, "edit"),
         (Action::Parent, "parent"),
         (Action::SwitchPane, "switch_pane"),
         (Action::SyncOtherPane, "sync_other_pane"),
@@ -87,6 +94,8 @@ impl Action {
             Action::CursorTop => "Jump to the top",
             Action::CursorBottom => "Jump to the bottom",
             Action::Enter => "Enter directory",
+            Action::Open => "Enter directory / open file with its app",
+            Action::Edit => "Edit file in the text editor",
             Action::Parent => "Parent directory",
             Action::SwitchPane => "Switch pane",
             Action::SyncOtherPane => "Show this directory in the other pane",

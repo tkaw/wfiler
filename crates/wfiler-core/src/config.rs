@@ -4,6 +4,11 @@
 //! preset = "fd"          # or "vim"
 //! show_hidden = false
 //! delete_to_trash = true # false: "delete" removes files for good
+//! editor = "code --wait" # default: $VISUAL, $EDITOR, then the OS default
+//!
+//! [open]                 # checks before opening a file with its app
+//! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
+//! confirm_executable_bit = true
 //!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
@@ -17,12 +22,16 @@ use serde::Deserialize;
 
 use crate::action::Action;
 use crate::keymap::{KeyChord, Keymap, Preset};
+use crate::safety::OpenPolicy;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub keymap: Keymap,
     pub show_hidden: bool,
     pub delete_to_trash: bool,
+    /// Editor command line (program and arguments), if set in the file.
+    pub editor: Option<Vec<String>>,
+    pub open_policy: OpenPolicy,
 }
 
 impl Default for Config {
@@ -31,6 +40,8 @@ impl Default for Config {
             keymap: Keymap::from_preset(Preset::default()),
             show_hidden: false,
             delete_to_trash: true,
+            editor: None,
+            open_policy: OpenPolicy::default(),
         }
     }
 }
@@ -41,8 +52,18 @@ struct RawConfig {
     preset: Option<String>,
     show_hidden: Option<bool>,
     delete_to_trash: Option<bool>,
+    editor: Option<OneOrMany>,
+    #[serde(default)]
+    open: RawOpen,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawOpen {
+    confirm_extensions: Option<Vec<String>>,
+    confirm_executable_bit: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -73,10 +94,26 @@ impl Config {
                 .collect::<Result<Vec<_>, _>>()?;
             keymap.rebind(action, &chords);
         }
+        let editor = match raw.editor {
+            // A string is a command line: "code --wait".
+            Some(OneOrMany::One(s)) => Some(crate::launch::split_command(&s)),
+            Some(OneOrMany::Many(words)) => Some(words),
+            None => None,
+        }
+        .filter(|w| !w.is_empty());
+        let mut open_policy = OpenPolicy::default();
+        if let Some(exts) = raw.open.confirm_extensions {
+            open_policy = open_policy.with_extensions(&exts);
+        }
+        if let Some(on) = raw.open.confirm_executable_bit {
+            open_policy.confirm_executable_bit = on;
+        }
         Ok(Config {
             keymap,
             show_hidden: raw.show_hidden.unwrap_or(false),
             delete_to_trash: raw.delete_to_trash.unwrap_or(true),
+            editor,
+            open_policy,
         })
     }
 }
@@ -93,6 +130,28 @@ mod tests {
         assert!(cfg.delete_to_trash);
         let cfg = Config::from_toml("delete_to_trash = false").unwrap();
         assert!(!cfg.delete_to_trash);
+    }
+
+    #[test]
+    fn editor_and_open_policy() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!(cfg.editor, None);
+        assert_eq!(cfg.open_policy, OpenPolicy::default());
+        let cfg = Config::from_toml(r#"editor = '"C:\Program Files\ed.exe" -n'"#).unwrap();
+        assert_eq!(cfg.editor.unwrap(), [r"C:\Program Files\ed.exe", "-n"]);
+        let cfg = Config::from_toml(
+            r#"
+            editor = ["code", "--wait"]
+            [open]
+            confirm_extensions = [".EXE", "docm"]
+            confirm_executable_bit = false
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.editor.unwrap(), ["code", "--wait"]);
+        assert_eq!(cfg.open_policy.confirm_extensions, ["exe", "docm"]);
+        assert!(!cfg.open_policy.confirm_executable_bit);
+        assert!(Config::from_toml("[open]\nbogus = 1").is_err());
     }
 
     #[test]

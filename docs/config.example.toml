@@ -15,6 +15,14 @@ show_hidden = false
 # to delete for good instead. "delete_permanently" never uses the trash.
 delete_to_trash = true
 
+# Text editor for "edit" (e / F4). A string is split into words (quote
+# paths with spaces); a list is used as is. The file name is appended.
+# Default: $VISUAL, then $EDITOR, then sensible-editor / editor / nano / vi
+# on Linux and notepad on Windows.
+# editor = "vim"
+# editor = '"C:\Program Files\Notepad++\notepad++.exe" -multiInst -notabbar'
+# editor = ["code", "--wait"]
+
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
 #
@@ -22,6 +30,9 @@ delete_to_trash = true
 # "Space", "Up"/"Down"/"Left"/"Right", "Home", "End", "PageUp", "PageDown",
 # "Insert", "Delete", "F1".."F24", with optional "Ctrl+", "Alt+", "Shift+".
 [keys]
+# open = ["Enter"]          # enter a directory / open a file with its app
+# enter = ["Right"]         # enter a directory only
+# edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]
 # move = ["m", "F6"]
@@ -31,3 +42,19 @@ delete_to_trash = true
 # rename = ["r", "F2"]
 # cancel_job = ["Esc", "Ctrl+c"]
 # help = ["?", "F1"]
+
+# Checks before "open" hands a file to its default app. When one matches,
+# wfiler asks first (default answer: No).
+[open]
+# Extensions (without the dot, any case) that run code when opened. Setting
+# this replaces the built-in list, which is:
+# confirm_extensions = [
+#   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
+#   "appref-ms", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
+#   "wsh", "hta", "reg", "lnk", "url", "scf", "inf", "jar", "py", "pyw", "pl",
+#   "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage",
+#   "deb", "rpm",
+# ]
+# Also ask for files with an execute permission bit (Linux). Turn off on
+# file systems that mark every file executable (e.g. some USB / NTFS mounts).
+# confirm_executable_bit = true
