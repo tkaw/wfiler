@@ -626,6 +626,23 @@ impl Filer {
         self.opener = opener;
     }
 
+    /// Make the `to` pane show the directory of the `from` pane, with the
+    /// cursor on the same entry. The move is recorded in `to`'s history
+    /// (and in the recent directories, like any other move).
+    fn sync_panes(&mut self, from: Side, to: Side) -> io::Result<()> {
+        let src = self.pane(from);
+        let dir = src.cwd().to_path_buf();
+        let name = src.current().map(|e| e.name.clone());
+        if self.pane(to).cwd() == dir {
+            self.info(self.lang.pick(
+                "Both panes already show this directory",
+                "両方のペインはすでに同じフォルダです",
+            ));
+            return Ok(());
+        }
+        self.pane_mut(to).chdir(dir, name.as_deref())
+    }
+
     pub fn active(&self) -> Side {
         self.active
     }
@@ -1085,9 +1102,13 @@ impl Filer {
                 self.active = self.active.other();
                 Ok(())
             }
-            Action::SyncOtherPane => {
-                let dir = self.active_pane().cwd().to_path_buf();
-                self.pane_mut(self.active.other()).chdir(dir, None)
+            Action::SyncOtherPane => self.sync_panes(self.active, self.active.other()),
+            Action::SyncFromOtherPane => self.sync_panes(self.active.other(), self.active),
+            Action::SwapPanes => {
+                self.panes.swap(0, 1);
+                self.recorded.swap(0, 1);
+                self.active = self.active.other();
+                Ok(())
             }
             Action::ToggleHidden => {
                 let show = !self.active_pane().show_hidden();
@@ -2256,6 +2277,94 @@ mod tests {
         assert!(f.active_pane().cwd().ends_with("dir"));
         f.apply(Action::HistoryForward, 10);
         assert_eq!(f.status(), Some("No later directory"));
+    }
+
+    #[test]
+    fn sync_from_other_pane_goes_there_and_keeps_history() {
+        let (_a, b, mut f) = setup();
+        fs::write(b.path().join("x.txt"), "x").unwrap();
+        fs::write(b.path().join("y.txt"), "y").unwrap();
+        f.apply(Action::Refresh, 10);
+        let left = f.pane(Side::Left).cwd().to_path_buf();
+        // Put the right pane's cursor on y.txt.
+        f.apply(Action::SwitchPane, 10);
+        select(&mut f, "y.txt");
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::SyncFromOtherPane, 10);
+        let right = f.pane(Side::Right).cwd().to_path_buf();
+        assert_eq!(f.active(), Side::Left);
+        assert_eq!(f.active_pane().cwd(), right);
+        // The cursor lands on the entry the other pane is on.
+        assert_eq!(f.active_pane().current().unwrap().name, "y.txt");
+        // Once there, doing it again only says so.
+        f.apply(Action::SyncFromOtherPane, 10);
+        assert_eq!(f.status(), Some("Both panes already show this directory"));
+        // Back returns to where the pane was.
+        f.apply(Action::HistoryBack, 10);
+        assert_eq!(f.active_pane().cwd(), left);
+        // The other direction: the right pane follows the left one.
+        f.apply(Action::SyncOtherPane, 10);
+        assert_eq!(f.pane(Side::Right).cwd(), f.pane(Side::Left).cwd());
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::HistoryBack, 10);
+        assert_eq!(f.active_pane().cwd(), right);
+    }
+
+    #[test]
+    fn sync_records_recent_dirs() {
+        let (_a, _b, mut f) = setup();
+        let store = tempfile::tempdir().unwrap();
+        let (recent, _) = RecentDirs::load(store.path().join("recent.txt"), 10);
+        f.set_recent(recent);
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        let sub = f.active_pane().cwd().to_path_buf();
+        f.apply(Action::SwitchPane, 10);
+        f.apply(Action::SyncFromOtherPane, 10);
+        assert_eq!(f.recent().dirs()[0], sub);
+    }
+
+    #[test]
+    fn swap_panes_swaps_whole_state() {
+        let (_a, b, mut f) = setup();
+        fs::write(b.path().join("x.txt"), "x").unwrap();
+        f.apply(Action::Refresh, 10);
+        let (ca, cb) = (
+            f.pane(Side::Left).cwd().to_path_buf(),
+            f.pane(Side::Right).cwd().to_path_buf(),
+        );
+        // Left: into dir and back (history), a mark, a filter, a sort.
+        select(&mut f, "dir");
+        f.apply(Action::Open, 10);
+        f.apply(Action::HistoryBack, 10);
+        select(&mut f, "two.txt");
+        f.apply(Action::ToggleMark, 10);
+        f.active_pane_mut().set_filter(Some("*.txt"));
+        let sort = SortOrder {
+            key: SortKey::Size,
+            ..f.active_pane().sort()
+        };
+        f.active_pane_mut().set_sort(sort);
+        let cursor_name = f.active_pane().current().unwrap().name.clone();
+
+        f.apply(Action::SwapPanes, 10);
+        // The focus follows the pane it was on.
+        assert_eq!(f.active(), Side::Right);
+        let r = f.pane(Side::Right);
+        assert_eq!(r.cwd(), ca);
+        assert_eq!(r.marked_count(), 1);
+        assert_eq!(r.filter(), Some("*.txt"));
+        assert_eq!(r.sort(), sort);
+        assert_eq!(r.current().unwrap().name, cursor_name);
+        assert!(r.can_go_forward());
+        let l = f.pane(Side::Left);
+        assert_eq!(l.cwd(), cb);
+        assert_eq!(l.marked_count(), 0);
+        assert_eq!(l.filter(), None);
+        // Swapping back restores the layout.
+        f.apply(Action::SwapPanes, 10);
+        assert_eq!(f.active(), Side::Left);
+        assert_eq!(f.pane(Side::Left).cwd(), ca);
     }
 
     fn picker_names(f: &Filer) -> Vec<String> {

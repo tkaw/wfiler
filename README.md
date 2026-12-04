@@ -41,6 +41,8 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `1` … `9` | Go to bookmark 1 to 9 |
 | `Tab` | Switch pane |
 | `o` | Open the active pane's directory in the other pane |
+| `O` | Go to the other pane's directory |
+| `w` | Swap the left and right panes |
 | `Space` | Mark / unmark and move down |
 | `a` | Mark all / clear marks |
 | `.` | Show / hide hidden files |
@@ -59,7 +61,9 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 
 A `vim` preset (hjkl movement) is also built in; it also has `Ctrl+o` for
 back, and uses `H` for the recent directories. Bookmarks use the same keys
-(`b`, `B`, `1`-`9`) in both presets.
+(`b`, `B`, `1`-`9`) in both presets. In the `vim` preset `=` shows the
+active pane's directory in the other pane; `O` and `w` are the same as in
+the FD preset.
 
 Each pane remembers the directories it has visited, like a web browser:
 back returns to the previous directory with the cursor on the entry it was
@@ -67,6 +71,25 @@ on, and forward undoes it. `[` and `]` are there for terminals that keep
 `Alt+Left` / `Alt+Right` for themselves.
 ペインごとにフォルダの移動履歴を持ち、ブラウザのように戻る / 進むができます
 （戻るとカーソルも元の項目に戻ります）。
+
+### Lining up and swapping the panes
+
+`o` makes the other pane show the active pane's directory, and `O` does the
+reverse: the active pane goes to the directory the other pane shows. Either
+way the cursor lands on the entry the source pane is on, and the move is
+recorded like any other: back (`Alt+Left`, `[`) returns the pane to where it
+was, and the directory is added to the recent directories.
+
+`w` swaps the left and right panes with everything they hold: directory,
+cursor, marks, sort, filter and back / forward history. The focus moves with
+the pane it was on, so the files you were working on stay active and copy /
+move still go to the other pane.
+
+`o` で反対側のペインを今のペインと同じフォルダに、`O` で今のペインを反対側と
+同じフォルダに移動します（カーソルは元のペインと同じ項目に置かれます）。移動は
+戻る / 進むの履歴と最近使ったフォルダに記録されます。`w` は左右のペインを、
+フォルダ・カーソル・マーク・並べ替え・絞り込み・履歴ごと入れ替えます。
+カーソルのあるペインは入れ替え後もアクティブのままです。
 
 ### Recent directories
 
