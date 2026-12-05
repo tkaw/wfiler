@@ -409,18 +409,19 @@ mod tests {
         }
         const TYPE: i32 = 3;
         const THREAD: i32 = 1;
-        const PROCESS: i32 = 0;
-        let (thread, process) = std::thread::spawn(|| {
+        // SAFETY: plain integer arguments.
+        let get = || unsafe { getiopolicy_np(TYPE, THREAD) };
+        let (before, after) = std::thread::spawn(move || {
+            let before = get();
             assert!(never_download_on_this_thread());
-            // SAFETY: plain integer arguments.
-            unsafe { (getiopolicy_np(TYPE, THREAD), getiopolicy_np(TYPE, PROCESS)) }
+            (before, get())
         })
         .join()
         .unwrap();
-        assert_eq!(thread, 1, "thread policy is OFF");
-        assert_ne!(process, 1, "the process (and opening files) is untouched");
-        // SAFETY: as above.
-        assert_ne!(unsafe { getiopolicy_np(TYPE, THREAD) }, 1);
+        assert_eq!(after, 1, "the thread's policy is OFF");
+        // Other threads (copying, opening) keep the usual policy.
+        assert_eq!(std::thread::spawn(get).join().unwrap(), before);
+        assert_eq!(get(), before);
     }
 
     fn pe() -> Vec<u8> {
