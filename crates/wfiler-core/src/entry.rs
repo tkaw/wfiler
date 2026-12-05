@@ -68,6 +68,7 @@ impl Entry {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn from_dir_entry(de: &fs::DirEntry) -> io::Result<Self> {
         let path = de.path();
         let name = de.file_name().to_string_lossy().into_owned();
@@ -129,8 +130,7 @@ pub(crate) fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
 /// A `..` entry is prepended unless `dir` is a file-system root. Entries that
 /// cannot be stat'ed (e.g. removed while listing) are skipped.
 pub fn read_dir(dir: &Path, show_hidden: bool, order: &SortOrder) -> io::Result<Vec<Entry>> {
-    let listing: Vec<fs::DirEntry> = fs::read_dir(dir)?.filter_map(|r| r.ok()).collect();
-    let mut entries = stat_all(listing, show_hidden);
+    let mut entries = list(dir, show_hidden)?;
     order.sort(&mut entries);
     if let Some(parent) = dir.parent() {
         entries.insert(0, Entry::parent(parent));
@@ -138,22 +138,43 @@ pub fn read_dir(dir: &Path, show_hidden: bool, order: &SortOrder) -> io::Result<
     Ok(entries)
 }
 
+/// The entries of `dir`, unsorted, without `..`.
+#[cfg(target_os = "linux")]
+fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    linux::list(dir, show_hidden)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+    let listing: Vec<fs::DirEntry> = fs::read_dir(dir)?.filter_map(|r| r.ok()).collect();
+    Ok(stat_all(listing, show_hidden))
+}
+
 /// Directories at least this large are looked at by several threads.
 const PARALLEL_MIN: usize = 4096;
+
+/// How many threads look at a directory of `len` entries.
+fn threads_for(len: usize) -> usize {
+    if len < PARALLEL_MIN {
+        return 1;
+    }
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(8))
+}
 
 /// Turn the listing into entries, dropping hidden ones unless asked.
 ///
 /// Except on Windows, where the listing already carries everything, each
 /// entry costs a system call; in a large directory those are split among
 /// a few threads, which on Linux and macOS roughly halves the time.
+#[cfg(not(target_os = "linux"))]
 fn stat_all(listing: Vec<fs::DirEntry>, show_hidden: bool) -> Vec<Entry> {
     let one = |de: &fs::DirEntry| {
         Entry::from_dir_entry(de)
             .ok()
             .filter(|e| show_hidden || !e.hidden)
     };
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    if cfg!(windows) || threads < 2 || listing.len() < PARALLEL_MIN {
+    let threads = threads_for(listing.len());
+    if cfg!(windows) || threads < 2 {
         return listing.iter().filter_map(one).collect();
     }
     let chunk = listing.len().div_ceil(threads);
@@ -170,6 +191,172 @@ fn stat_all(listing: Vec<fs::DirEntry>, show_hidden: bool) -> Vec<Entry> {
         }
         entries
     })
+}
+
+/// Listing on Linux, with as few memory allocations as possible.
+///
+/// `std::fs::read_dir` makes several small allocations per entry, and a
+/// stat per entry from several threads then fights over the allocator.
+/// With musl (the static Linux build) that fight made a 200,000-entry
+/// directory about three times slower than with glibc. Here the names
+/// are read with large `getdents64` calls into one buffer, the threads
+/// only make system calls, and the entries are built afterwards.
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::ffi::{CStr, OsStr};
+    use std::io;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use rustix::fs::{AtFlags, FileType, Mode, OFlags, RawDir};
+
+    use super::{threads_for, Entry, EntryKind};
+
+    /// Bytes asked for per `getdents64` call (musl's `readdir` uses 2 KiB).
+    const DENTS_BUF: usize = 64 * 1024;
+
+    /// What one stat tells about an entry.
+    #[derive(Clone, Copy)]
+    struct Info {
+        kind: EntryKind,
+        points_to_dir: bool,
+        size: u64,
+        modified: Option<SystemTime>,
+    }
+
+    pub(super) fn list(dir: &Path, show_hidden: bool) -> io::Result<Vec<Entry>> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let fd = rustix::fs::open(dir, flags, Mode::empty())?;
+        let (names, starts) = names(&fd, show_hidden);
+        let name = |i: usize| -> &CStr {
+            CStr::from_bytes_until_nul(&names[starts[i]..]).expect("names end in NUL")
+        };
+
+        let threads = threads_for(starts.len());
+        let infos: Vec<Option<Info>> = if threads < 2 {
+            (0..starts.len()).map(|i| stat(&fd, name(i))).collect()
+        } else {
+            let chunk = starts.len().div_ceil(threads);
+            std::thread::scope(|s| {
+                let workers: Vec<_> = (0..starts.len())
+                    .step_by(chunk)
+                    .map(|from| {
+                        let (fd, name) = (&fd, &name);
+                        let to = (from + chunk).min(starts.len());
+                        s.spawn(move || (from..to).map(|i| stat(fd, name(i))).collect::<Vec<_>>())
+                    })
+                    .collect();
+                let mut infos = Vec::with_capacity(starts.len());
+                for w in workers {
+                    // A worker only panics if the system is out of memory;
+                    // let the panic through rather than show half a
+                    // directory.
+                    infos.extend(w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
+                }
+                infos
+            })
+        };
+
+        let dir_len = dir.as_os_str().len();
+        let mut entries = Vec::with_capacity(starts.len());
+        for (i, info) in infos.into_iter().enumerate() {
+            // Entries that cannot be stat'ed (removed meanwhile) are skipped.
+            let Some(info) = info else { continue };
+            let raw = OsStr::from_bytes(name(i).to_bytes());
+            let mut path = PathBuf::with_capacity(dir_len + 1 + raw.len());
+            path.push(dir);
+            path.push(raw);
+            let name = raw.to_string_lossy().into_owned();
+            let hidden = name.starts_with('.');
+            entries.push(Entry {
+                name,
+                path,
+                kind: info.kind,
+                points_to_dir: info.points_to_dir,
+                size: info.size,
+                modified: info.modified,
+                hidden,
+            });
+        }
+        Ok(entries)
+    }
+
+    /// The names in the directory, NUL-terminated one after another, and
+    /// where each starts. Hidden names are left out unless asked for.
+    /// A read error ends the listing, like `std::fs::read_dir` did.
+    fn names(fd: &OwnedFd, show_hidden: bool) -> (Vec<u8>, Vec<usize>) {
+        let mut buf: Vec<u8> = Vec::with_capacity(DENTS_BUF);
+        let mut dents = RawDir::new(fd, buf.spare_capacity_mut());
+        let mut names = Vec::new();
+        let mut starts = Vec::new();
+        while let Some(Ok(e)) = dents.next() {
+            let n = e.file_name().to_bytes_with_nul();
+            if n == b".\0" || n == b"..\0" || (!show_hidden && n.starts_with(b".")) {
+                continue;
+            }
+            starts.push(names.len());
+            names.extend_from_slice(n);
+        }
+        (names, starts)
+    }
+
+    /// Stat `name` without following links (and, for a link, whether it
+    /// leads to a directory). Makes no allocations.
+    fn stat(fd: &OwnedFd, name: &CStr) -> Option<Info> {
+        let st = rustix::fs::statat(fd, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
+        let (kind, points_to_dir) = match FileType::from_raw_mode(st.st_mode as _) {
+            FileType::Symlink => {
+                let target = rustix::fs::statat(fd, name, AtFlags::empty());
+                let is_dir = target
+                    .is_ok_and(|t| FileType::from_raw_mode(t.st_mode as _) == FileType::Directory);
+                (EntryKind::Symlink, is_dir)
+            }
+            FileType::Directory => (EntryKind::Dir, true),
+            FileType::RegularFile => (EntryKind::File, false),
+            _ => (EntryKind::Other, false),
+        };
+        Some(Info {
+            kind,
+            points_to_dir,
+            size: if kind == EntryKind::File {
+                st.st_size as u64
+            } else {
+                0
+            },
+            #[allow(clippy::unnecessary_cast)]
+            modified: time(st.st_mtime as i64, st.st_mtime_nsec as i64),
+        })
+    }
+
+    /// A stat time as `SystemTime`, the way `Metadata::modified` makes it.
+    fn time(secs: i64, nsec: i64) -> Option<SystemTime> {
+        let nsec = u32::try_from(nsec).ok().filter(|&n| n < 1_000_000_000)?;
+        if secs >= 0 {
+            UNIX_EPOCH.checked_add(Duration::new(secs as u64, nsec))
+        } else {
+            UNIX_EPOCH
+                .checked_sub(Duration::new(secs.unsigned_abs(), 0))?
+                .checked_add(Duration::new(0, nsec))
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn times_match_std() {
+            assert_eq!(time(0, 0), Some(UNIX_EPOCH));
+            assert_eq!(time(5, 7), Some(UNIX_EPOCH + Duration::new(5, 7)));
+            assert_eq!(
+                time(-2, 500_000_000),
+                Some(UNIX_EPOCH - Duration::from_millis(1500))
+            );
+            assert_eq!(time(1, 1_000_000_000), None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +396,44 @@ mod tests {
         assert_eq!(e[n].name, format!("f{}", n - 1));
         let e = read_dir(tmp.path(), true, &SortOrder::default()).unwrap();
         assert_eq!(e.len(), n + 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_odd_names_and_times() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("d")).unwrap();
+        fs::write(tmp.path().join("f"), "abc").unwrap();
+        symlink("d", tmp.path().join("to_dir")).unwrap();
+        symlink("f", tmp.path().join("to_file")).unwrap();
+        symlink("missing", tmp.path().join("broken")).unwrap();
+        let odd = std::ffi::OsStr::from_bytes(b"bad\xFFname");
+        fs::write(tmp.path().join(odd), "").unwrap();
+        let e = read_dir(tmp.path(), false, &SortOrder::default()).unwrap();
+        let get = |n: &str| e.iter().find(|e| e.name == n).unwrap();
+        assert_eq!(get("d").kind, EntryKind::Dir);
+        let to_dir = get("to_dir");
+        assert_eq!(
+            (to_dir.kind, to_dir.points_to_dir),
+            (EntryKind::Symlink, true)
+        );
+        assert!(to_dir.is_dir_like());
+        let to_file = get("to_file");
+        assert_eq!(
+            (to_file.kind, to_file.points_to_dir),
+            (EntryKind::Symlink, false)
+        );
+        assert_eq!(to_file.size, 0, "a link's size is not shown");
+        assert!(!get("broken").points_to_dir);
+        let f = get("f");
+        assert_eq!(f.path, tmp.path().join("f"));
+        let meta = fs::symlink_metadata(&f.path).unwrap();
+        assert_eq!(f.modified, meta.modified().ok());
+        let bad = get("bad\u{FFFD}name");
+        assert_eq!(bad.path, tmp.path().join(odd), "the real name is kept");
+        assert!(read_dir(&tmp.path().join("f"), false, &SortOrder::default()).is_err());
     }
 
     #[test]

@@ -832,6 +832,20 @@ cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
 `panic` は `unwind` のままにしています。裏のスレッド（プレビュー、内容の確認、
 コピーなど）の不具合で wfiler 全体が終了しないようにするためです。
 
+Linux 版のリリースは musl の静的ビルドです。musl のメモリ確保は glibc より
+かなり遅く、複数のスレッドが同時に確保すると特に遅くなります。項目ごと・
+ファイルごとに動くコードを変えるときは、musl 版でも測ってください。
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo run --release --target x86_64-unknown-linux-musl -p wfiler-core --example bench -- /path/to/big/dir
+```
+
+このため Linux では、フォルダを大きな `getdents64` 呼び出しで一つのバッファに
+読み、各項目を stat するスレッドはメモリを確保しません。ファイル内容の検索も
+ファイルごとに同じバッファを使い回します。
+
 ### 依存関係の検査
 
 CI は push のたびと週に 1 回、

@@ -857,6 +857,20 @@ about 20% smaller than `opt-level = 3`, with no measurable difference in
 this bench. `panic` is left at `unwind` so that a bug in a background
 thread (the preview, content checks, a copy) cannot close wfiler.
 
+The Linux release is a static musl build, whose memory allocator is much
+slower than glibc's, above all when several threads allocate at once.
+Measure it too when changing code that runs per entry or per file:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo run --release --target x86_64-unknown-linux-musl -p wfiler-core --example bench -- /path/to/big/dir
+```
+
+That is why, on Linux, a folder is read with large `getdents64` calls
+into one buffer and the threads that stat the entries allocate nothing,
+and why a content search reuses one buffer for every file.
+
 ### Dependency checks
 
 CI runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
