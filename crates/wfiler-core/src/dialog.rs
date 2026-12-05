@@ -87,11 +87,20 @@ pub struct Dialog {
     pub danger: bool,
 }
 
+/// Dialog text is shown as is by front ends, so names in it must not
+/// carry terminal controls or invisible characters.
+fn clean(s: String) -> String {
+    match crate::sanitize::sanitize(&s) {
+        std::borrow::Cow::Borrowed(_) => s,
+        std::borrow::Cow::Owned(o) => o,
+    }
+}
+
 impl Dialog {
     pub fn confirm(title: impl Into<String>, lines: Vec<String>, danger: bool) -> Self {
         Dialog {
-            title: title.into(),
-            lines,
+            title: clean(title.into()),
+            lines: lines.into_iter().map(clean).collect(),
             kind: DialogKind::Confirm,
             danger,
         }
@@ -99,8 +108,8 @@ impl Dialog {
 
     pub fn conflict(title: impl Into<String>, lines: Vec<String>) -> Self {
         Dialog {
-            title: title.into(),
-            lines,
+            title: clean(title.into()),
+            lines: lines.into_iter().map(clean).collect(),
             kind: DialogKind::Conflict,
             danger: true,
         }
@@ -108,8 +117,8 @@ impl Dialog {
 
     pub fn sort_menu(title: impl Into<String>, lines: Vec<String>) -> Self {
         Dialog {
-            title: title.into(),
-            lines,
+            title: clean(title.into()),
+            lines: lines.into_iter().map(clean).collect(),
             kind: DialogKind::Sort,
             danger: false,
         }
@@ -117,7 +126,7 @@ impl Dialog {
 
     pub fn text_input(title: impl Into<String>, input: LineInput) -> Self {
         Dialog {
-            title: title.into(),
+            title: clean(title.into()),
             lines: Vec::new(),
             kind: DialogKind::Input(input),
             danger: false,
