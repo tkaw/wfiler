@@ -26,6 +26,12 @@ unicode-normalization = "0.1"
 encoding_rs = "0.8"
 
 [profile.release]
+# Optimize for size: about 20% smaller (x86_64 musl 2.74 -> 2.15 MiB) with
+# no measurable change in the bench example (see README, Measuring speed).
+# panic stays "unwind": a panic in a background thread (preview, content
+# checks, a copy or move) then ends only that thread and wfiler carries on;
+# with "abort" it would close wfiler, for 6% less size.
+opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true

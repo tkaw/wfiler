@@ -740,6 +740,23 @@ copy = ["c", "F5"]
 See [`docs/config.example.toml`](docs/config.example.toml) for the key
 notation and every option.
 
+### Who may change the config file
+
+The config file can name the program wfiler runs as your editor and can
+turn safety checks off, so wfiler uses it only if no one else can change
+it. Otherwise it starts with the defaults and says why in the status bar.
+
+- **Linux and macOS**: the file and every folder above it must belong to you
+  (or root) and must not be writable by other users. Group write is fine
+  when the group is your own private group (Ubuntu's default), and so are
+  sticky folders such as `/tmp`. A file created normally in
+  `~/.config/wfiler/` passes; if not, `chmod go-w` on the file or folder the
+  message names fixes it.
+- **Windows**: the file and its folder must belong to you, SYSTEM,
+  Administrators or TrustedInstaller, and no other account or group may
+  write, delete or re-permission them. Files under `%APPDATA%` pass as
+  created.
+
 ## Project layout
 
 ```
@@ -783,6 +800,11 @@ refreshing.
 ```sh
 cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
 ```
+
+Release builds are optimized for size (`opt-level = "s"` in `Cargo.toml`),
+about 20% smaller than `opt-level = 3`, with no measurable difference in
+this bench. `panic` is left at `unwind` so that a bug in a background
+thread (the preview, content checks, a copy) cannot close wfiler.
 
 ### Dependency checks
 

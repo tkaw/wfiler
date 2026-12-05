@@ -36,6 +36,7 @@ pub mod scan;
 pub mod search;
 pub mod sort;
 pub mod textcheck;
+pub mod trust;
 
 pub use action::Action;
 pub use autorun::{AutoRunPolicy, Finding};

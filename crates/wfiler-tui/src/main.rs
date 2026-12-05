@@ -15,6 +15,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
 use wfiler_core::{
+    config::{self, ReadError},
     launch, tr, Action, Bookmarks, Config, Filer, HelpOutcome, HelpView, Lang, Outcome, RecentDirs,
 };
 
@@ -350,8 +351,8 @@ fn load_config() -> (Config, Option<String>) {
     // The language setting is lost with the rest; use the OS language.
     let lang = Lang::detect();
     let file = path.display();
-    match std::fs::read_to_string(&path) {
-        Ok(src) => match Config::from_toml(&src) {
+    match config::read_file(&path) {
+        Ok(Some(src)) => match Config::from_toml(&src) {
             Ok(cfg) => (cfg, None),
             Err(e) => {
                 let first = e.lines().next().unwrap_or(&e);
@@ -363,8 +364,18 @@ fn load_config() -> (Config, Option<String>) {
                 (Config::default(), Some(msg))
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Config::default(), None),
-        Err(e) => {
+        Ok(None) => (Config::default(), None),
+        Err(ReadError::Untrusted(problem)) => {
+            let why = problem.message(lang);
+            let hint = problem.hint(lang);
+            let msg = tr!(
+                lang,
+                "config not used: {why}; {hint}",
+                "設定ファイルを使いませんでした: {why}。{hint}"
+            );
+            (Config::default(), Some(msg))
+        }
+        Err(ReadError::Io(e)) => {
             let msg = tr!(lang, "cannot read {file}: {e}", "{file} を読めません: {e}");
             (Config::default(), Some(msg))
         }

@@ -44,6 +44,9 @@
 //! ```
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::Path;
 
 use serde::Deserialize;
 
@@ -55,6 +58,7 @@ use crate::preview::{PreviewSettings, MAX_KIB_LIMIT};
 use crate::safety::OpenPolicy;
 use crate::sort::{SortKey, SortOrder};
 use crate::textcheck::{Kind, TextCheckPolicy};
+use crate::trust;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -246,6 +250,31 @@ impl RawView {
 enum OneOrMany {
     One(String),
     Many(Vec<String>),
+}
+
+/// Why the config file was not used.
+#[derive(Debug)]
+pub enum ReadError {
+    Io(io::Error),
+    /// Someone else could have changed it (see [`trust`]).
+    Untrusted(trust::Problem),
+}
+
+/// Read the config file at `path`, but only if no one but its owner (or
+/// the administrators) can change it: it can name a program to run and
+/// turn safety checks off. `Ok(None)` when there is no file.
+pub fn read_file(path: &Path) -> Result<Option<String>, ReadError> {
+    let mut file = match File::open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(ReadError::Io(e)),
+    };
+    if let Some(problem) = trust::check(&file, path).map_err(ReadError::Io)? {
+        return Err(ReadError::Untrusted(problem));
+    }
+    let mut src = String::new();
+    file.read_to_string(&mut src).map_err(ReadError::Io)?;
+    Ok(Some(src))
 }
 
 impl Config {
