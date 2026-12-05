@@ -7,6 +7,10 @@
 //!   `Zone.Identifier` (`ZoneId=3` = the internet). SmartScreen, Office
 //!   Protected View and the "this file came from another computer" prompt
 //!   rely on it, and wfiler's own open check reads it ([`crate::safety`]).
+//! - macOS: the `com.apple.quarantine` extended attribute. Gatekeeper
+//!   checks a quarantined program before its first run, and wfiler's own
+//!   open check reads it too ([`crate::safety`]). Browsers also record the
+//!   download address in `com.apple.metadata:kMDItemWhereFroms`.
 //! - Linux: the `user.xdg.origin.url` and `user.xdg.referrer.url` extended
 //!   attributes some browsers set (freedesktop.org convention). Nothing
 //!   enforces them, but they record where the file came from.
@@ -16,8 +20,8 @@
 //! "launder" a download. [`Origin::read`] takes the marks from the source
 //! and [`Origin::write`] puts them on the copy.
 //!
-//! Another platform's mark (macOS `com.apple.quarantine`, an extended
-//! attribute) only needs a backend here: [`crate::ops`] does not change.
+//! Another platform's mark only needs a backend here: [`crate::ops`] does
+//! not change.
 
 use std::fs;
 use std::io;
@@ -60,7 +64,8 @@ impl Origin {
     }
 
     /// Whether losing these marks weakens a safety check (Windows' Mark
-    /// of the Web), as opposed to only losing information.
+    /// of the Web, macOS quarantine), as opposed to only losing
+    /// information.
     pub fn guards_opening(&self) -> bool {
         self.marks.iter().any(|m| imp::GUARDS.contains(&m.name))
     }
@@ -117,7 +122,9 @@ mod imp {
     }
 }
 
-#[cfg(target_os = "linux")]
+/// Linux and macOS keep the marks in extended attributes, read and
+/// written through the open file so a swapped path is never followed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod imp {
     use super::MAX_MARK;
     use rustix::fs::{fgetxattr, fgetxattr_query, fsetxattr, XattrFlags};
@@ -126,13 +133,33 @@ mod imp {
     use std::io;
     use std::path::Path;
 
+    #[cfg(target_os = "linux")]
     pub const MARKS: &[&str] = &["user.xdg.origin.url", "user.xdg.referrer.url"];
+    #[cfg(target_os = "linux")]
     pub const GUARDS: &[&str] = &[];
+
+    #[cfg(target_os = "macos")]
+    pub const MARKS: &[&str] = &[
+        "com.apple.quarantine",
+        "com.apple.metadata:kMDItemWhereFroms",
+    ];
+    #[cfg(target_os = "macos")]
+    pub const GUARDS: &[&str] = &["com.apple.quarantine"];
+
+    /// "No such attribute" (`ENODATA` on Linux, `ENOATTR` on macOS) or
+    /// "this file system has none".
+    fn absent(e: Errno) -> bool {
+        #[cfg(target_os = "macos")]
+        if e == Errno::NOATTR {
+            return true;
+        }
+        e == Errno::NODATA || e == Errno::NOTSUP
+    }
 
     pub fn get(_: &Path, file: &fs::File, name: &str) -> io::Result<Option<Vec<u8>>> {
         let len = match fgetxattr_query(file, name) {
             Ok(n) => n,
-            Err(Errno::NODATA | Errno::NOTSUP) => return Ok(None),
+            Err(e) if absent(e) => return Ok(None),
             Err(e) => return Err(e.into()),
         };
         if len > MAX_MARK {
@@ -150,7 +177,7 @@ mod imp {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod imp {
     use std::fs;
     use std::io;
@@ -190,6 +217,11 @@ pub(crate) fn test_mark() -> Option<(&'static str, &'static [u8])> {
             "Zone.Identifier",
             b"[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.exe\r\n",
         ))
+    } else if cfg!(target_os = "macos") {
+        Some((
+            "com.apple.quarantine",
+            b"0083;5f000000;Safari;00000000-0000-0000-0000-000000000000",
+        ))
     } else if cfg!(target_os = "linux") {
         Some(("user.xdg.origin.url", b"https://example.com/a.exe"))
     } else {
@@ -226,7 +258,7 @@ mod tests {
         }
         let o = Origin::read(&a, &fs::File::open(&a).unwrap());
         assert!(!o.is_empty());
-        assert_eq!(o.guards_opening(), cfg!(windows));
+        assert_eq!(o.guards_opening(), cfg!(any(windows, target_os = "macos")));
         let f = fs::OpenOptions::new().write(true).open(&b).unwrap();
         o.write(&b, &f).unwrap();
         assert_eq!(read_for_test(&b, name).as_deref(), Some(value));

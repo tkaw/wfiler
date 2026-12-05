@@ -237,9 +237,40 @@ fn suspend<T>(
 
 /// Where the recent directories are saved: `wfiler/recent.txt` in the
 /// per-user local data directory (`~/.local/share` or `$XDG_DATA_HOME` on
-/// Linux, `%LOCALAPPDATA%` on Windows: they are paths on this machine).
+/// Linux and macOS, `%LOCALAPPDATA%` on Windows: they are paths on this
+/// machine).
 fn recent_file() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("wfiler").join("recent.txt"))
+    data_dir().map(|d| d.join("wfiler").join("recent.txt"))
+}
+
+/// The per-user config directory: `$XDG_CONFIG_HOME` or `~/.config` on
+/// Linux, `%APPDATA%` on Windows. macOS uses the Linux layout too rather
+/// than `~/Library/Application Support`, as terminal tools there usually
+/// do, so one dotfiles setup serves both.
+fn config_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        xdg_dir("XDG_CONFIG_HOME", ".config")
+    } else {
+        dirs::config_dir()
+    }
+}
+
+/// The per-user local data directory, like [`config_dir`]: on macOS
+/// `$XDG_DATA_HOME` or `~/.local/share`.
+fn data_dir() -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        xdg_dir("XDG_DATA_HOME", ".local/share")
+    } else {
+        dirs::data_local_dir()
+    }
+}
+
+/// `$var` when it holds an absolute path (the XDG rule), else `~/default`.
+fn xdg_dir(var: &str, default: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| dirs::home_dir().map(|h| h.join(default)))
 }
 
 /// Give the filer its recent directories, as configured. Returns a
@@ -280,11 +311,11 @@ fn load_recent(filer: &mut Filer, config: &Config) -> Option<String> {
 }
 
 /// Where the bookmarks are saved: `bookmarks.toml` next to the default
-/// config file (`~/.config/wfiler/` on Linux, `%APPDATA%\wfiler\` on
-/// Windows). It is a settings-like file the user may edit, back up or
+/// config file (`~/.config/wfiler/` on Linux and macOS, `%APPDATA%\wfiler\`
+/// on Windows). It is a settings-like file the user may edit, back up or
 /// carry to another machine, so it lives with the config, not the data.
 fn bookmarks_file() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("wfiler").join("bookmarks.toml"))
+    config_dir().map(|d| d.join("wfiler").join("bookmarks.toml"))
 }
 
 /// Give the filer its bookmarks. Returns a message when the file cannot
@@ -312,7 +343,7 @@ fn load_bookmarks(filer: &mut Filer) -> Option<String> {
 fn load_config() -> (Config, Option<String>) {
     let path = std::env::var_os("WFILER_CONFIG")
         .map(PathBuf::from)
-        .or_else(|| dirs::config_dir().map(|d| d.join("wfiler").join("config.toml")));
+        .or_else(|| config_dir().map(|d| d.join("wfiler").join("config.toml")));
     let Some(path) = path else {
         return (Config::default(), None);
     };

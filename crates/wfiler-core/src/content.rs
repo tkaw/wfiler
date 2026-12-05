@@ -276,17 +276,18 @@ pub fn read_start(path: &Path, len: usize) -> io::Result<Vec<u8>> {
     Ok(head)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(crate) fn open_no_block(path: &Path) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    const O_NONBLOCK: i32 = 0o4000;
+    // The value differs between Linux (0o4000) and macOS (0x4).
+    let nonblock = rustix::fs::OFlags::NONBLOCK.bits() as i32;
     fs::OpenOptions::new()
         .read(true)
-        .custom_flags(O_NONBLOCK)
+        .custom_flags(nonblock)
         .open(path)
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 pub(crate) fn open_no_block(path: &Path) -> io::Result<fs::File> {
     fs::File::open(path)
 }

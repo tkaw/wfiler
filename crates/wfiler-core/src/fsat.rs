@@ -220,10 +220,9 @@ mod imp {
         }
 
         pub fn set_permissions(&self, perms: fs::Permissions) -> io::Result<()> {
-            Ok(rustix::fs::fchmod(
-                &self.fd,
-                Mode::from_raw_mode(perms.mode()),
-            )?)
+            // fchmod through the handle; also sidesteps `mode_t` being
+            // 16 bits on macOS and 32 on Linux.
+            File::from(self.fd.try_clone()?).set_permissions(perms)
         }
     }
 

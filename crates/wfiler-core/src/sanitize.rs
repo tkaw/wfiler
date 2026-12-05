@@ -103,9 +103,20 @@ pub fn os_str_is_suspicious(s: &OsStr) -> bool {
 /// `<U+D800>`), and whether there were any.
 fn decode(s: &OsStr) -> (Cow<'_, str>, bool) {
     if let Some(t) = s.to_str() {
-        return (Cow::Borrowed(t), false);
+        return (composed(t), false);
     }
     (Cow::Owned(decode_invalid(s)), true)
+}
+
+/// macOS often stores names decomposed (`が` as `か` + U+3099), which
+/// many terminals draw as two characters; show them composed. Elsewhere,
+/// and for anything else, names are shown as stored.
+fn composed(t: &str) -> Cow<'_, str> {
+    use unicode_normalization::{is_nfc_quick, IsNormalized, UnicodeNormalization};
+    if !cfg!(target_os = "macos") || is_nfc_quick(t.chars()) == IsNormalized::Yes {
+        return Cow::Borrowed(t);
+    }
+    Cow::Owned(t.nfc().collect())
 }
 
 #[cfg(unix)]
@@ -260,6 +271,17 @@ fn is_ideograph(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decomposed_names_are_composed_on_macos() {
+        let shown = os_str(OsStr::new("か\u{3099}いしゃ.txt"));
+        if cfg!(target_os = "macos") {
+            assert_eq!(shown, "がいしゃ.txt");
+        } else {
+            assert_eq!(shown, "か\u{3099}いしゃ.txt");
+        }
+        assert!(!os_str_is_suspicious(OsStr::new("か\u{3099}")));
+    }
 
     #[test]
     fn plain_names_are_untouched() {

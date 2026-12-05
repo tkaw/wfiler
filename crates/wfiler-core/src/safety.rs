@@ -13,7 +13,7 @@ use crate::autorun::AutoRunPolicy;
 use crate::lang::Lang;
 use crate::tr;
 
-/// Extensions that run code when opened, on Windows or Linux. Compared
+/// Extensions that run code when opened, on Windows, Linux or macOS. Compared
 /// case-insensitively, without the dot. Replaceable in the config
 /// (`[open] confirm_extensions`).
 pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
@@ -64,6 +64,20 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "appimage",
     "deb",
     "rpm",
+    // macOS: Terminal scripts, installers, AppleScript and Automator,
+    // Terminal settings that can run a command, Finder location files
+    "command",
+    "tool",
+    "pkg",
+    "mpkg",
+    "scpt",
+    "scptd",
+    "applescript",
+    "workflow",
+    "terminal",
+    "fileloc",
+    "inetloc",
+    "webloc",
 ];
 
 /// What to check before opening a file.
@@ -235,6 +249,18 @@ pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
         );
     }
 
+    if let Some(q) = quarantine(path) {
+        let by = q
+            .agent
+            .map(|a| tr!(lang, ", set by {a}", "、記録したアプリ: {a}"))
+            .unwrap_or_default();
+        out.reasons.push(tr!(
+            lang,
+            "It came from the internet or another computer (macOS quarantine{by}).",
+            "インターネットまたは他のコンピュータから入手したファイルです（macOS の検疫属性{by}）。"
+        ));
+    }
+
     if is_link {
         if let Some(r) = &real {
             out.reasons
@@ -329,6 +355,47 @@ fn parse_zone(text: &str) -> Option<Zone> {
         4 => Some(Zone::Restricted),
         _ => None,
     }
+}
+
+/// The macOS quarantine mark: browsers, mail and AirDrop put it on what
+/// they bring in, and Gatekeeper checks such programs before their first
+/// run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Quarantine {
+    /// The app that saved the file ("Safari"), for display.
+    agent: Option<String>,
+}
+
+/// `com.apple.quarantine` on the file (following links, like opening
+/// does).
+#[cfg(target_os = "macos")]
+fn quarantine(path: &Path) -> Option<Quarantine> {
+    let mut buf = [0u8; 1024];
+    let n = rustix::fs::getxattr(path, "com.apple.quarantine", &mut buf[..]).ok()?;
+    Some(parse_quarantine(&buf[..n]))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn quarantine(_: &Path) -> Option<Quarantine> {
+    None
+}
+
+/// `flags;hex-time;agent;uuid`, e.g. `0083;65a1b2c3;Safari;...`. Only the
+/// agent is used, made safe to show; the mark counts even when unreadable.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn parse_quarantine(value: &[u8]) -> Quarantine {
+    let text = String::from_utf8_lossy(value);
+    let agent = text
+        .split(';')
+        .nth(2)
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            let a: String = a.chars().take(40).collect();
+            crate::sanitize::sanitize(&a).into_owned()
+        });
+    Quarantine { agent }
 }
 
 /// Drop the `\\?\` prefix Windows adds to canonical paths, for display.
@@ -517,6 +584,49 @@ mod tests {
         );
         assert_eq!(parse_zone("[ZoneTransfer]\nZoneId=2\n"), None);
         assert_eq!(parse_zone("garbage"), None);
+    }
+
+    #[test]
+    fn quarantine_mark() {
+        assert_eq!(
+            parse_quarantine(b"0083;65a1b2c3;Safari;8C1C6F4E-0000"),
+            Quarantine {
+                agent: Some("Safari".into())
+            }
+        );
+        assert_eq!(
+            parse_quarantine(b"0081;65a1b2c3;;"),
+            Quarantine { agent: None }
+        );
+        assert_eq!(parse_quarantine(b"garbage"), Quarantine { agent: None });
+        let evil = parse_quarantine(b"0083;0;Ev\x1b[2Jil;").agent.unwrap();
+        assert!(!evil.contains('\x1b'), "{evil:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn quarantined_files_ask_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("notes.txt");
+        fs::write(&p, "hello").unwrap();
+        assert!(!assess(&p, &OpenPolicy::default(), Lang::En).needs_confirmation());
+        if !crate::origin::mark_for_test(&p, "com.apple.quarantine", b"0083;0;Safari;") {
+            return;
+        }
+        let a = assess(&p, &OpenPolicy::default(), Lang::En);
+        assert!(
+            a.reasons
+                .iter()
+                .any(|r| r.contains("quarantine") && r.contains("Safari")),
+            "{:?}",
+            a.reasons
+        );
+        let a = assess(&p, &OpenPolicy::default(), Lang::Ja);
+        assert!(
+            a.reasons.iter().any(|r| r.contains("検疫")),
+            "{:?}",
+            a.reasons
+        );
     }
 
     #[test]

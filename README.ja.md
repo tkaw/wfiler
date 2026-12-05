@@ -2,7 +2,7 @@
 
 [English](README.md) | **日本語**
 
-Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。FD 風の 1 キー操作を中心にキーボードで使え、キー割り当ては自由に変更できます。Windows と Ubuntu で動作します。
+Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。FD 風の 1 キー操作を中心にキーボードで使え、キー割り当ては自由に変更できます。Windows・Ubuntu・macOS で動作します。
 
 > 状況: 開発初期です。フォルダの閲覧、コピー / 移動 / 削除（ゴミ箱へ）/
 > 名前変更 / フォルダ作成ができます。コピー・移動・削除はバックグラウンドで
@@ -124,9 +124,9 @@ vim プリセットには `F5` はありません（再読み込みは `Ctrl+r`�
 ドライブを戻せばまた使えます。`Delete` で選んだ項目を一覧から削除し、
 `Shift+Delete` で確認のうえ一覧をすべて消去します（保存ファイルも削除）。
 
-一覧は wfiler のデータフォルダの `recent.txt` に保存されます。Linux では
+一覧は wfiler のデータフォルダの `recent.txt` に保存されます。Linux と macOS では
 `~/.local/share/wfiler/`（または `$XDG_DATA_HOME/wfiler/`）、Windows では
-`%LOCALAPPDATA%\wfiler\` です。Linux ではファイルは本人だけが読み書きできます
+`%LOCALAPPDATA%\wfiler\` です。Linux と macOS ではファイルは本人だけが読み書きできます
 （モード 600）。設定:
 
 ```toml
@@ -162,7 +162,7 @@ save = true     # false: このセッションの間だけ保持する
 で削除できます。
 
 ブックマークは設定ファイルと同じフォルダの `bookmarks.toml` に保存されます。
-Linux では `~/.config/wfiler/bookmarks.toml`（本人だけが読み書き可、モード
+Linux と macOS では `~/.config/wfiler/bookmarks.toml`（本人だけが読み書き可、モード
 600）、Windows では `%APPDATA%\wfiler\bookmarks.toml` です。`config.toml` の
 `[bookmarks]` 表にしていないのは、ブックマークを変更するたびに wfiler が
 ファイルを書き直すためで、`config.toml` を書き直すとそこのコメントや書式が
@@ -284,14 +284,14 @@ columns = ["size", "time"]   # 既定。["time"]、["time", "size"]、[] も可
 ### ファイルを開く・編集する
 
 ファイルの上で `Enter` を押すと、システムで関連付けられたアプリで開きます
-（Windows は ShellExecute、Linux は `xdg-open` など）。アプリは端末から切り離して
+（Windows は ShellExecute、macOS は `open`、Linux は `xdg-open` など）。アプリは端末から切り離して
 起動するので、wfiler の画面に描き込むことはありません。デスクトップのない
 Linux（`DISPLAY` / `WAYLAND_DISPLAY` がない、SSH 接続など）ではその旨を表示します。
 その場合は `e` を使ってください。
 
 `e` または `F4` で端末内でファイルを編集します。エディタの実行中は wfiler が
 画面を明け渡し、終了すると再読み込みして戻ります。エディタは設定の `editor`、
-なければ `$VISUAL`、`$EDITOR`、それもなければ Linux では `sensible-editor`、
+なければ `$VISUAL`、`$EDITOR`、それもなければ Linux と macOS では `sensible-editor`、
 `editor`、`nano`、`vi`、Windows では `notepad` です。閉じるまで待つ GUI エディタ
 （例: `code --wait`）も使えます。
 
@@ -301,15 +301,16 @@ Linux（`DISPLAY` / `WAYLAND_DISPLAY` がない、SSH 接続など）ではそ�
 確認します（既定の答えは「いいえ」）:
 
 - コードを実行する拡張子: Windows では `.exe .bat .cmd .ps1 .vbs .js .msi .scr
-  .lnk ...`、Linux では `.sh .desktop .appimage ...`（一覧は設定の
-  `[open] confirm_extensions`）
-- 実行権限のビットが立っている（Linux。`[open] confirm_executable_bit`）
+  .lnk ...`、Linux では `.sh .desktop .appimage ...`、macOS では `.command .pkg
+  .scpt .workflow .terminal .webloc ...`（一覧は設定の `[open] confirm_extensions`）
+- 実行権限のビットが立っている（Linux と macOS。`[open] confirm_executable_bit`）
 - 本当の拡張子を文書風の拡張子（`invoice.pdf.exe`）や、見えない右から左への
   文字で隠している
 - 名前に制御文字や見えない文字が含まれる（下記参照）
 - 画像・文書・テキストの名前をした、中身はプログラム・スクリプト・ショートカット
   のファイル（中身が `.exe` の `cat.jpg` など。下記参照）
-- インターネットからダウンロードされた（Windows の「Mark of the Web」）
+- インターネットからダウンロードされた（Windows の「Mark of the Web」、macOS の
+  検疫属性。確認画面には Safari など保存したアプリの名前も出ます）
 - 設定ファイルのように見えても、開いただけで動作するもの: Explorer コマンド
   ファイル（`.scf`）、別のコンピュータを指す `.url` やライブラリファイル、
   通常の場所にない `.desktop` 起動ファイル（下記「フォルダを開くだけで動く
@@ -495,7 +496,7 @@ Unicode の「タグ」文字、連続した異体字セレクタ）などです
   リンクをなぜコピーしなかったかをステータス行に表示します（移動では元のリンクを
   残したままエラーにします）。ジャンクションはディレクトリのシンボリックリンク
   としてコピーします。
-- **処理中にフォルダをリンクへ差し替えられても**、その先へは進みません。Linux では
+- **処理中にフォルダをリンクへ差し替えられても**、その先へは進みません。Linux と macOS では
   開いたディレクトリのハンドルを基準に処理し、各項目をリンクをたどらずに開きます。
   Windows では処理中のフォルダを開いたままにして名前の変更や差し替えをできなく
   し、各項目もハンドルで確かめます。途中でリンクに変わった項目には手を付けず、
@@ -503,7 +504,7 @@ Unicode の「タグ」文字、連続した異体字セレクタ）などです
 - コピー先にあるファイルは上書きせずに置き換えるので、そこにあるリンクを通じて
   別のファイルへ書き込むことはありません。フォルダを指すリンクにフォルダを
   合流させることもありません。
-- Linux でのコピーは setuid / setgid ビットを引き継がないので、コピーした
+- Linux と macOS でのコピーは setuid / setgid ビットを引き継がないので、コピーした
   プログラムが所有者の権限で動くことはありません。デバイス・パイプ・ソケットは
   コピーしません（読むと止まったり終わらなかったりするため）。
 
@@ -516,6 +517,10 @@ wfiler でコピーするとこの印を引き継ぐので、コピーしたフ�
 - **Windows**: 「Mark of the Web」（`Zone.Identifier` ストリーム）。
   SmartScreen、Office の保護ビュー、wfiler 自身の開くときの確認（上記）は
   これを見て警告します。印がなければ、コピーは何の警告もなく開いてしまいます。
+- **macOS**: 検疫属性（`com.apple.quarantine`）。これがあると Gatekeeper が
+  プログラムの初回実行前に検査し、wfiler の開くときの確認も警告します。
+  ブラウザが記録するダウンロード元（`com.apple.metadata:kMDItemWhereFroms`）も
+  引き継ぎます。
 - **Linux**: 一部のブラウザが記録する `user.xdg.origin.url` と
   `user.xdg.referrer.url` 属性（入手元）。
 
@@ -574,7 +579,7 @@ GNOME Terminal、Konsole、xterm などほとんどの端末。iTerm2 は `Optio
 画面上の説明（ヘルプ画面、ダイアログ、ステータスメッセージ、並べ替えメニュー、
 進捗）は英語か日本語で表示します。キー名や `Name ↑` のような短いラベルは英語の
 ままです。既定では OS の言語に従います。Linux では `LANGUAGE`、`LC_ALL`、
-`LC_MESSAGES`、`LANG`（例: `ja_JP.UTF-8`）、Windows では表示言語を見ます。
+`LC_MESSAGES`、`LANG`（例: `ja_JP.UTF-8`）、Windows と macOS では表示言語を見ます。
 日本語以外は英語で表示します。明示的に選ぶには、設定ファイルで `language` を
 指定します:
 
@@ -582,10 +587,32 @@ GNOME Terminal、Konsole、xterm などほとんどの端末。iTerm2 は `Optio
 language = "ja"      # en | ja | auto（既定）
 ```
 
+## macOS
+
+wfiler は macOS のターミナル、iTerm2 などの端末で動きます。違いは次のとおりです。
+
+- **キー**: `Cmd` の組み合わせは端末が使うため wfiler には届きません。Mac の
+  `delete` キーは Backspace（親フォルダへ）として届くので、削除は `d`（または
+  `fn`+`delete` で Delete キー）を使います。ファンクションキーは `fn` が必要な
+  ことがありますが、どれも文字キーでも操作できます（`?`、`v`、`e`、`Ctrl+r`）。
+  `Alt+Left` / `Alt+Right` を使うには端末の設定で「Option キーをメタキーとして
+  使用」をオンにするか、`[` と `]` を使ってください。
+- **ゴミ箱**: 削除は Finder を通してゴミ箱へ移すので「戻す」が使えます。初回は
+  macOS が「端末が Finder を制御すること」の許可を求めます。許可しない場合は
+  `D`（完全削除）を使うか、システム設定 > プライバシーとセキュリティ >
+  オートメーション で許可してください。
+- **アプリ**: `.app` はフォルダなので、`Enter` で起動せず中に入ります。
+- **隠しファイル**: Finder で隠されたファイル（`chflags hidden`、`~/Library`
+  など）もドットファイルと同じく隠します。`.` で表示します。
+- **名前**: macOS は名前を分解形（`が` を `か` + `゙`）で保存することが多いため、
+  入力した名前と同じに見えるよう合成して表示します。
+- **設定とデータ**は Linux と同じく `~/.config/wfiler/` と
+  `~/.local/share/wfiler/` に置きます。
+
 ## 設定
 
-wfiler は `$WFILER_CONFIG` で指定した TOML ファイル、なければ Linux では
-`~/.config/wfiler/config.toml`、Windows では `%APPDATA%\wfiler\config.toml` を
+wfiler は `$WFILER_CONFIG` で指定した TOML ファイル、なければ Linux と macOS では
+`~/.config/wfiler/config.toml`（または `$XDG_CONFIG_HOME` の下）、Windows では `%APPDATA%\wfiler\config.toml` を
 読みます。プリセットを選び、各動作のキーを上書きできます:
 
 ```toml
