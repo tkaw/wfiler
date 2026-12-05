@@ -409,8 +409,10 @@ mod tests {
         symlink("d", tmp.path().join("to_dir")).unwrap();
         symlink("f", tmp.path().join("to_file")).unwrap();
         symlink("missing", tmp.path().join("broken")).unwrap();
+        // macOS (APFS) refuses names that are not UTF-8.
         let odd = std::ffi::OsStr::from_bytes(b"bad\xFFname");
-        fs::write(tmp.path().join(odd), "").unwrap();
+        let odd_made = fs::write(tmp.path().join(odd), "").is_ok();
+        assert!(odd_made || cfg!(target_os = "macos"));
         let e = read_dir(tmp.path(), false, &SortOrder::default()).unwrap();
         let get = |n: &str| e.iter().find(|e| e.name == n).unwrap();
         assert_eq!(get("d").kind, EntryKind::Dir);
@@ -431,8 +433,10 @@ mod tests {
         assert_eq!(f.path, tmp.path().join("f"));
         let meta = fs::symlink_metadata(&f.path).unwrap();
         assert_eq!(f.modified, meta.modified().ok());
-        let bad = get("bad\u{FFFD}name");
-        assert_eq!(bad.path, tmp.path().join(odd), "the real name is kept");
+        if odd_made {
+            let bad = get("bad\u{FFFD}name");
+            assert_eq!(bad.path, tmp.path().join(odd), "the real name is kept");
+        }
         assert!(read_dir(&tmp.path().join("f"), false, &SortOrder::default()).is_err());
     }
 
