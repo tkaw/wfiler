@@ -464,6 +464,55 @@ mod tests {
         assert!(cfg.mouse);
     }
 
+    const EXAMPLE_EN: &str = include_str!("../../../docs/config.example.toml");
+    const EXAMPLE_JA: &str = include_str!("../../../docs/config.example.ja.toml");
+
+    /// The settings an example file shows, in order, with the prose left out:
+    /// active lines without their trailing comment, the key and table names
+    /// of commented-out settings, and the lines of commented-out lists.
+    fn example_settings(src: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut in_list = false;
+        for line in src.lines() {
+            let line = line.trim();
+            let Some(body) = line.strip_prefix('#') else {
+                if !line.is_empty() {
+                    let code = line.split(" #").next().unwrap_or(line).trim_end();
+                    out.push(format!("active: {code}"));
+                }
+                continue;
+            };
+            let body = body.trim();
+            let is_key = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
+            if in_list {
+                out.push(format!("value: {body}"));
+                in_list = body != "]";
+            } else if body.starts_with('[') && body.ends_with(']') {
+                out.push(format!("table: {body}"));
+            } else if let Some((key, value)) = body.split_once(" = ") {
+                let key = key.trim_end();
+                if !key.is_empty() && key.chars().all(is_key) {
+                    out.push(format!("key: {key}"));
+                    in_list = value.trim_end() == "[";
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn japanese_example_config_matches_english() {
+        let cfg = Config::from_toml(EXAMPLE_JA).unwrap();
+        assert!(cfg.mouse);
+        let en = example_settings(EXAMPLE_EN);
+        let ja = example_settings(EXAMPLE_JA);
+        assert!(en.len() > 50, "{en:?}");
+        assert_eq!(
+            en, ja,
+            "docs/config.example.ja.toml differs from the English one"
+        );
+    }
+
     #[test]
     fn mouse_is_on_unless_turned_off() {
         assert!(Config::default().mouse);

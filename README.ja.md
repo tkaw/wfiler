@@ -903,9 +903,10 @@ quit = ["q", "Ctrl+q"]
 copy = ["c", "F5"]
 ```
 
-キーの書き方とすべての設定項目は
-[`docs/config.example.toml`](docs/config.example.toml) を参照してください
-（ファイル中の説明は英語です）。
+キーの書き方とすべての設定項目は、説明を日本語にした設定例
+[`docs/config.example.ja.toml`](docs/config.example.ja.toml) を参照してください
+（英語版は [`docs/config.example.toml`](docs/config.example.toml)、内容は同じです）。
+コピーして設定ファイルの場所に置き、使う行の先頭の `#` を外して使えます。
 
 ### 設定ファイルを書き換えられる人の確認
 
