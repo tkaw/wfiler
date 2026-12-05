@@ -4,6 +4,10 @@
 #   Linux:   ~/.config/wfiler/config.toml
 #   Windows: %APPDATA%\wfiler\config.toml
 #   or any path given in the WFILER_CONFIG environment variable.
+#
+# wfiler ignores this file (and says so) if other users can change it,
+# because it can name a program to run: on Linux and macOS it and the
+# folders above it must be yours and not writable by others (chmod go-w).
 
 # Built-in key binding preset: "fd" (default) or "vim".
 preset = "fd"
