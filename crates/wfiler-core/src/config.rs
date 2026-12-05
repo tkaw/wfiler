@@ -28,6 +28,8 @@
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
 //! check_content = true   # look at the first bytes for disguised programs
+//! check_autorun = true   # point out files that run when their folder is opened
+//! autorun_ignore = ["direnv"]  # kinds not to point out (see autorun.rs)
 //!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
@@ -114,6 +116,8 @@ struct RawOpen {
     confirm_extensions: Option<Vec<String>>,
     confirm_executable_bit: Option<bool>,
     check_content: Option<bool>,
+    check_autorun: Option<bool>,
+    autorun_ignore: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Default)]
@@ -232,6 +236,16 @@ impl Config {
         if let Some(on) = raw.open.check_content {
             open_policy.check_content = on;
         }
+        if raw.open.check_autorun == Some(false) {
+            open_policy.autorun = crate::autorun::AutoRunPolicy::off();
+        }
+        if let Some(ids) = raw.open.autorun_ignore {
+            let kinds = ids
+                .iter()
+                .map(|id| id.parse::<crate::autorun::Kind>())
+                .collect::<Result<Vec<_>, _>>()?;
+            open_policy.autorun = open_policy.autorun.ignoring(&kinds);
+        }
         let sort = raw.sort.resolve()?;
         let columns = raw.view.columns()?;
         let recent_max = raw.recent.max()?;
@@ -342,6 +356,17 @@ mod tests {
         assert!(!cfg.open_policy.confirm_executable_bit);
         assert!(!cfg.open_policy.check_content);
         assert!(Config::from_toml("[open]\nbogus = 1").is_err());
+
+        use crate::autorun::{AutoRunPolicy, Kind};
+        let cfg =
+            Config::from_toml("[open]\nautorun_ignore = [\"direnv\", \"Shell_Startup\"]").unwrap();
+        assert!(cfg.open_policy.autorun.allows(Kind::VsCodeTasks));
+        assert!(!cfg.open_policy.autorun.allows(Kind::Direnv));
+        assert!(!cfg.open_policy.autorun.allows(Kind::ShellStartup));
+        let cfg = Config::from_toml("[open]\ncheck_autorun = false").unwrap();
+        assert_eq!(cfg.open_policy.autorun, AutoRunPolicy::off());
+        let err = Config::from_toml("[open]\nautorun_ignore = [\"vscode\"]").unwrap_err();
+        assert!(err.contains("vscode_tasks"), "{err}");
     }
 
     #[test]

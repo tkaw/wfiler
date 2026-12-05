@@ -101,14 +101,14 @@ impl Entry {
 }
 
 #[cfg(windows)]
-fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
+pub(crate) fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
     name.starts_with('.') || meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
 #[cfg(not(windows))]
-fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
+pub(crate) fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     name.starts_with('.')
 }
 

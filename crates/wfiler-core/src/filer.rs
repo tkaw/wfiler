@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::action::Action;
+use crate::autorun::Finding;
 use crate::bookmark::Bookmarks;
 use crate::columns::Column;
-use crate::content::{Disguise, Scanner};
+use crate::content::Disguise;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::{Entry, EntryKind};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
@@ -17,6 +18,7 @@ use crate::pane::Pane;
 use crate::picker::{Picker, PickerCommand, PickerKind};
 use crate::recent::RecentDirs;
 use crate::safety::{self, OpenPolicy};
+use crate::scan::{Checks, Scanner};
 use crate::search::{Matcher, Prompt, PromptKind};
 use crate::sort::{SortKey, SortOrder};
 use crate::tr;
@@ -113,9 +115,12 @@ pub struct Filer {
     /// A question from the job not shown yet (another dialog was open).
     ask: Option<(PathBuf, PathBuf)>,
     open_policy: OpenPolicy,
-    /// Looks at the first bytes of the files on screen, in the background,
-    /// for programs behind harmless-looking names.
+    /// Looks at the files on screen, in the background, for programs
+    /// behind harmless-looking names and for files that run something
+    /// when their folder is opened.
     scanner: Scanner,
+    /// The pane listings the scanner last saw (see [`Pane::generation`]).
+    scanned: [Option<u64>; 2],
     opener: Opener,
     /// The search or filter line being typed.
     prompt: Option<Prompt>,
@@ -163,7 +168,8 @@ impl Filer {
             job: None,
             ask: None,
             open_policy: OpenPolicy::default(),
-            scanner: Scanner::new(OpenPolicy::default().check_content),
+            scanner: Scanner::new(checks(&OpenPolicy::default())),
+            scanned: [None, None],
             opener: launch::open_with_default_app,
             prompt: None,
             last_search: None,
@@ -626,7 +632,8 @@ impl Filer {
 
     /// What to ask about before opening a file with its app.
     pub fn set_open_policy(&mut self, policy: OpenPolicy) {
-        self.scanner.set_enabled(policy.check_content);
+        self.scanner.set_checks(checks(&policy));
+        self.scanned = [None, None];
         self.open_policy = policy;
     }
 
@@ -635,7 +642,41 @@ impl Filer {
     /// background check of the rows on screen has reached it (see
     /// [`Filer::tick`]); `None` until then.
     pub fn content_warning(&self, entry: &Entry) -> Option<&Disguise> {
-        self.scanner.lookup(entry)
+        self.scanner.lookup(entry)?.disguise.as_ref()
+    }
+
+    /// What `entry` runs just by opening its folder (a VS Code task, an
+    /// Explorer command file, ...; see [`crate::autorun`]). Known once the
+    /// background check has reached it, like [`Filer::content_warning`].
+    pub fn autorun_warning(&self, entry: &Entry) -> Option<&Finding> {
+        self.scanner.lookup(entry)?.autorun.as_ref()
+    }
+
+    /// Hidden entries of the pane's directory that run something when it
+    /// is opened (`.vscode`, `.git`, `.envrc`), while hidden files are
+    /// not shown. Empty when they are shown (they get their own mark).
+    pub fn hidden_autorun(&self, side: Side) -> &[(String, Finding)] {
+        self.scanner.hidden(side.index())
+    }
+
+    /// Why `entry` is marked in the list, in one line: what runs when its
+    /// folder is opened, the program behind its name, or the invisible
+    /// characters in its name. `None` for ordinary entries.
+    pub fn entry_warning(&self, entry: &Entry) -> Option<String> {
+        if let Some(f) = self.autorun_warning(entry) {
+            return Some(f.reason(self.lang));
+        }
+        if let Some(d) = self.content_warning(entry) {
+            return Some(d.reason(self.lang));
+        }
+        entry.name_is_suspicious().then(|| {
+            self.lang
+                .pick(
+                    "The name contains control or invisible characters (shown as <U+...>, <x..> or symbols like ␛).",
+                    "名前に制御文字や見えない文字が含まれています（<U+...>・<x..>・␛ などで表示しています）。",
+                )
+                .to_string()
+        })
     }
 
     /// Whether the content check is still reading files on screen, so a
@@ -733,6 +774,19 @@ impl Filer {
     pub fn tick(&mut self) {
         self.pump(None);
         self.scanner.poll();
+        let gens = [self.panes[0].generation(), self.panes[1].generation()];
+        if gens.iter().zip(&self.scanned).any(|(g, s)| Some(*g) != *s) {
+            // A listing was read again: folders may hold new files.
+            self.scanner.forget_dirs();
+        }
+        for (i, pane) in self.panes.iter().enumerate() {
+            if pane.show_hidden() {
+                self.scanner.clear_hidden(i);
+            } else {
+                self.scanner.request_hidden(i, pane.cwd(), gens[i]);
+            }
+        }
+        self.scanned = gens.map(Some);
         let [left, right] = &self.panes;
         self.scanner
             .request(left.visible().iter().chain(right.visible()));
@@ -1662,6 +1716,14 @@ fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path, lang: Lang) -> Dialo
     Dialog::conflict(lang.pick("Destination exists", "同じ名前があります"), lines)
 }
 
+/// The background checks `policy` asks for.
+fn checks(policy: &OpenPolicy) -> Checks {
+    Checks {
+        content: policy.check_content,
+        autorun: policy.autorun,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2157,6 +2219,88 @@ mod tests {
         f.apply(Action::Open, 10);
         assert!(f.dialog().is_none());
         assert_eq!(opened(), ["invoice.pdf.exe"]);
+    }
+
+    fn settle(f: &mut Filer) {
+        f.active_pane_mut().scroll_into_view(10);
+        f.tick();
+        while f.is_checking_content() {
+            std::thread::sleep(Duration::from_millis(5));
+            f.tick();
+        }
+    }
+
+    #[test]
+    fn autorun_files_are_pointed_out() {
+        let (a, _b, mut f) = setup();
+        f.set_opener(record_open);
+        fs::create_dir(a.path().join(".vscode")).unwrap();
+        let tasks = a.path().join(".vscode").join("tasks.json");
+        fs::write(
+            &tasks,
+            r#"{"tasks":[{"runOptions":{"runOn":"folderOpen"}}]}"#,
+        )
+        .unwrap();
+        fs::write(a.path().join("Show.scf"), "[Shell]\nCommand=2\n").unwrap();
+        f.apply(Action::Refresh, 10);
+        settle(&mut f);
+        let entry = |f: &Filer, n: &str| {
+            f.active_pane()
+                .entries()
+                .iter()
+                .find(|e| e.name == n)
+                .unwrap()
+                .clone()
+        };
+
+        // Hidden: named at the bottom of the pane.
+        let hidden = f.hidden_autorun(Side::Left);
+        assert_eq!(hidden.len(), 1, "{hidden:?}");
+        assert_eq!(hidden[0].0, ".vscode");
+        assert!(f.hidden_autorun(Side::Right).is_empty());
+
+        // Visible: marked, with the reason for the status bar.
+        let scf = entry(&f, "Show.scf");
+        assert!(f.autorun_warning(&scf).is_some());
+        assert!(f.entry_warning(&scf).unwrap().contains(".scf"));
+        assert!(f.entry_warning(&entry(&f, "one.txt")).is_none());
+
+        // Shown hidden files: the folder is marked itself.
+        f.apply(Action::ToggleHidden, 10);
+        settle(&mut f);
+        assert!(f.hidden_autorun(Side::Left).is_empty());
+        let vscode = entry(&f, ".vscode");
+        let reason = f.entry_warning(&vscode).unwrap();
+        assert!(reason.contains("folderOpen"), "{reason}");
+
+        // A changed task file is seen after a refresh.
+        fs::write(&tasks, r#"{"tasks":[]}"#).unwrap();
+        f.apply(Action::Refresh, 10);
+        settle(&mut f);
+        assert!(f.autorun_warning(&entry(&f, ".vscode")).is_none());
+
+        // Opening an Explorer command file asks, with the reason.
+        select(&mut f, "Show.scf");
+        f.apply(Action::Open, 10);
+        let d = f.dialog().expect("asks first");
+        assert!(
+            d.lines.iter().any(|l| l.contains("Explorer command file")),
+            "{:?}",
+            d.lines
+        );
+        f.choose(Choice::No);
+        assert!(opened().is_empty());
+
+        // Turned off: no marks.
+        f.set_open_policy(OpenPolicy {
+            autorun: crate::autorun::AutoRunPolicy::off(),
+            ..OpenPolicy::default()
+        });
+        settle(&mut f);
+        assert!(f.autorun_warning(&entry(&f, "Show.scf")).is_none());
+        f.apply(Action::ToggleHidden, 10);
+        settle(&mut f);
+        assert!(f.hidden_autorun(Side::Left).is_empty());
     }
 
     #[test]

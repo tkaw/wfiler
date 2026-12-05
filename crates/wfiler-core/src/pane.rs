@@ -30,6 +30,8 @@ pub struct Pane {
     back: Vec<Visit>,
     /// Directories gone back from, newest last ("forward").
     forward: Vec<Visit>,
+    /// Counts directory reads, so watchers can tell the listing changed.
+    generation: u64,
 }
 
 /// A directory in the history and the name the cursor was on there.
@@ -67,6 +69,7 @@ impl Pane {
             sort,
             back: Vec::new(),
             forward: Vec::new(),
+            generation: 0,
         })
     }
 
@@ -108,6 +111,13 @@ impl Pane {
 
     pub fn marked_count(&self) -> usize {
         self.marked.len()
+    }
+
+    /// Changes every time the directory is read again (a move, a
+    /// refresh, showing hidden files), so a front end or a background
+    /// check can tell the listing may have changed.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn show_hidden(&self) -> bool {
@@ -312,6 +322,7 @@ impl Pane {
         }
         self.cwd = dir;
         self.all = entries;
+        self.generation += 1;
         self.marked.clear();
         self.apply_filter();
         self.offset = 0;

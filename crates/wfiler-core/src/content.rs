@@ -10,22 +10,17 @@
 //! To stay quick and quiet it reads at most [`HEAD_LEN`] bytes, only of
 //! regular files (never a FIFO or a device, which could block), and skips
 //! Windows cloud placeholders (OneDrive "online-only" files) so that
-//! looking never downloads anything. [`Scanner`] does the reading on a
+//! looking never downloads anything. [`crate::scan::Scanner`] does the reading on a
 //! background thread, so a slow network drive never stalls the screen.
 //!
 //! Only names that promise something harmless are judged. A `.dll` or a
 //! `.dat` with a program inside is ordinary; so is an extensionless program
 //! or `#!` script on Linux (the execute-permission check covers those).
 
-use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::thread;
-use std::time::SystemTime;
+use std::path::Path;
 
-use crate::entry::{Entry, EntryKind};
 use crate::lang::Lang;
 use crate::tr;
 
@@ -261,6 +256,12 @@ pub fn inspect(path: &Path, name: &str) -> io::Result<Option<Disguise>> {
 /// Up to [`HEAD_LEN`] bytes from the start of a regular file. Empty for
 /// anything else, and for files that are not on this computer.
 pub fn read_head(path: &Path) -> io::Result<Vec<u8>> {
+    read_start(path, HEAD_LEN)
+}
+
+/// Up to `len` bytes from the start of a regular file, with the same
+/// care as [`read_head`] (no FIFOs or devices, no cloud downloads).
+pub fn read_start(path: &Path, len: usize) -> io::Result<Vec<u8>> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() || meta.len() == 0 || is_cloud_placeholder(&meta) {
         return Ok(Vec::new());
@@ -270,8 +271,8 @@ pub fn read_head(path: &Path) -> io::Result<Vec<u8>> {
     if !file.metadata()?.is_file() {
         return Ok(Vec::new());
     }
-    let mut head = Vec::with_capacity(HEAD_LEN);
-    file.take(HEAD_LEN as u64).read_to_end(&mut head)?;
+    let mut head = Vec::with_capacity(len.min(HEAD_LEN));
+    file.take(len as u64).read_to_end(&mut head)?;
     Ok(head)
 }
 
@@ -304,169 +305,6 @@ fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
 #[cfg(not(windows))]
 fn is_cloud_placeholder(_: &fs::Metadata) -> bool {
     false
-}
-
-/// Whether `entry` can be inspected at all: a file, or a link to one.
-fn inspectable(entry: &Entry) -> bool {
-    match entry.kind {
-        EntryKind::File => entry.size > 0,
-        EntryKind::Symlink => !entry.points_to_dir,
-        _ => false,
-    }
-}
-
-/// Identifies a version of a file: when it changes, look again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    size: u64,
-    modified: Option<SystemTime>,
-}
-
-impl Stamp {
-    fn of(e: &Entry) -> Self {
-        Stamp {
-            size: e.size,
-            modified: e.modified,
-        }
-    }
-}
-
-type Request = (PathBuf, String);
-type Answer = (PathBuf, Option<Disguise>);
-
-/// Cache above which old results are dropped.
-const CACHE_MAX: usize = 20_000;
-
-/// Inspects files on a background thread and remembers the answers.
-///
-/// The front end asks for the rows it shows ([`Scanner::request`]),
-/// collects answers with [`Scanner::poll`] and reads them with
-/// [`Scanner::lookup`]. The thread starts on the first request.
-#[derive(Debug, Default)]
-pub struct Scanner {
-    enabled: bool,
-    worker: Option<(Sender<Vec<Request>>, Receiver<Answer>)>,
-    /// Requested, not answered yet, with the stamp at request time.
-    pending: HashMap<PathBuf, Stamp>,
-    done: HashMap<PathBuf, (Stamp, Option<Disguise>)>,
-}
-
-impl Scanner {
-    pub fn new(enabled: bool) -> Self {
-        Scanner {
-            enabled,
-            ..Scanner::default()
-        }
-    }
-
-    pub fn set_enabled(&mut self, on: bool) {
-        self.enabled = on;
-        if !on {
-            self.done.clear();
-        }
-    }
-
-    pub fn enabled(&self) -> bool {
-        self.enabled
-    }
-
-    /// The finding for `entry`, if it was inspected in its current state.
-    pub fn lookup(&self, entry: &Entry) -> Option<&Disguise> {
-        let (stamp, found) = self.done.get(&entry.path)?;
-        (*stamp == Stamp::of(entry))
-            .then_some(found.as_ref())
-            .flatten()
-    }
-
-    /// Queue the entries not inspected yet (in their current state).
-    pub fn request<'a>(&mut self, entries: impl IntoIterator<Item = &'a Entry>) {
-        if !self.enabled {
-            return;
-        }
-        let mut batch = Vec::new();
-        for e in entries {
-            if !inspectable(e) || self.pending.contains_key(&e.path) {
-                continue;
-            }
-            let stamp = Stamp::of(e);
-            if self.done.get(&e.path).is_some_and(|(s, _)| *s == stamp) {
-                continue;
-            }
-            self.pending.insert(e.path.clone(), stamp);
-            batch.push((e.path.clone(), e.name.clone()));
-        }
-        if batch.is_empty() {
-            return;
-        }
-        let (tx, _) = self.worker.get_or_insert_with(spawn);
-        if tx.send(batch).is_err() {
-            // The thread is gone (it panicked); stop asking.
-            self.enabled = false;
-            self.pending.clear();
-        }
-    }
-
-    /// Collect finished answers. True if any arrived.
-    pub fn poll(&mut self) -> bool {
-        let Some((_, rx)) = &self.worker else {
-            return false;
-        };
-        let mut got = false;
-        loop {
-            match rx.try_recv() {
-                Ok((path, found)) => {
-                    got = true;
-                    if let Some(stamp) = self.pending.remove(&path) {
-                        if self.done.len() >= CACHE_MAX {
-                            self.done.clear();
-                        }
-                        self.done.insert(path, (stamp, found));
-                    }
-                }
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.pending.clear();
-                    break;
-                }
-            }
-        }
-        got
-    }
-
-    /// Whether answers are still awaited.
-    pub fn is_busy(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
-    /// Block until every request is answered. For tests.
-    pub fn wait(&mut self) {
-        while self.is_busy() {
-            self.poll();
-            thread::sleep(std::time::Duration::from_millis(5));
-        }
-    }
-}
-
-fn spawn() -> (Sender<Vec<Request>>, Receiver<Answer>) {
-    let (req_tx, req_rx) = mpsc::channel::<Vec<Request>>();
-    let (ans_tx, ans_rx) = mpsc::channel::<Answer>();
-    thread::Builder::new()
-        .name("wfiler-content".into())
-        .spawn(move || {
-            while let Ok(first) = req_rx.recv() {
-                // The newest batch is what is on screen now: do it first.
-                let mut batches = vec![first];
-                batches.extend(req_rx.try_iter());
-                for (path, name) in batches.into_iter().rev().flatten() {
-                    let found = inspect(&path, &name).ok().flatten();
-                    if ans_tx.send((path, found)).is_err() {
-                        return;
-                    }
-                }
-            }
-        })
-        .expect("spawn content scanner");
-    (req_tx, ans_rx)
 }
 
 #[cfg(test)]
@@ -617,35 +455,5 @@ mod tests {
         }
         // Would block forever if it were opened for reading.
         assert_eq!(inspect(&fifo, "pipe.txt").unwrap(), None);
-    }
-
-    #[test]
-    fn scanner_inspects_in_the_background() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("cat.jpg"), pe()).unwrap();
-        fs::write(tmp.path().join("dog.jpg"), b"\xFF\xD8\xFF").unwrap();
-        let entries =
-            crate::entry::read_dir(tmp.path(), false, &crate::sort::SortOrder::default()).unwrap();
-        let mut s = Scanner::new(true);
-        s.request(&entries);
-        assert!(s.is_busy());
-        s.wait();
-        let find = |n: &str| entries.iter().find(|e| e.name == n).unwrap();
-        assert!(s.lookup(find("cat.jpg")).is_some());
-        assert!(s.lookup(find("dog.jpg")).is_none());
-
-        // A changed file is looked at again.
-        let mut changed = find("cat.jpg").clone();
-        changed.size += 1;
-        assert!(s.lookup(&changed).is_none());
-        s.request([&changed]);
-        assert!(s.is_busy());
-        s.wait();
-        assert!(s.lookup(&changed).is_some());
-
-        // Nothing is read when turned off.
-        let mut off = Scanner::new(false);
-        off.request(&entries);
-        assert!(!off.is_busy());
     }
 }

@@ -2029,6 +2029,7 @@ name = "wfiler-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "dirs",
  "open",
  "rustix",
  "serde",
