@@ -14,6 +14,7 @@ pub mod content;
 pub mod dialog;
 pub mod entry;
 pub mod filer;
+mod fsat;
 pub mod help;
 pub mod job;
 pub mod keymap;

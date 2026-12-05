@@ -381,6 +381,35 @@ unchanged leaves the file alone, even when it is not valid text). Ordinary
 text is untouched, including Japanese and other wide characters, emoji
 sequences (👨‍👩‍👧, keycaps, flags) and a kanji with its variation selector.
 
+### Links in copy, move and delete
+
+Symbolic links, and junctions on Windows, are never followed when copying,
+moving or deleting:
+
+- **Delete** (trash or permanent) removes a link itself, also inside a
+  folder being deleted. What it points to is never touched. The confirmation
+  dialog says when the selection contains links ("Includes 2 link(s). Only
+  the links are removed; ...").
+- **Copy and move** recreate a link as a link pointing to the same place,
+  instead of copying everything behind it. A link back to a parent folder
+  therefore cannot make a copy loop forever. On Windows, creating a symbolic
+  link needs Developer Mode or administrator rights; without them a copy
+  leaves the link out and the status line says how many links were not
+  copied and why (a move fails instead, keeping the original link).
+  Junctions are copied as directory symbolic links.
+- **Swapping a folder for a link while an operation runs** does not redirect
+  it. On Linux, folders are worked on through open directory handles and
+  every entry is opened without following links; on Windows, every folder
+  being worked on is kept open so that it cannot be renamed or replaced, and
+  every entry is checked through its own handle. An entry that turned into a
+  link is left alone and reported.
+- A file at the destination is replaced, never written into, so an existing
+  link there cannot redirect the copy to another file. A folder is never
+  merged into a link that points to a folder.
+- Copies on Linux drop the set-user-ID and set-group-ID bits, so a copied
+  program never runs with its owner's rights. Devices, pipes and sockets are
+  not copied (reading them could hang or never end).
+
 ### Background operations
 
 Copy, move and delete run in the background. While they run, a progress

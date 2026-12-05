@@ -7,9 +7,12 @@
 //! Long operations report progress to a [`Monitor`] and stop early, with an
 //! [`io::ErrorKind::Interrupted`] error, when it asks them to.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+
+use crate::fsat::{self, Dir, Kind};
 
 /// Receives progress from long operations and tells them when to stop.
 pub trait Monitor {
@@ -19,6 +22,9 @@ pub trait Monitor {
     fn bytes(&mut self, _n: u64) {}
     /// A file (or symlink) is finished. Directories are not counted.
     fn file_done(&mut self) {}
+    /// A link was left out of a copy because the user may not create
+    /// links (Windows without Developer Mode or administrator rights).
+    fn link_skipped(&mut self, _path: &Path) {}
     /// Whether the operation should stop as soon as possible.
     fn cancelled(&self) -> bool {
         false
@@ -121,6 +127,11 @@ fn is_within(inner: &Path, outer: &Path) -> bool {
 /// With `overwrite`, files and symlinks are replaced and directories are
 /// merged (their contents are copied over the existing directory). A file
 /// never replaces a directory or vice versa.
+///
+/// Links (symlinks, and junctions on Windows) are never followed: they are
+/// copied or moved as links, pointing to the same place. Directory trees
+/// are walked through open directory handles (see [`crate::fsat`]), so a
+/// folder swapped for a link during the operation is not followed either.
 pub fn transfer(
     kind: Transfer,
     src: &Path,
@@ -134,18 +145,34 @@ pub fn transfer(
     }
 }
 
-fn check_overwrite(src_meta: &fs::Metadata, dst: &Path, overwrite: bool) -> io::Result<()> {
-    let Ok(dst_meta) = fs::symlink_metadata(dst) else {
-        return Ok(());
+/// What to do when a link cannot be recreated because the user lacks the
+/// right to create links (Windows without Developer Mode).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkFail {
+    /// Leave it out and tell the [`Monitor`] (copy).
+    Skip,
+    /// Fail, so the source is kept (move).
+    Error,
+}
+
+/// Fail unless `src_kind` may be written to `name` in `dir`. Returns
+/// whether something is there.
+fn check_overwrite(src_kind: Kind, dir: &Dir, name: &OsStr, overwrite: bool) -> io::Result<bool> {
+    let dst_kind = match dir.stat(name) {
+        Ok(k) => k,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
     };
+    let dst = dir.child(name);
     if !overwrite {
         return Err(err(
             io::ErrorKind::AlreadyExists,
             format!("{} already exists", dst.display()),
         ));
     }
-    if src_meta.is_dir() != dst_meta.is_dir() {
-        let what = if dst_meta.is_dir() {
+    // A link to a directory is not a directory: nothing is merged into it.
+    if (src_kind == Kind::Dir) != (dst_kind == Kind::Dir) {
+        let what = if dst_kind == Kind::Dir {
             "a directory with a file"
         } else {
             "a file with a directory"
@@ -155,7 +182,7 @@ fn check_overwrite(src_meta: &fs::Metadata, dst: &Path, overwrite: bool) -> io::
             format!("cannot replace {what}: {}", dst.display()),
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn copy(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
@@ -164,70 +191,96 @@ pub fn copy(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
 
 /// [`copy`] with progress and cancellation. A file interrupted half way is
 /// removed, so the destination never holds a truncated copy.
+///
+/// Links that cannot be recreated for lack of rights (Windows without
+/// Developer Mode) are left out and reported with [`Monitor::link_skipped`].
+/// On Unix, copies never keep the set-user-ID and set-group-ID bits.
 pub fn copy_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
-    let meta = fs::symlink_metadata(src)?;
-    check_overwrite(&meta, dst, overwrite)?;
-    let ft = meta.file_type();
-    if ft.is_symlink() {
-        m.begin(src);
-        copy_symlink(src, dst)?;
-        m.file_done();
-        Ok(())
-    } else if ft.is_dir() {
-        match fs::create_dir(dst) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists && overwrite => {}
-            Err(e) => return Err(e),
+    let (sd, sn) = fsat::split(src)?;
+    let (dd, dn) = fsat::split(dst)?;
+    copy_at(&sd, &sn, &dd, &dn, overwrite, LinkFail::Skip, m)
+}
+
+fn copy_at(
+    sd: &Dir,
+    sn: &OsStr,
+    dd: &Dir,
+    dn: &OsStr,
+    overwrite: bool,
+    link_fail: LinkFail,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
+    check(m)?;
+    let kind = sd.stat(sn)?;
+    let dst_exists = check_overwrite(kind, dd, dn, overwrite)?;
+    match kind {
+        Kind::Link => {
+            m.begin(&sd.child(sn));
+            if dst_exists {
+                dd.remove_file(dn)?;
+            }
+            match sd.copy_link(sn, dd, dn) {
+                Err(e) if link_fail == LinkFail::Skip && fsat::is_link_privilege_error(&e) => {
+                    m.link_skipped(&sd.child(sn));
+                }
+                r => r?,
+            }
+            m.file_done();
+            Ok(())
         }
-        for entry in fs::read_dir(src)? {
-            let entry = entry?;
-            copy_with(&entry.path(), &dst.join(entry.file_name()), overwrite, m)?;
+        Kind::Dir => {
+            let s = sd.open_dir(sn)?;
+            if !dst_exists {
+                dd.mkdir(dn)?;
+            }
+            let d = dd.open_dir(dn)?;
+            for name in s.entries()? {
+                copy_at(&s, &name, &d, &name, overwrite, link_fail, m)?;
+            }
+            // Permissions last so a read-only directory can still be filled.
+            if let Ok(meta) = s.metadata() {
+                let _ = d.set_permissions(fsat::copy_permissions(&meta));
+            }
+            Ok(())
         }
-        // Copy permissions last so a read-only directory can still be filled.
-        let _ = fs::set_permissions(dst, meta.permissions());
-        Ok(())
-    } else {
-        m.begin(src);
-        copy_file(src, dst, &meta, m)?;
-        m.file_done();
-        Ok(())
+        Kind::File => {
+            m.begin(&sd.child(sn));
+            copy_file_at(sd, sn, dd, dn, dst_exists, m)?;
+            m.file_done();
+            Ok(())
+        }
+        Kind::Other => Err(fsat::not_regular(&sd.child(sn))),
     }
 }
 
-fn copy_file(src: &Path, dst: &Path, meta: &fs::Metadata, m: &mut dyn Monitor) -> io::Result<()> {
-    // Never write through a symlink that sits at the destination.
-    if fs::symlink_metadata(dst).is_ok_and(|d| d.file_type().is_symlink()) {
-        fs::remove_file(dst)?;
+fn copy_file_at(
+    sd: &Dir,
+    sn: &OsStr,
+    dd: &Dir,
+    dn: &OsStr,
+    dst_exists: bool,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
+    let mut from = sd.open_file(sn)?;
+    let meta = from.metadata()?;
+    // Replace, never write into, what is there: it may be a link (writing
+    // would change its target) or a hard link shared with another file.
+    if dst_exists {
+        dd.remove_file(dn)?;
     }
-    // A read-only destination cannot be opened for writing (always on
-    // Windows); clear the flag first. The source's permissions are applied last.
-    if let Ok(d) = fs::metadata(dst) {
-        let mut perms = d.permissions();
-        if perms.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            fs::set_permissions(dst, perms)?;
-        }
-    }
-    let mut from = fs::File::open(src)?;
-    let mut to = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(dst)?;
+    let mut to = dd.create_file(dn)?;
     if let Err(e) = copy_data(&mut from, &mut to, m) {
         drop(to);
-        let _ = fs::remove_file(dst);
+        let _ = dd.remove_file(dn);
         return Err(e);
     }
     // Keep the modification time, like `cp -p` and Explorer do.
     if let Ok(mtime) = meta.modified() {
         let _ = to.set_modified(mtime);
     }
-    drop(to);
     // Permissions last: a read-only copy could not have been written.
-    let _ = fs::set_permissions(dst, meta.permissions());
+    let _ = to.set_permissions(fsat::copy_permissions(&meta));
     Ok(())
 }
 
@@ -249,38 +302,6 @@ fn copy_data(from: &mut fs::File, to: &mut fs::File, m: &mut dyn Monitor) -> io:
     to.flush()
 }
 
-fn copy_symlink(src: &Path, dst: &Path) -> io::Result<()> {
-    let target = fs::read_link(src)?;
-    if exists(dst) {
-        fs::remove_file(dst)?;
-    }
-    make_symlink(src, &target, dst)
-}
-
-#[cfg(unix)]
-fn make_symlink(_src: &Path, target: &Path, dst: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, dst)
-}
-
-#[cfg(windows)]
-fn make_symlink(src: &Path, target: &Path, dst: &Path) -> io::Result<()> {
-    use std::os::windows::fs::{symlink_dir, symlink_file};
-    // Windows distinguishes file and directory links; follow the source.
-    if fs::metadata(src).is_ok_and(|m| m.is_dir()) {
-        symlink_dir(target, dst)
-    } else {
-        symlink_file(target, dst)
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn make_symlink(_src: &Path, _target: &Path, _dst: &Path) -> io::Result<()> {
-    Err(err(
-        io::ErrorKind::Unsupported,
-        "symlinks are not supported",
-    ))
-}
-
 pub fn move_path(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
     move_with(src, dst, overwrite, &mut NoMonitor)
 }
@@ -288,76 +309,82 @@ pub fn move_path(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
 /// [`move_path`] with progress and cancellation. Between file systems,
 /// files are moved one by one (copy, then delete the source), so a
 /// cancelled move leaves each file either in the source or in the
-/// destination, never in both or neither.
+/// destination, never in both or neither. A link that cannot be recreated
+/// there is an error, and the source link stays.
 pub fn move_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
-    let meta = fs::symlink_metadata(src)?;
-    check_overwrite(&meta, dst, overwrite)?;
-    if meta.is_dir() && exists(dst) {
-        return move_children(src, dst, overwrite, m);
+    let (sd, sn) = fsat::split(src)?;
+    let (dd, dn) = fsat::split(dst)?;
+    move_at(&sd, &sn, &dd, &dn, overwrite, m)
+}
+
+fn move_at(
+    sd: &Dir,
+    sn: &OsStr,
+    dd: &Dir,
+    dn: &OsStr,
+    overwrite: bool,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
+    check(m)?;
+    let kind = sd.stat(sn)?;
+    let dst_exists = check_overwrite(kind, dd, dn, overwrite)?;
+    if kind == Kind::Dir && dst_exists {
+        return move_children(sd, sn, dd, dn, overwrite, m);
     }
-    if !meta.is_dir() && exists(dst) {
+    if dst_exists {
         // rename() replaces files on both platforms, but not read-only ones
         // on Windows, and must not follow a symlink; remove it explicitly.
-        remove_one(dst)?;
+        dd.remove_file(dn)?;
     }
-    m.begin(src);
-    match fs::rename(src, dst) {
+    m.begin(&sd.child(sn));
+    match sd.rename(sn, dd, dn) {
         Ok(()) => {
             m.file_done();
             Ok(())
         }
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             // Different file system or drive: copy, then delete the source.
-            if meta.is_dir() {
-                fs::create_dir(dst)?;
-                let r = move_children(src, dst, overwrite, m);
-                let _ = fs::set_permissions(dst, meta.permissions());
-                r
+            if kind == Kind::Dir {
+                dd.mkdir(dn)?;
+                move_children(sd, sn, dd, dn, overwrite, m)
             } else {
-                copy_with(src, dst, overwrite, m)?;
-                remove_one(src)
+                copy_at(sd, sn, dd, dn, overwrite, LinkFail::Error, m)?;
+                sd.remove_file(sn)
             }
         }
         Err(e) => Err(e),
     }
 }
 
-/// Move every entry of directory `src` into the existing directory `dst`,
-/// then remove the emptied `src`.
-fn move_children(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
-    for entry in fs::read_dir(src)? {
-        let entry = entry?;
-        move_with(&entry.path(), &dst.join(entry.file_name()), overwrite, m)?;
+/// Move every entry of directory `sn` into the existing directory `dn`,
+/// then remove the emptied `sn`.
+fn move_children(
+    sd: &Dir,
+    sn: &OsStr,
+    dd: &Dir,
+    dn: &OsStr,
+    overwrite: bool,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
+    {
+        let s = sd.open_dir(sn)?;
+        let d = dd.open_dir(dn)?;
+        for name in s.entries()? {
+            move_at(&s, &name, &d, &name, overwrite, m)?;
+        }
+        if let Ok(meta) = s.metadata() {
+            let _ = d.set_permissions(fsat::copy_permissions(&meta));
+        }
+        // Both handles close here: Windows cannot remove a directory that
+        // is held open.
     }
-    fs::remove_dir(src)
+    sd.remove_dir(sn)
 }
 
-/// Remove a single file or symlink, clearing the read-only flag if needed.
-fn remove_one(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => {
-            let meta = fs::symlink_metadata(path)?;
-            let mut perms = meta.permissions();
-            if !perms.readonly() {
-                return Err(e);
-            }
-            #[allow(clippy::permissions_set_readonly_false)]
-            perms.set_readonly(false);
-            fs::set_permissions(path, perms)?;
-            fs::remove_file(path)
-        }
-        // A symlink to a directory is removed with remove_dir on Windows.
-        #[cfg(windows)]
-        Err(e) if fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) => {
-            fs::remove_dir(path).map_err(|_| e)
-        }
-        r => r,
-    }
-}
-
-/// Delete `path` for good. Directories are removed recursively; symlinks
-/// are removed, never followed.
+/// Delete `path` for good. Directories are removed recursively; links
+/// (symlinks, and junctions on Windows) are removed as links, never
+/// followed, even if one appears in place of a folder during the deletion.
 pub fn remove_permanently(path: &Path) -> io::Result<()> {
     remove_with(path, &mut NoMonitor)
 }
@@ -365,25 +392,23 @@ pub fn remove_permanently(path: &Path) -> io::Result<()> {
 /// [`remove_permanently`] with progress and cancellation.
 pub fn remove_with(path: &Path, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() && !meta.file_type().is_symlink() {
-        for entry in fs::read_dir(path)? {
-            remove_with(&entry?.path(), m)?;
-        }
-        match fs::remove_dir(path) {
-            // A read-only directory cannot be removed on Windows.
-            Err(e) if meta.permissions().readonly() => {
-                let mut perms = meta.permissions();
-                #[allow(clippy::permissions_set_readonly_false)]
-                perms.set_readonly(false);
-                fs::set_permissions(path, perms).map_err(|_| e)?;
-                fs::remove_dir(path)
+    let (d, name) = fsat::split(path)?;
+    remove_at(&d, &name, m)
+}
+
+fn remove_at(d: &Dir, name: &OsStr, m: &mut dyn Monitor) -> io::Result<()> {
+    check(m)?;
+    if d.stat(name)? == Kind::Dir {
+        {
+            let sub = d.open_dir(name)?;
+            for n in sub.entries()? {
+                remove_at(&sub, &n, m)?;
             }
-            r => r,
         }
+        d.remove_dir(name)
     } else {
-        m.begin(path);
-        remove_one(path)?;
+        m.begin(&d.child(name));
+        d.remove_file(name)?;
         m.file_done();
         Ok(())
     }
@@ -424,6 +449,34 @@ pub fn measure(path: &Path, m: &dyn Monitor, on_progress: &mut dyn FnMut(u64, u6
         }
     }
     totals
+}
+
+/// How many links (symlinks, and junctions on Windows) are among `paths`
+/// or inside them, looking at no more than `budget` entries. Links are not
+/// followed. Returns the count and whether every entry was looked at.
+pub fn count_links(paths: &[PathBuf], budget: usize) -> (u64, bool) {
+    let mut links = 0;
+    let mut seen = 0;
+    let mut stack: Vec<PathBuf> = paths.iter().rev().cloned().collect();
+    while let Some(p) = stack.pop() {
+        if seen >= budget {
+            return (links, false);
+        }
+        seen += 1;
+        let Ok(meta) = fs::symlink_metadata(&p) else {
+            continue;
+        };
+        match fsat::kind_of(meta.file_type()) {
+            Kind::Link => links += 1,
+            Kind::Dir => {
+                if let Ok(rd) = fs::read_dir(&p) {
+                    stack.extend(rd.flatten().map(|e| e.path()));
+                }
+            }
+            Kind::File | Kind::Other => {}
+        }
+    }
+    (links, true)
 }
 
 /// Check a single name typed by the user (rename, make directory).
@@ -728,5 +781,238 @@ mod tests {
         let e = move_with(&tmp.path().join("d"), &tmp.path().join("e"), false, &mut c);
         assert_eq!(e.unwrap_err().kind(), io::ErrorKind::Interrupted);
         assert!(tmp.path().join("d/a.txt").exists());
+    }
+
+    /// Make a directory link: a symlink on Unix, a junction on Windows
+    /// (which needs no special rights).
+    fn dir_link(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        {
+            let ok = std::process::Command::new("cmd")
+                .arg("/C")
+                .arg("mklink")
+                .arg("/J")
+                .arg(link)
+                .arg(target)
+                .output()
+                .unwrap()
+                .status
+                .success();
+            assert!(ok, "mklink /J failed");
+        }
+    }
+
+    fn is_link(p: &Path) -> bool {
+        fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    }
+
+    /// `outside` holds the same names as the tree under `victim`, so a
+    /// delete or copy that wrongly follows a link would touch them.
+    fn outside(root: &Path) -> PathBuf {
+        let out = root.join("outside");
+        fs::create_dir_all(out.join("sub")).unwrap();
+        for i in 0..5 {
+            fs::write(out.join(format!("f{i}")), "secret").unwrap();
+        }
+        fs::write(out.join("sub/g"), "secret").unwrap();
+        out
+    }
+
+    fn victim(root: &Path) -> PathBuf {
+        let v = root.join("victim");
+        fs::create_dir_all(v.join("sub")).unwrap();
+        for i in 0..5 {
+            fs::write(v.join(format!("f{i}")), "mine").unwrap();
+        }
+        fs::write(v.join("sub/g"), "mine").unwrap();
+        v
+    }
+
+    fn outside_intact(out: &Path) {
+        for i in 0..5 {
+            assert_eq!(read(out.join(format!("f{i}"))), "secret");
+        }
+        assert_eq!(read(out.join("sub/g")), "secret");
+    }
+
+    #[test]
+    fn delete_removes_nested_links_not_targets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        dir_link(&out, &v.join("sub/link"));
+        assert_eq!(count_links(std::slice::from_ref(&v), 100), (1, true));
+        assert_eq!(count_links(std::slice::from_ref(&v), 2), (0, false));
+        remove_permanently(&v).unwrap();
+        assert!(!exists(&v));
+        outside_intact(&out);
+    }
+
+    #[test]
+    fn delete_removes_a_selected_dir_link_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let link = tmp.path().join("link");
+        dir_link(&out, &link);
+        remove_permanently(&link).unwrap();
+        assert!(!exists(&link));
+        outside_intact(&out);
+    }
+
+    #[test]
+    fn copy_keeps_dir_links_as_links_and_does_not_loop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        dir_link(&out, &v.join("out"));
+        // A link back to its own parent would loop forever if followed.
+        dir_link(&v, &v.join("sub/loop"));
+        let dst = tmp.path().join("copy");
+        let mut c = Counter::default();
+        copy_with(&v, &dst, false, &mut c).unwrap();
+        assert_eq!(read(dst.join("sub/g")), "mine");
+        assert!(is_link(&dst.join("out")));
+        assert!(is_link(&dst.join("sub/loop")));
+        assert_eq!(
+            fs::read_link(dst.join("out")).unwrap(),
+            fs::read_link(v.join("out")).unwrap()
+        );
+        assert_eq!(c.files, 8, "5 + g + 2 links");
+        outside_intact(&out);
+        // Moving keeps links as links too.
+        let moved = tmp.path().join("moved");
+        move_path(&dst, &moved, false).unwrap();
+        assert!(is_link(&moved.join("out")));
+        // And deleting the copy leaves the original and the target alone.
+        remove_permanently(&moved).unwrap();
+        assert_eq!(read(v.join("f0")), "mine");
+        outside_intact(&out);
+    }
+
+    #[test]
+    fn overwrite_replaces_a_link_instead_of_writing_through_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        let dst = tmp.path().join("dst");
+        fs::create_dir(&dst).unwrap();
+        // dst/sub is a link to `outside`: a directory must not merge into it.
+        dir_link(&out, &dst.join("sub"));
+        let e = copy(&v.join("sub"), &dst.join("sub"), true).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        outside_intact(&out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn overwrite_replaces_a_file_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        let dst = tmp.path().join("f0");
+        std::os::unix::fs::symlink(out.join("f0"), &dst).unwrap();
+        copy(&v.join("f0"), &dst, true).unwrap();
+        assert!(!is_link(&dst));
+        assert_eq!(read(&dst), "mine");
+        outside_intact(&out);
+    }
+
+    /// Swaps `victim` for a link to `outside` when the first file starts,
+    /// imitating an attacker racing the operation.
+    struct Swapper {
+        victim: PathBuf,
+        outside: PathBuf,
+        done: bool,
+    }
+
+    impl Monitor for Swapper {
+        fn begin(&mut self, _path: &Path) {
+            if self.done {
+                return;
+            }
+            self.done = true;
+            let aside = self.victim.with_file_name("aside");
+            // On Windows the open directory cannot be renamed: the race is
+            // blocked outright.
+            if fs::rename(&self.victim, &aside).is_ok() {
+                dir_link(&self.outside, &self.victim);
+            }
+        }
+    }
+
+    #[test]
+    fn delete_does_not_follow_a_folder_swapped_for_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        let mut m = Swapper {
+            victim: v.clone(),
+            outside: out.clone(),
+            done: false,
+        };
+        let _ = remove_with(&v, &mut m);
+        assert!(m.done);
+        outside_intact(&out);
+    }
+
+    #[test]
+    fn copy_does_not_follow_a_folder_swapped_for_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let out = outside(tmp.path());
+        let v = victim(tmp.path());
+        let dst = tmp.path().join("copy");
+        let mut m = Swapper {
+            victim: v.clone(),
+            outside: out.clone(),
+            done: false,
+        };
+        let _ = copy_with(&v, &dst, false, &mut m);
+        assert!(m.done);
+        for i in 0..5 {
+            let p = dst.join(format!("f{i}"));
+            assert!(!p.exists() || read(&p) == "mine", "copied from the link");
+        }
+        if dst.join("sub/g").exists() {
+            assert_eq!(read(dst.join("sub/g")), "mine");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_drops_setuid_and_setgid() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("prog");
+        fs::write(&src, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o6755)).unwrap();
+        let mode = fs::metadata(&src).unwrap().permissions().mode();
+        if mode & 0o6000 == 0 {
+            return; // The file system ignores the bits (e.g. nosuid).
+        }
+        copy(&src, &tmp.path().join("copy"), false).unwrap();
+        let mode = fs::metadata(tmp.path().join("copy"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o755);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_refuses_pipes_instead_of_hanging() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("fifo");
+        let ok = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return;
+        }
+        let e = copy(&fifo, &tmp.path().join("copy"), false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+        assert!(!exists(&tmp.path().join("copy")));
     }
 }
