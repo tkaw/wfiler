@@ -14,7 +14,37 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
 > 見えない文字は安全に表示し、プログラムを開くときは確認します。
 > メッセージ・ダイアログ・ヘルプ画面は英語と日本語に対応しています。
 
-## ダウンロード
+## インストール
+
+### Homebrew（macOS、Linux）
+
+```sh
+brew tap tkaw/wfiler https://github.com/tkaw/wfiler
+brew install tkaw/wfiler/wfiler
+```
+
+### Scoop（Windows）
+
+```powershell
+scoop bucket add wfiler https://github.com/tkaw/wfiler
+scoop install wfiler/wfiler
+```
+
+どちらも最初のリリースが公開されてから使えます。Releases ページと同じ
+アーカイブを取得し、このリポジトリに記録した SHA-256（`Formula/wfiler.rb`、
+`bucket/wfiler.json`）で確かめます。ブラウザではなく各ツールが自分で
+ダウンロードするので、[署名のない実行ファイル](#署名のない実行ファイル)で
+説明する警告はふつう出ません。
+
+### ソースから
+
+```sh
+cargo install --locked --git https://github.com/tkaw/wfiler wfiler
+```
+
+Rust 1.89 以降が必要です。[ビルドと起動](#ビルドと起動)も参照してください。
+
+### ダウンロード
 
 ビルド済みの実行ファイルは
 [Releases](https://github.com/tkaw/wfiler/releases) ページにあります。お使いの
@@ -47,17 +77,40 @@ shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # macOS
 Get-FileHash .\wfiler-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
-リポジトリを公開した後は、各リリースに署名付きのビルド来歴（provenance）が
-付きます。アーカイブがこのリポジトリのリリース用ワークフローで、タグの
-コミットからビルドされたことを確かめられます。
+リポジトリが公開されている間に作ったリリースには、署名付きのビルド来歴
+（provenance、Sigstore）が付きます。アーカイブがこのリポジトリのリリース用
+ワークフローで、タグのコミットからビルドされたことを確かめられます。
 
 ```sh
 gh attestation verify wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wfiler
 ```
 
-実行ファイルにはまだコード署名がないため、初回は Windows の SmartScreen や
-macOS の Gatekeeper が警告することがあります。macOS ではチェックサムを確認した
-うえで `xattr -d com.apple.quarantine wfiler` とすると起動できます。
+### 署名のない実行ファイル
+
+実行ファイルにはコード署名がありません。コード署名の証明書は毎年費用が
+かかり、Windows では署名しても新しいプログラムは評判がたまるまで警告が
+出るため、今は上のチェックサムと provenance で確認する方針にしています。
+署名は今後加えるかもしれません。
+
+そのため、ブラウザでアーカイブをダウンロードした場合は、初回の起動時に
+OS が警告することがあります。チェックサムを確認してから、次のようにします。
+
+- **Windows**: 「Windows によって PC が保護されました」と出たら
+  **詳細情報** を選び、**実行** を押します。または起動する前に、
+  プログラムからダウンロードの印を外します。
+  ```powershell
+  Unblock-File .\wfiler.exe
+  ```
+  スマート アプリ コントロールが有効だと、署名がないために wfiler が
+  止められることがあり、プログラムごとの例外も設定できません。その場合は
+  Scoop かソースからのビルドを使うか、署名付きのリリースを待ってください。
+- **macOS**: マルウェアが含まれていないことを確認できない、と表示されたら
+  隔離の印を外します。
+  ```sh
+  xattr -d com.apple.quarantine wfiler
+  ```
+  または **システム設定 > プライバシーとセキュリティ** を開き、wfiler に
+  ついての表示の横にある **このまま開く** を選びます。
 
 ## ビルドと起動
 
@@ -859,9 +912,19 @@ Dependabot がそれらと crate の更新 PR を作ります。
    ```
 3. Release ワークフローがタグとバージョンの一致を確認し、cargo-deny を実行し、
    6 種類のターゲットをキャッシュなしでビルド・テストして、アーカイブと
-   `SHA256SUMS.txt`（公開リポジトリなら provenance も）を付けた
+   `SHA256SUMS.txt`、Homebrew の formula と Scoop の manifest（公開中なら
+   provenance も）を付けた
    **下書き** リリースを作ります。
 4. Releases ページで下書きを確認し、説明を整えて公開します。
+5. Homebrew の formula と Scoop の manifest を更新します。下書きにはこの
+   バージョン用の `wfiler.rb` と `wfiler.json` が付いています。リリースを
+   公開したら、それを `main` へのプルリクエストにします。
+   ```sh
+   gh release download v0.2.0 -p wfiler.rb -D Formula --clobber
+   gh release download v0.2.0 -p wfiler.json -D bucket --clobber
+   ```
+   マージされるまで、`brew upgrade` と `scoop update` は前のバージョンの
+   ままです。
 
 リリースを作らずにビルドだけ試すときは、ワークフローを手動で実行します
 （Actions > Release > Run workflow）。アーカイブはワークフローの成果物として
@@ -869,6 +932,10 @@ Dependabot がそれらと crate の更新 PR を作ります。
 
 ビルドが失敗したら `main` で直し、タグ（`git push --delete origin v0.2.0`、
 `git tag -d v0.2.0`）と下書きを消してから付け直します。
+
+## セキュリティ
+
+脆弱性の報告は [SECURITY.md](SECURITY.md#セキュリティポリシー) を参照してください。
 
 ## ライセンス
 
