@@ -17,6 +17,30 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 
 ## Install
 
+### Ubuntu and Debian (.deb)
+
+Download the `.deb` for your machine from the
+[Releases](https://github.com/tkaw/wfiler/releases) page
+(`wfiler_VERSION_amd64.deb` for x86-64, `wfiler_VERSION_arm64.deb` for
+ARM64), check it against `SHA256SUMS.txt` (see [Download](#download)), then
+install it with apt:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS.txt
+sudo apt install ./wfiler_VERSION_amd64.deb
+```
+
+Keep the `./`: without it apt looks for a package named so in its
+repositories instead of the file. This puts `wfiler` in `/usr/bin`, and the
+README, license and example configs in `/usr/share/doc/wfiler/`. It works
+on Ubuntu 22.04 and newer, Debian 11 and newer, and their derivatives,
+because the program inside is the same static build as the Linux archive and
+needs no other packages.
+
+wfiler is not in Ubuntu's or Debian's own repositories, so `apt upgrade`
+does not update it. To update, install the `.deb` of the new release the same
+way. To remove it, run `sudo apt remove wfiler`.
+
 ### Homebrew (macOS, Linux)
 
 ```sh
@@ -31,7 +55,9 @@ scoop bucket add wfiler https://github.com/tkaw/wfiler
 scoop install wfiler/wfiler
 ```
 
-Both work from the first published release. They fetch the same archives
+Both work from the first published release. Homebrew also runs on Linux,
+for those who already use it there; on Ubuntu and Debian the `.deb` above
+needs nothing extra. They fetch the same archives
 as the Releases page and check them against the SHA-256 recorded in this
 repository (`Formula/wfiler.rb`, `bucket/wfiler.json`). They download with
 their own tools rather than a browser, so the warnings described under
@@ -59,9 +85,9 @@ Without it the build stops with an error such as ``linker `link.exe` not found``
 - **Linux**: install a C compiler, for example
   `sudo apt install build-essential` on Ubuntu.
 
-To skip building, use [Scoop](#scoop-windows) or
-[Homebrew](#homebrew-macos-linux), or a prebuilt binary from
-[Download](#download).
+To skip building, use the [.deb](#ubuntu-and-debian-deb),
+[Scoop](#scoop-windows) or [Homebrew](#homebrew-macos-linux), or a prebuilt
+binary from [Download](#download).
 
 ### Download
 
@@ -78,12 +104,14 @@ license and an example config.
 | Windows, ARM64 | `wfiler-VERSION-aarch64-pc-windows-msvc.zip` |
 | macOS, Apple silicon | `wfiler-VERSION-aarch64-apple-darwin.tar.gz` |
 | macOS, Intel | `wfiler-VERSION-x86_64-apple-darwin.tar.gz` |
+| Ubuntu, Debian, x86-64 | `wfiler_VERSION_amd64.deb` (see [above](#ubuntu-and-debian-deb)) |
+| Ubuntu, Debian, ARM64 | `wfiler_VERSION_arm64.deb` |
 
 The Linux builds are static, so they run on old and new distributions alike
 (Ubuntu 22.04, 24.04, ...). The Windows builds need no Visual C++ runtime.
 
 Check the download before you run it. `SHA256SUMS.txt` on the same page
-lists the checksum of every archive:
+lists the checksum of every archive and `.deb`:
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS.txt        # Linux
@@ -1018,7 +1046,8 @@ Dependabot opens pull requests to update them and the crates.
    ```
 3. The Release workflow checks that the tag matches the version, runs
    cargo-deny, builds and tests all six targets from a clean state (no
-   build cache), and creates a **draft** release with the archives and
+   build cache), installs the x86-64 `.deb` on Ubuntu 22.04 as a check,
+   and creates a **draft** release with the archives, the `.deb` packages,
    `SHA256SUMS.txt`, the Homebrew formula and Scoop manifest (plus
    provenance while the repository is public).
 4. Review the draft on the Releases page, edit the notes and publish it.

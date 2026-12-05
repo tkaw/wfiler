@@ -1,8 +1,9 @@
 name: Release
 
 # Pushing a tag such as v0.2.0 builds wfiler for every supported platform and
-# creates a *draft* GitHub release with the archives, SHA256SUMS.txt and the
-# Homebrew formula and Scoop manifest for the release.
+# creates a *draft* GitHub release with the archives, the .deb packages for
+# Linux, SHA256SUMS.txt and the Homebrew formula and Scoop manifest for the
+# release.
 # Nothing is public until a maintainer reviews the draft and publishes it.
 #
 # A pull request that changes this file, or a manual run (Actions > Release >
@@ -120,10 +121,43 @@ jobs:
             tar -czf "$name.tar.gz" "$name"
             echo "file=dist/$name.tar.gz" >> "$GITHUB_OUTPUT"
           fi
+      # A .deb for Ubuntu and Debian (`sudo apt install ./wfiler_*.deb`),
+      # made from the same static binary as the Linux archive.
+      - name: Debian package
+        if: contains(matrix.target, 'linux')
+        run: |
+          case "${{ matrix.target }}" in x86_64-*) arch=amd64 ;; aarch64-*) arch=arm64 ;; esac
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            # v0.2.0-rc.1 becomes 0.2.0~rc.1, which sorts before 0.2.0.
+            version="${GITHUB_REF_NAME#v}"; version="${version/-/\~}"
+          else
+            version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)~dev+${GITHUB_SHA::8}"
+          fi
+          deb=$(.github/scripts/package-deb.sh "$version" "$arch" \
+            "target/${{ matrix.target }}/release/wfiler" dist)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          echo "deb=$deb" >> "$GITHUB_ENV"
+      # Install the package on the oldest supported Ubuntu, run it and remove
+      # it again. The release files are mounted read-only.
+      - name: Install the .deb on Ubuntu 22.04
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" -e deb="/$deb" ubuntu:22.04 sh -euxc '
+            apt-get update -qq
+            apt-get install -y "$deb"
+            wfiler --version
+            test -f /usr/share/doc/wfiler/copyright
+            apt-get remove -y wfiler
+            test ! -e /usr/bin/wfiler
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.target }}
-          path: ${{ steps.package.outputs.file }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/*.deb
           if-no-files-found: error
 
   release:
