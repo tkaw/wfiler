@@ -1,5 +1,7 @@
 # wfiler
 
+**English** | [日本語](README.ja.md)
+
 Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows and Ubuntu.
 
 > Status: early development. Browsing, copy / move / delete (to the trash) /
@@ -9,7 +11,9 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > quickly, and each pane can be sorted by name, extension, size or time.
 > The list shows each file's size and modification time. Recent
 > directories and bookmarks take you back to folders quickly.
-> Messages, dialogs and the help screen are in English or Japanese.
+> Control and invisible characters in file names are shown safely, and
+> opening a program asks first. Messages, dialogs and the help screen are
+> in English or Japanese.
 
 ## Build and run
 
@@ -59,18 +63,33 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `?`, `F1` | Show the key list |
 | `q` | Quit |
 
-A `vim` preset (hjkl movement) is also built in; it also has `Ctrl+o` for
-back, and uses `H` for the recent directories. Bookmarks use the same keys
-(`b`, `B`, `1`-`9`) in both presets. In the `vim` preset `=` shows the
-active pane's directory in the other pane; `O` and `w` are the same as in
-the FD preset.
+A `vim` preset is also built in (`preset = "vim"` in the config file). It
+differs from the FD preset in these keys; everything else is the same
+(`Enter`, `e`, `Tab`, `b` / `B` / `1`-`9`, `/` / `n` / `N`, `f`, `s`, `r`,
+`O`, `w`, `?`, `q`, ...):
+
+| Key | Action |
+| --- | --- |
+| `k` / `j` | Move cursor (`Up` / `Down` also work) |
+| `Ctrl+b` / `Ctrl+f` | Page up / down |
+| `g` / `G` | Jump to top / bottom |
+| `l`, `Right` | Enter directory |
+| `h`, `Left`, `Backspace` | Parent directory |
+| `Ctrl+o` | Back (`Alt+Left`, `[` and `Alt+Right`, `]` also work) |
+| `H` | Recent directories |
+| `=` | Open the active pane's directory in the other pane |
+| `v`, `Space` / `V` | Mark / mark all |
+| `z` | Show / hide hidden files |
+| `y` / `p` | Copy / move to the other pane |
+| `D`, `Delete` / `X`, `Shift+Delete` | Delete to the trash / delete permanently |
+| `K` | Make directory |
+
+The vim preset has no `F5` (refresh is `Ctrl+r`).
 
 Each pane remembers the directories it has visited, like a web browser:
 back returns to the previous directory with the cursor on the entry it was
 on, and forward undoes it. `[` and `]` are there for terminals that keep
 `Alt+Left` / `Alt+Right` for themselves.
-ペインごとにフォルダの移動履歴を持ち、ブラウザのように戻る / 進むができます
-（戻るとカーソルも元の項目に戻ります）。
 
 ### Lining up and swapping the panes
 
@@ -84,12 +103,6 @@ was, and the directory is added to the recent directories.
 cursor, marks, sort, filter and back / forward history. The focus moves with
 the pane it was on, so the files you were working on stay active and copy /
 move still go to the other pane.
-
-`o` で反対側のペインを今のペインと同じフォルダに、`O` で今のペインを反対側と
-同じフォルダに移動します（カーソルは元のペインと同じ項目に置かれます）。移動は
-戻る / 進むの履歴と最近使ったフォルダに記録されます。`w` は左右のペインを、
-フォルダ・カーソル・マーク・並べ替え・絞り込み・履歴ごと入れ替えます。
-カーソルのあるペインは入れ替え後もアクティブのままです。
 
 ### Recent directories
 
@@ -122,18 +135,6 @@ save = true     # false: keep the list for this session only
 
 With `save = false` (or `max = 0`) nothing is written, and a list saved by
 an earlier run is deleted when wfiler starts.
-
-`h` で最近使ったフォルダの一覧（新しい順）を開き、選んで `Enter`
-（ダブルクリック）でアクティブなペインをそのフォルダへ移動します。
-文字を入力すると検索と同じ規則（パスの一部やワイルドカード、全角半角・
-ひらがなカタカナの同一視）で絞り込めます。見つからなくなったフォルダは
-`（見つかりません）` と薄く表示し、`Delete` で一覧から削除、`Shift+Delete`
-で確認のうえ一覧をすべて消去（保存ファイルも削除）します。一覧は起動を
-またいで保存されます（Linux: `~/.local/share/wfiler/recent.txt`、所有者
-のみ読み書き可。Windows: `%LOCALAPPDATA%\wfiler\recent.txt`）。
-保存したくない場合は設定の `[recent]` で `save = false`（このセッション
-の間だけ保持し、以前の保存ファイルは起動時に削除）、件数は `max` で
-変更できます（`0` で無効）。
 
 ### Bookmarks
 
@@ -181,22 +182,6 @@ another wfiler window), before showing the list and before each change, so
 your edit is not overwritten. If the file has a mistake, wfiler shows it in
 the status bar and does not save bookmarks until the file is fixed.
 Comments in the file are not kept when wfiler rewrites it.
-
-`B` で現在のフォルダをブックマークに追加します（名前は任意。空欄ならパスを
-表示）。`b` で一覧を開き、選んで `Enter` で移動します。先頭 9 件には番号が
-付き、通常画面で数字キー `1`〜`9` を押すと一覧を開かずにすぐ移動できます。
-一覧では文字入力で名前・パスから絞り込み、`Insert` で現在のフォルダを追加、
-`F2` で名前変更、`Ctrl+↑` / `Ctrl+↓`（または `Alt+↑` / `Alt+↓`）で並べ替え
-（番号が変わります）、`Delete` で一覧から削除（フォルダ自体は消えません）。
-見つからないフォルダは最近使ったフォルダと同じく `（見つかりません）` と
-薄く表示し、一覧には残します。
-保存先は設定ファイルと同じフォルダの `bookmarks.toml`（Linux:
-`~/.config/wfiler/bookmarks.toml`、所有者のみ読み書き可。Windows:
-`%APPDATA%\wfiler\bookmarks.toml`）。wfiler が変更のたびに書き直すため、
-コメントや書式を壊さないよう `config.toml` とは別ファイルにしています。
-手で編集でき（上の例を参照。`~` はホームフォルダ）、ファイルの順が一覧の順
-です。手で直した内容は次に一覧を開くときや変更するときに読み直すので上書き
-されません。書式に誤りがあるとステータスバーに表示し、直すまで保存しません。
 
 ### Help screen
 
@@ -272,11 +257,6 @@ Choose the columns and their order in the config file:
 [view]
 columns = ["size", "time"]   # default; ["time"], ["time", "size"] or [] also work
 ```
-
-一覧には名前の右にサイズと更新日時が出ます。今年の日時は「月/日 時:分」、
-それより前は「年/月/日」です。全角の名前でも列はそろいます。画面が狭いときは
-右側の列（既定では日時、次にサイズ）から省いて名前を優先します。表示する列と
-順番は設定ファイルの `[view] columns` で選べます。
 
 ### Sorting
 
@@ -401,18 +381,6 @@ unchanged leaves the file alone, even when it is not valid text). Ordinary
 text is untouched, including Japanese and other wide characters, emoji
 sequences (👨‍👩‍👧, keycaps, flags) and a kanji with its variation selector.
 
-ファイル名には、端末が「表示せずに実行してしまう」文字を仕込めます（画面を
-消す・ウィンドウのタイトルを変える・偽の文字を出すエスケープシーケンス、C1
-制御文字、`fdp.exe` を `exe.pdf` に見せる文字方向の制御文字、ゼロ幅文字や
-ソフトウェアだけが読めるタグ文字などの見えない文字）。wfiler はこれらを端末に
-そのまま出さず、名前やパスを表示するすべての場所（一覧、ペインの枠、
-ダイアログ、名前変更の入力欄、進捗、メッセージ、最近使ったフォルダ・
-ブックマークの一覧）で、上の表のように目に見える表記に置き換えます。
-該当する名前には一覧で赤い `!` が付き、開くときは確認が出ます。変わるのは
-表示だけで、操作には常に実際の名前を使います（名前変更の欄の初期値も実際の
-名前で、変更せずに確定しても何も起きません）。日本語などの全角文字、絵文字、
-異体字セレクタ付きの漢字は通常どおり表示されます。
-
 ### Background operations
 
 Copy, move and delete run in the background. While they run, a progress
@@ -452,23 +420,12 @@ The mouse's back / forward (side) buttons cannot be used for the history
 yet: the terminal library wfiler uses (crossterm 0.29) does not report
 them, and Windows Terminal does not pass them to programs. Use the keys
 above instead.
-マウスの戻る / 進むボタン（サイドボタン）は、使用している端末ライブラリ
-crossterm がまだ対応しておらず（Windows Terminal も送ってこない）、今は
-使えません。キーの `Alt+←` / `Alt+→`（または `[` / `]`）を使ってください。
 
 While wfiler takes the mouse, the terminal no longer selects text with a
 plain drag. Hold `Shift` while dragging to select text (Windows Terminal,
 GNOME Terminal, Konsole, xterm and most others; iTerm2 uses `Option`). To
 leave the mouse to the terminal altogether, set `mouse = false` in the config
 file.
-
-キーボード操作が基本ですが、マウスも使えます。クリックでペインと項目を選択、
-ダブルクリックで `Enter` と同じ動作（フォルダに入る、`..` で上の階層へ、
-ファイルはキー操作と同じ安全確認を経て関連付けアプリで開く）、右クリックで
-マーク、ホイールでポインタの下のペインを移動、ダイアログは答えをクリックして
-選べます（それ以外の場所のクリックは無視）。マウスを使っている間は、端末で
-文字列を選択するときに `Shift` を押しながらドラッグしてください。
-設定ファイルで `mouse = false` にすると、マウスは端末に任せます（従来どおり）。
 
 ### Language
 
@@ -483,12 +440,6 @@ config file:
 ```toml
 language = "ja"      # en | ja | auto (default)
 ```
-
-画面上の説明（ヘルプ、確認ダイアログ、ステータス表示、並べ替えメニュー、
-進捗表示）は英語と日本語を切り替えられます。キー名や `Name ↑` のような短い
-ラベルは英語のままです。既定では OS の言語に従います（Linux は `LANG` などの
-環境変数、Windows は表示言語）。設定ファイルで `language = "ja"` または
-`"en"` を指定すると固定できます。
 
 ## Configuration
 

@@ -12,7 +12,6 @@ preset = "fd"
 # sort menu, progress): "en", "ja", or "auto" (default) to follow the OS
 # (LANGUAGE / LC_ALL / LC_MESSAGES / LANG on Linux, the display language on
 # Windows). Key names and short labels stay in English.
-# 画面の説明の言語。"ja" で日本語、"en" で英語、"auto"（既定）は OS に従う。
 # language = "auto"
 
 # Show dotfiles (and, on Windows, files with the hidden attribute).
@@ -34,9 +33,6 @@ delete_to_trash = true
 # safety questions), right-click to mark, wheel to move, click dialog answers.
 # While on, select text in the terminal with Shift+drag. Set to false to leave
 # the mouse to the terminal (plain-drag selection, wheel as the terminal does).
-# マウス操作（クリックで選択、ダブルクリックで開く、右クリックでマーク、
-# ホイールで移動）。オンの間、端末の文字列選択は Shift+ドラッグで行います。
-# false にするとマウスは端末に任せます。
 mouse = true
 
 # Recently used directories ("recent_dirs": h in the fd preset, H in vim).
@@ -44,10 +40,8 @@ mouse = true
 # to recent.txt in the data folder: ~/.local/share/wfiler/ (or
 # $XDG_DATA_HOME/wfiler/) on Linux, %LOCALAPPDATA%\wfiler\ on Windows.
 # In the list, Delete removes one entry and Shift+Delete clears it all
-# (also deleting the file).
-# 最近使ったフォルダ（h）。保存先は上記のデータフォルダの recent.txt。
-# save = false でこのセッションの間だけ保持し、ディスクには書きません
-# （以前の保存ファイルも起動時に削除）。max = 0 で機能ごと無効。
+# (also deleting the file). With save = false (or max = 0) nothing is
+# written, and a list saved by an earlier run is deleted at startup.
 [recent]
 # max = 50       # how many to keep, 0 to 1000; 0 turns the list off
 # save = true    # false: keep it for this session only, nothing on disk
@@ -59,8 +53,6 @@ mouse = true
 #   [[bookmark]]
 #   name = "Projects"      # optional
 #   path = "~/src"         # absolute, or starting with ~ (home)
-# ブックマーク（b: 一覧、B: 追加、1〜9: その番号へ移動）は、このファイルと
-# 同じフォルダの bookmarks.toml に保存されます（手で編集可）。
 
 # Per-action overrides. Listing an action replaces all of its preset keys.
 # A single string or a list of strings is accepted; [] unbinds the action.
@@ -77,9 +69,9 @@ mouse = true
 # bookmarks = ["b"]         # list of bookmarks
 # add_bookmark = ["B"]      # bookmark the current directory
 # bookmark_1 = ["1"]        # go to bookmark 1 (bookmark_1 .. bookmark_9)
-# sync_other_pane = ["o"]       # other pane shows this directory / 反対側を同じフォルダに
-# sync_from_other_pane = ["O"]  # go to the other pane's directory / 反対側と同じフォルダへ
-# swap_panes = ["w"]            # swap left and right panes / 左右を入れ替え
+# sync_other_pane = ["o"]       # other pane shows this directory
+# sync_from_other_pane = ["O"]  # go to the other pane's directory
+# swap_panes = ["w"]            # swap left and right panes
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]
@@ -109,7 +101,6 @@ mouse = true
 # (modification time, local: "12/04 21:25" this year, "2020/06/15" before).
 # When a pane is too narrow, the columns listed last are hidden first so the
 # name keeps its room. [] shows names only.
-# 名前の右に出す列と順番。狭いときは後ろの列から省きます。
 # columns = ["size", "time"]
 
 # Checks before "open" hands a file to its default app. When one matches,
