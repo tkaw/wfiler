@@ -790,17 +790,16 @@ mod tests {
         std::os::unix::fs::symlink(target, link).unwrap();
         #[cfg(windows)]
         {
-            let ok = std::process::Command::new("cmd")
+            // mklink takes "/" as a switch: pass paths with "\\" only.
+            let out = std::process::Command::new("cmd")
                 .arg("/C")
                 .arg("mklink")
                 .arg("/J")
                 .arg(link)
                 .arg(target)
                 .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "mklink /J failed");
+                .unwrap();
+            assert!(out.status.success(), "mklink /J failed: {out:?}");
         }
     }
 
@@ -842,7 +841,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let out = outside(tmp.path());
         let v = victim(tmp.path());
-        dir_link(&out, &v.join("sub/link"));
+        dir_link(&out, &v.join("sub").join("link"));
         assert_eq!(count_links(std::slice::from_ref(&v), 100), (1, true));
         assert_eq!(count_links(std::slice::from_ref(&v), 2), (0, false));
         remove_permanently(&v).unwrap();
@@ -868,7 +867,7 @@ mod tests {
         let v = victim(tmp.path());
         dir_link(&out, &v.join("out"));
         // A link back to its own parent would loop forever if followed.
-        dir_link(&v, &v.join("sub/loop"));
+        dir_link(&v, &v.join("sub").join("loop"));
         let dst = tmp.path().join("copy");
         let mut c = Counter::default();
         copy_with(&v, &dst, false, &mut c).unwrap();
