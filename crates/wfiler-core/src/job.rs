@@ -131,6 +131,8 @@ pub(crate) struct Summary {
     pub skipped: usize,
     /// Links left out of a copy because links may not be created here.
     pub links_skipped: usize,
+    /// Copies that lost the mark saying the original was downloaded.
+    pub origins_lost: usize,
     pub errors: Vec<String>,
     pub cancelled: bool,
     /// The worker thread went away without reporting.
@@ -195,8 +197,17 @@ impl Summary {
                 "。リンク {k} 個はコピーしませんでした（Windows でリンクを作るには開発者モードか管理者権限が必要です）"
             ));
         }
+        if self.origins_lost > 0 {
+            let k = self.origins_lost;
+            msg.push_str(&tr!(
+                lang,
+                "; {k} copy(ies) lost the \"downloaded from the internet\" mark (the destination drive cannot store it), so opening them gives no download warning",
+                "。{k} 個のコピーは「インターネットから入手」の印を失いました（コピー先のドライブが保存できません）。開くときの警告が出なくなります"
+            ));
+        }
+        let warn = self.links_skipped > 0 || self.origins_lost > 0;
         let Some(first) = self.errors.first() else {
-            return (msg, self.links_skipped > 0);
+            return (msg, warn);
         };
         let more = match self.errors.len() {
             1 => String::new(),
@@ -270,6 +281,7 @@ impl Job {
                 progress: progress.clone(),
                 cancel: cancel.clone(),
                 links_skipped: 0,
+                origins_lost: 0,
             },
             events: event_tx,
             answers: answer_rx,
@@ -361,6 +373,7 @@ struct Mon {
     progress: Shared,
     cancel: Arc<AtomicBool>,
     links_skipped: usize,
+    origins_lost: usize,
 }
 
 impl Monitor for Mon {
@@ -378,6 +391,10 @@ impl Monitor for Mon {
 
     fn link_skipped(&mut self, _path: &Path) {
         self.links_skipped += 1;
+    }
+
+    fn origin_lost(&mut self, _path: &Path) {
+        self.origins_lost += 1;
     }
 
     fn cancelled(&self) -> bool {
@@ -477,6 +494,7 @@ impl Worker {
             g.bytes_done = base.1;
         }
         s.links_skipped = self.mon.links_skipped;
+        s.origins_lost = self.mon.origins_lost;
         s
     }
 
@@ -585,5 +603,23 @@ mod tests {
         }
         .message(JobKind::Copy, None, Lang::En);
         assert!(!warn);
+    }
+
+    #[test]
+    fn lost_download_marks_are_reported() {
+        let s = Summary {
+            total: 3,
+            done: 3,
+            origins_lost: 2,
+            ..Summary::default()
+        };
+        let (msg, warn) = s.message(JobKind::Copy, None, Lang::En);
+        assert!(warn);
+        assert!(msg.contains("2 copy(ies) lost"), "{msg}");
+        let (msg, _) = s.message(JobKind::Move, None, Lang::Ja);
+        assert!(
+            msg.contains("2 個のコピーは「インターネットから入手」の印"),
+            "{msg}"
+        );
     }
 }
