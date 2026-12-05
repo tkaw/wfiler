@@ -23,6 +23,7 @@ toml = "1"
 unicode-width = "0.2"
 trash = "5"
 unicode-normalization = "0.1"
+encoding_rs = "0.8"
 
 [profile.release]
 lto = true

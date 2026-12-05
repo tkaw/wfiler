@@ -60,6 +60,9 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
 | `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
 | `Esc` | Cancel the running copy / move / delete (asks first), or clear the filter |
+| `v`, `F3` | Preview the file under the cursor in the other pane, pointing out hidden text (on / off) |
+| `J`, `Shift+Down` / `K`, `Shift+Up` | Scroll the preview a line (`Shift+PageDown` / `Shift+PageUp`: a page) |
+| `}` / `{` | Jump to the next / previous finding in the preview |
 | `?`, `F1` | Show the key list |
 | `q` | Quit |
 
@@ -83,6 +86,8 @@ differs from the FD preset in these keys; everything else is the same
 | `y` / `p` | Copy / move to the other pane |
 | `D`, `Delete` / `X`, `Shift+Delete` | Delete to the trash / delete permanently |
 | `K` | Make directory |
+| `P`, `F3` | Preview on / off |
+| `Ctrl+e` / `Ctrl+y`, `Ctrl+d` / `Ctrl+u` | Scroll the preview a line / a page (`Shift+` arrows and page keys also work) |
 
 The vim preset has no `F5` (refresh is `Ctrl+r`).
 
@@ -404,6 +409,66 @@ with `[open] autorun_ignore = ["direnv", "shell_startup"]` (the kinds are
 `vscode_tasks`, `vscode_settings`, `devcontainer`, `direnv`, `git_hook`,
 `git_config`, `desktop_launcher`, `shell_startup`).
 
+### Preview and hidden instructions for AI
+
+`v` (or `F3`) shows the start of the file under the cursor, as text, in the
+other pane, and follows the cursor until pressed again. Scroll it with `J` /
+`K` (or `Shift+Down` / `Shift+Up`, `Shift+PageDown` / `Shift+PageUp`, or
+the mouse wheel over it) while the cursor stays in the list.
+
+- At most the first 256 KiB are read (`[preview] max_kib`), in the
+  background. Like the other checks, the preview never reads a FIFO or a
+  device, nor an online-only OneDrive file (which would download it).
+- UTF-8 and UTF-16 (with or without a byte order mark), Shift_JIS, EUC-JP
+  and ISO-2022-JP are recognized; the encoding is shown at the bottom.
+  Binary files are not shown; if one is a program, the preview says what
+  kind.
+- Escape sequences and other controls are shown as `␛` and other symbols,
+  invisible characters as `<U+200B>`, a sentence written in invisible tag
+  characters as `<TAG:the sentence>`, and a run of variation selectors as
+  `<VS×12>`. Nothing in the file reaches the terminal as is.
+
+An AI assistant that reads a file may follow instructions its human never
+saw. The preview points out such text, highlights it (invisible characters
+in red, the rest in yellow), shows how many were found of each kind, and
+explains the current one above the text. `}` / `{` jump from one finding
+to the next.
+
+| Kind (`check_ignore` name) | What is pointed out |
+|---|---|
+| Invisible characters (`invisible`) | Zero-width spaces, joiners and other invisible characters where no script needs them |
+| Direction (`bidi`) | Characters that change the reading direction, so text reads differently than it is stored |
+| Tag text (`tags`) | Unicode tag characters: an invisible sentence, which is shown decoded |
+| Selectors (`variation_selectors`) | Several variation selectors in a row, which can carry hidden data (decoded when it is text) |
+| Comment (`comment`) | A Markdown comment (`<!-- ... -->`, `[//]: # (...)`) with a sentence in it, which disappears when the file is displayed |
+| Hidden HTML (`hidden_html`) | `display:none`, `visibility:hidden`, `font-size:0` or `opacity:0` in Markdown |
+| Phrase (`phrase`) | Wording typical of injected instructions, in English and Japanese ("ignore all previous instructions", "do not tell the user", "if you are an AI", and their Japanese equivalents), and chat-template markers such as `<\|im_start\|>` in prose |
+| Base64 (`base64`) | Base64 of 40 characters or more that decodes to readable text (the text is shown) |
+
+To keep false alarms rare, real emoji sequences, flags and kanji variants,
+direction marks in right-to-left text, short comments and tool directives
+(`<!-- prettier-ignore -->`), and Base64 of binary data (images, hashes)
+are not reported. A finding only explains; it never blocks anything.
+Everything is judged on this computer from the text alone.
+
+Files that AI coding assistants read and obey get a magenta `@` in the
+list, and the status bar says why: instructions (`CLAUDE.md`, `AGENTS.md`,
+`GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`,
+`.github/copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`,
+`SKILL.md`), settings that can start programs (`.mcp.json`,
+`.vscode/mcp.json`, `.claude/settings.json`), and tool folders (`.claude`,
+`.cursor`, `.windsurf`, `.gemini`, ...). While hidden files are not shown,
+hidden ones are named at the bottom of the pane (`@ AI: .claude`). This is
+by name only; preview them to check what they say.
+
+```toml
+[preview]
+max_kib = 256                 # 1 to 16384
+check_text = true             # false: no findings
+check_ignore = ["comment"]    # kinds not to point out (names above)
+mark_ai_files = true          # false: no @ marks
+```
+
 ### Safe display of file names
 
 A file name may contain characters that a terminal obeys instead of
@@ -569,8 +634,10 @@ crates/
                  messages in English and Japanese (lang.rs), double-click
                  detection (mouse.rs), safe display of names (sanitize.rs),
                  disguised-program check from the first bytes (content.rs),
-                 files that run when a folder is opened (autorun.rs) and
-                 the background thread for both checks (scan.rs)
+                 files that run when a folder is opened (autorun.rs),
+                 the background thread for both checks (scan.rs), the
+                 text preview (preview.rs), hidden text aimed at AI
+                 (textcheck.rs) and files AI assistants obey (aifiles.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
@@ -583,7 +650,9 @@ double click is `Filer::click` followed by `Action::Open`. While a
 directory list is open (`Filer::picker`), move and type in it with
 `Filer::picker_mut` and act with `Filer::picker_command`; the front end
 decides where the recent list and the bookmarks are saved
-(`RecentDirs::load`, `Bookmarks::load`).
+(`RecentDirs::load`, `Bookmarks::load`). The preview's state is
+`Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
+escaped pieces that say which finding they belong to.
 
 ## License
 

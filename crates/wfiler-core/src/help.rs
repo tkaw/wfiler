@@ -78,6 +78,18 @@ const GROUPS: &[(Text, &[Action])] = &[
         &[Action::Open, Action::Edit],
     ),
     (
+        Text::new("Preview", "プレビュー"),
+        &[
+            Action::TogglePreview,
+            Action::PreviewDown,
+            Action::PreviewUp,
+            Action::PreviewPageDown,
+            Action::PreviewPageUp,
+            Action::PreviewNextFinding,
+            Action::PreviewPrevFinding,
+        ],
+    ),
+    (
         Text::new("Search and filter", "検索・絞り込み"),
         &[
             Action::Search,

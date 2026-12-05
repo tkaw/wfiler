@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::action::Action;
+use crate::aifiles::{self, AiFile};
 use crate::autorun::Finding;
 use crate::bookmark::Bookmarks;
 use crate::columns::Column;
@@ -16,6 +17,7 @@ use crate::launch;
 use crate::ops;
 use crate::pane::Pane;
 use crate::picker::{Picker, PickerCommand, PickerKind};
+use crate::preview::{PreviewPanel, PreviewSettings};
 use crate::recent::RecentDirs;
 use crate::safety::{self, OpenPolicy};
 use crate::scan::{Checks, Scanner};
@@ -143,6 +145,11 @@ pub struct Filer {
     /// Bookmarked directories (kept in memory until
     /// [`Filer::set_bookmarks`]).
     bookmarks: Bookmarks,
+    /// The text preview of the entry under the cursor.
+    preview: PreviewPanel,
+    /// Whether files that AI assistants obey (`CLAUDE.md`, ...) are
+    /// marked in the list.
+    mark_ai_files: bool,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -168,7 +175,7 @@ impl Filer {
             job: None,
             ask: None,
             open_policy: OpenPolicy::default(),
-            scanner: Scanner::new(checks(&OpenPolicy::default())),
+            scanner: Scanner::new(checks(&OpenPolicy::default(), true)),
             scanned: [None, None],
             opener: launch::open_with_default_app,
             prompt: None,
@@ -180,6 +187,8 @@ impl Filer {
             recent_error_shown: false,
             picker: None,
             bookmarks: Bookmarks::in_memory(),
+            preview: PreviewPanel::default(),
+            mark_ai_files: true,
         })
     }
 
@@ -632,9 +641,56 @@ impl Filer {
 
     /// What to ask about before opening a file with its app.
     pub fn set_open_policy(&mut self, policy: OpenPolicy) {
-        self.scanner.set_checks(checks(&policy));
+        self.scanner.set_checks(checks(&policy, self.mark_ai_files));
         self.scanned = [None, None];
         self.open_policy = policy;
+    }
+
+    /// How much the preview reads and which hidden-text checks it runs.
+    pub fn set_preview_settings(&mut self, settings: PreviewSettings) {
+        self.preview.set_settings(settings);
+    }
+
+    /// Whether files that AI assistants read and obey (`CLAUDE.md`,
+    /// `.cursorrules`, MCP settings, ...) are marked (on by default).
+    pub fn set_mark_ai_files(&mut self, on: bool) {
+        self.mark_ai_files = on;
+        self.scanner
+            .set_checks(checks(&self.open_policy, self.mark_ai_files));
+        self.scanned = [None, None];
+    }
+
+    /// The preview pane's state: whether it is on, what it shows, where it
+    /// is scrolled to. It shows the entry under the active pane's cursor,
+    /// in the other pane.
+    pub fn preview(&self) -> &PreviewPanel {
+        &self.preview
+    }
+
+    /// Scroll the preview by `delta` lines (the mouse wheel).
+    pub fn scroll_preview(&mut self, delta: isize) {
+        self.preview.scroll(delta);
+    }
+
+    /// Wait until the preview has read its file. For tests.
+    pub fn wait_for_preview(&mut self) {
+        self.tick();
+        self.preview.wait();
+    }
+
+    /// What `entry` is for AI assistants (instructions they obey, settings
+    /// that start programs), when such files are marked.
+    pub fn ai_file(&self, entry: &Entry) -> Option<AiFile> {
+        if !self.mark_ai_files || entry.kind == EntryKind::Parent {
+            return None;
+        }
+        aifiles::classify(&entry.path, entry.is_dir_like())
+    }
+
+    /// Hidden AI assistant files of the pane's directory (`.claude`,
+    /// `.cursorrules`), while hidden files are not shown.
+    pub fn hidden_ai_files(&self, side: Side) -> &[String] {
+        self.scanner.hidden_ai(side.index())
     }
 
     /// What `entry` really is when its name hides a program, a script or
@@ -669,14 +725,16 @@ impl Filer {
         if let Some(d) = self.content_warning(entry) {
             return Some(d.reason(self.lang));
         }
-        entry.name_is_suspicious().then(|| {
-            self.lang
+        if entry.name_is_suspicious() {
+            return Some(self.lang
                 .pick(
                     "The name contains control or invisible characters (shown as <U+...>, <x..> or symbols like ␛).",
                     "名前に制御文字や見えない文字が含まれています（<U+...>・<x..>・␛ などで表示しています）。",
                 )
-                .to_string()
-        })
+                .to_string());
+        }
+        self.ai_file(entry)
+            .map(|k| k.reason(&entry.display_name(), self.lang))
     }
 
     /// Whether the content check is still reading files on screen, so a
@@ -790,6 +848,9 @@ impl Filer {
         let [left, right] = &self.panes;
         self.scanner
             .request(left.visible().iter().chain(right.visible()));
+        self.preview.poll();
+        let current = self.active_pane().current().cloned();
+        self.preview.follow(current.as_ref());
         // A refresh after the job may have moved a pane whose directory
         // was removed.
         self.track_dirs();
@@ -1119,6 +1180,22 @@ impl Filer {
         let result: io::Result<()> = match action {
             Action::Quit => return Outcome::Quit,
             Action::Help => return Outcome::ShowHelp,
+            Action::TogglePreview => {
+                let on = !self.preview.is_on();
+                self.preview.set_on(on);
+                let current = self.active_pane().current().cloned();
+                self.preview.follow(current.as_ref());
+                Ok(())
+            }
+            Action::PreviewDown
+            | Action::PreviewUp
+            | Action::PreviewPageDown
+            | Action::PreviewPageUp
+            | Action::PreviewNextFinding
+            | Action::PreviewPrevFinding => {
+                self.preview_action(action, page);
+                Ok(())
+            }
             Action::CursorUp => {
                 pane.move_cursor(-1);
                 Ok(())
@@ -1288,6 +1365,29 @@ impl Filer {
             self.set_status(format!("{action}: {e}"));
         }
         Outcome::Continue
+    }
+
+    fn preview_action(&mut self, action: Action, page: isize) {
+        let lang = self.lang;
+        if !self.preview.is_on() {
+            self.info(lang.pick("The preview is off", "プレビューは表示されていません"));
+            return;
+        }
+        match action {
+            Action::PreviewDown => self.preview.scroll(1),
+            Action::PreviewUp => self.preview.scroll(-1),
+            Action::PreviewPageDown => self.preview.scroll(page),
+            Action::PreviewPageUp => self.preview.scroll(-page),
+            _ => {
+                let forward = action == Action::PreviewNextFinding;
+                if !self.preview.select_hit(forward) {
+                    self.info(lang.pick(
+                        "Nothing was found in this preview",
+                        "このプレビューに検出箇所はありません",
+                    ));
+                }
+            }
+        }
     }
 
     /// Answer the open dialog. For an input dialog, [`Choice::Yes`] submits
@@ -1717,10 +1817,11 @@ fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path, lang: Lang) -> Dialo
 }
 
 /// The background checks `policy` asks for.
-fn checks(policy: &OpenPolicy) -> Checks {
+fn checks(policy: &OpenPolicy, ai_files: bool) -> Checks {
     Checks {
         content: policy.check_content,
         autorun: policy.autorun,
+        ai_files,
     }
 }
 

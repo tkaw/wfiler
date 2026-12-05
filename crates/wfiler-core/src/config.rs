@@ -31,6 +31,12 @@
 //! check_autorun = true   # point out files that run when their folder is opened
 //! autorun_ignore = ["direnv"]  # kinds not to point out (see autorun.rs)
 //!
+//! [preview]              # the text preview (v / F3)
+//! max_kib = 256          # how much of a file is read, 1 to 16384
+//! check_text = true      # point out hidden text aimed at AI
+//! check_ignore = ["comment"]  # kinds not to point out (see textcheck.rs)
+//! mark_ai_files = true   # mark CLAUDE.md, AGENTS.md, .cursorrules, ...
+//!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
 //! copy = "F5"            # a single string is fine too
@@ -45,8 +51,10 @@ use crate::action::Action;
 use crate::columns::Column;
 use crate::keymap::{KeyChord, Keymap, Preset};
 use crate::lang::Lang;
+use crate::preview::{PreviewSettings, MAX_KIB_LIMIT};
 use crate::safety::OpenPolicy;
 use crate::sort::{SortKey, SortOrder};
+use crate::textcheck::{Kind, TextCheckPolicy};
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -69,6 +77,10 @@ pub struct Config {
     pub recent_max: usize,
     /// Whether the recent directories are saved across runs.
     pub recent_save: bool,
+    /// How much the preview reads, and which hidden-text checks it runs.
+    pub preview: PreviewSettings,
+    /// Whether files that AI assistants obey are marked in the list.
+    pub mark_ai_files: bool,
 }
 
 impl Default for Config {
@@ -85,6 +97,8 @@ impl Default for Config {
             mouse: true,
             recent_max: crate::recent::DEFAULT_MAX,
             recent_save: true,
+            preview: PreviewSettings::default(),
+            mark_ai_files: true,
         }
     }
 }
@@ -106,6 +120,8 @@ struct RawConfig {
     view: RawView,
     #[serde(default)]
     recent: RawRecent,
+    #[serde(default)]
+    preview: RawPreview,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -165,6 +181,40 @@ impl RawRecent {
                 "[recent] max = {n} is out of range (0 to {MAX_LIMIT})"
             )),
         }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawPreview {
+    max_kib: Option<i64>,
+    check_text: Option<bool>,
+    check_ignore: Option<Vec<String>>,
+    mark_ai_files: Option<bool>,
+}
+
+impl RawPreview {
+    fn settings(&self) -> Result<PreviewSettings, String> {
+        let mut out = PreviewSettings::default();
+        if let Some(n) = self.max_kib {
+            if !(1..=MAX_KIB_LIMIT as i64).contains(&n) {
+                return Err(format!(
+                    "[preview] max_kib = {n} is out of range (1 to {MAX_KIB_LIMIT})"
+                ));
+            }
+            out.max_bytes = n as usize * 1024;
+        }
+        if self.check_text == Some(false) {
+            out.text_check = TextCheckPolicy::off();
+        }
+        if let Some(ids) = &self.check_ignore {
+            let kinds = ids
+                .iter()
+                .map(|id| id.parse::<Kind>())
+                .collect::<Result<Vec<_>, _>>()?;
+            out.text_check = out.text_check.ignoring(&kinds);
+        }
+        Ok(out)
     }
 }
 
@@ -249,6 +299,7 @@ impl Config {
         let sort = raw.sort.resolve()?;
         let columns = raw.view.columns()?;
         let recent_max = raw.recent.max()?;
+        let preview = raw.preview.settings()?;
         let language = match raw.language.as_deref() {
             None => None,
             Some(l) if l.eq_ignore_ascii_case("auto") => None,
@@ -266,6 +317,8 @@ impl Config {
             mouse: raw.mouse.unwrap_or(true),
             recent_max,
             recent_save: raw.recent.save.unwrap_or(true),
+            preview,
+            mark_ai_files: raw.preview.mark_ai_files.unwrap_or(true),
         })
     }
 
@@ -303,6 +356,32 @@ mod tests {
         assert!(Config::from_toml("").unwrap().mouse);
         assert!(!Config::from_toml("mouse = false").unwrap().mouse);
         assert!(Config::from_toml("mouse = \"no\"").is_err());
+    }
+
+    #[test]
+    fn preview_settings() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!(cfg.preview, PreviewSettings::default());
+        assert!(cfg.mark_ai_files);
+        assert_eq!(
+            cfg.keymap.get(&"v".parse().unwrap()),
+            Some(Action::TogglePreview)
+        );
+        let cfg = Config::from_toml(
+            "[preview]\nmax_kib = 64\ncheck_ignore = ['comment', 'base64']\nmark_ai_files = false",
+        )
+        .unwrap();
+        assert_eq!(cfg.preview.max_bytes, 64 * 1024);
+        assert!(cfg.preview.text_check.allows(Kind::Phrase));
+        assert!(!cfg.preview.text_check.allows(Kind::Comment));
+        assert!(!cfg.preview.text_check.allows(Kind::Base64));
+        assert!(!cfg.mark_ai_files);
+        let cfg = Config::from_toml("[preview]\ncheck_text = false").unwrap();
+        assert!(!cfg.preview.text_check.allows(Kind::Phrase));
+        assert!(Config::from_toml("[preview]\nmax_kib = 0").is_err());
+        assert!(Config::from_toml("[preview]\nmax_kib = 99999").is_err());
+        assert!(Config::from_toml("[preview]\ncheck_ignore = ['nope']").is_err());
+        assert!(Config::from_toml("[preview]\nnope = 1").is_err());
     }
 
     #[test]
