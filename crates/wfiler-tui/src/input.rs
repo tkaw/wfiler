@@ -134,6 +134,7 @@ pub fn grep_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         KeyCode::Enter => Some(GrepCommand::Open),
         KeyCode::F(4) => Some(GrepCommand::Edit),
         KeyCode::F(5) => Some(GrepCommand::Again),
+        KeyCode::F(6) => Some(GrepCommand::Wider),
         KeyCode::Char('r') if ctrl => Some(GrepCommand::Again),
         _ => None,
     };

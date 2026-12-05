@@ -40,6 +40,7 @@
 //! [grep]                 # the file content search (g)
 //! max_file_mib = 10      # larger files are skipped, 1 to 1024
 //! max_hits = 10000       # stop after this many lines, 1 to 1000000
+//! cross_filesystems = false  # also search other disks, network shares
 //!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
@@ -237,6 +238,7 @@ impl RawPreview {
 struct RawGrep {
     max_file_mib: Option<i64>,
     max_hits: Option<i64>,
+    cross_filesystems: Option<bool>,
 }
 
 impl RawGrep {
@@ -257,6 +259,9 @@ impl RawGrep {
                 ));
             }
             out.max_hits = n as usize;
+        }
+        if let Some(b) = self.cross_filesystems {
+            out.cross_filesystems = b;
         }
         Ok(out)
     }
@@ -439,6 +444,9 @@ mod tests {
         assert_eq!(cfg.grep.max_hits, 50);
         assert!(Config::from_toml("[grep]\nmax_file_mib = 0").is_err());
         assert!(Config::from_toml("[grep]\nmax_hits = 0").is_err());
+        assert!(!cfg.grep.cross_filesystems);
+        let cfg = Config::from_toml("[grep]\ncross_filesystems = true").unwrap();
+        assert!(cfg.grep.cross_filesystems);
         assert!(Config::from_toml("[grep]\nnope = 1").is_err());
         let cfg = Config::from_toml("preset = 'vim'").unwrap();
         assert_eq!(

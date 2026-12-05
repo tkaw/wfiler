@@ -353,12 +353,24 @@ summary above the list counts the lines and files and what was skipped.
 | `Enter` (or double-click) | Go to the file in the active pane; with the preview on, it scrolls to the line and marks it |
 | `F4` | Edit the file |
 | `F5`, `Ctrl+r` | Search again (files may have changed) |
+| `F6` | Search again, this time also on the other disks that were skipped (shown only then) |
 | `Esc`, `Ctrl+c` | Stop the search while it runs; when stopped, close the list |
 
 The search is careful in the same ways as the rest of wfiler:
 
 - Links (symbolic links, Windows junctions) are not followed, so it never
   loops or leaves the folders you chose.
+- It stays on the disk it started on. Another disk, a network share (NFS,
+  SMB, sshfs) or a USB stick mounted somewhere inside the folder is
+  skipped and counted in the summary ("on other disks"), so searching
+  from `/` or a home folder does not wander across the network. `F6` in
+  the results searches them too, once; `cross_filesystems = true` makes
+  that the default. Kernel and system file systems (`/proc`, `/sys`,
+  `/dev/pts`, cgroups, automount points that would connect to a share,
+  macOS `devfs`) are never searched. On macOS the system and data
+  volumes count as one disk. On Windows a folder can only lead to another
+  drive through a mount folder or junction, which is a link and is not
+  followed.
 - FIFOs, devices and other special files are never opened (they could
   hang), nor are online-only cloud files (reading would download them).
 - Binary files are skipped, and so are files over 10 MiB; hidden files
@@ -375,6 +387,7 @@ The limits can be changed in the config file:
 [grep]
 max_file_mib = 10    # larger files are skipped, 1 to 1024
 max_hits = 10000     # stop after this many lines, 1 to 1000000
+cross_filesystems = false  # true: also search other disks and network shares
 ```
 
 ### Size and time columns
