@@ -1,7 +1,7 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Choice, Filer, Key, KeyChord, LineInput, Outcome, PickerCommand};
+use wfiler_core::{Choice, Filer, GrepCommand, Key, KeyChord, LineInput, Outcome, PickerCommand};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -119,6 +119,40 @@ pub fn picker_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         KeyCode::PageUp => picker.page(false),
         KeyCode::PageDown => picker.page(true),
         _ => picker.edit(|input| edit_line(input, ev)),
+    }
+    Outcome::Continue
+}
+
+/// Handle a key while the content search results are open. Letters go
+/// into the text that narrows the results; moving and the commands use
+/// fixed keys.
+pub fn grep_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let cmd = match ev.code {
+        KeyCode::Esc => Some(GrepCommand::Close),
+        KeyCode::Char('c' | 'g') if ctrl => Some(GrepCommand::Close),
+        KeyCode::Enter => Some(GrepCommand::Open),
+        KeyCode::F(4) => Some(GrepCommand::Edit),
+        KeyCode::F(5) => Some(GrepCommand::Again),
+        KeyCode::Char('r') if ctrl => Some(GrepCommand::Again),
+        _ => None,
+    };
+    if let Some(cmd) = cmd {
+        return filer.grep_command(cmd);
+    }
+    let Some(grep) = filer.grep_mut() else {
+        return Outcome::Continue;
+    };
+    match ev.code {
+        KeyCode::Up | KeyCode::BackTab => grep.move_cursor(-1),
+        KeyCode::Down | KeyCode::Tab => grep.move_cursor(1),
+        KeyCode::Char('p') if ctrl => grep.move_cursor(-1),
+        KeyCode::Char('n') if ctrl => grep.move_cursor(1),
+        KeyCode::PageUp => grep.page(false),
+        KeyCode::PageDown => grep.page(true),
+        KeyCode::Home if ctrl => grep.cursor_top(),
+        KeyCode::End if ctrl => grep.cursor_bottom(),
+        _ => grep.edit(|input| edit_line(input, ev)),
     }
     Outcome::Continue
 }
@@ -266,6 +300,40 @@ mod tests {
         key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
         assert!(f.picker().is_none());
         assert_eq!(f.active_pane().cwd(), root.join("alpha"));
+    }
+
+    #[test]
+    fn grep_keys_type_move_and_act() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "needle one\nneedle two\n").unwrap();
+        std::fs::write(tmp.path().join("b.txt"), "needle three\n").unwrap();
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let key = |f: &mut Filer, code, m| grep_key(f, KeyEvent::new(code, m));
+        f.apply(wfiler_core::Action::Grep, 10);
+        for c in "needle".chars() {
+            dialog_key(&mut f, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+        }
+        dialog_key(&mut f, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        f.wait_for_grep();
+        assert_eq!(f.grep().unwrap().shown_count(), 3);
+        // Letters bound to actions ("q") narrow the list.
+        key(&mut f, KeyCode::Char('q'), KeyModifiers::NONE);
+        assert_eq!(f.grep().unwrap().shown_count(), 0);
+        key(&mut f, KeyCode::Backspace, KeyModifiers::NONE);
+        key(&mut f, KeyCode::Char('o'), KeyModifiers::NONE);
+        assert_eq!(f.grep().unwrap().shown_count(), 2);
+        key(&mut f, KeyCode::Down, KeyModifiers::NONE);
+        assert_eq!(f.grep().unwrap().current().unwrap().text, "needle two");
+        key(&mut f, KeyCode::F(5), KeyModifiers::NONE);
+        f.wait_for_grep();
+        assert_eq!(f.grep().unwrap().shown_count(), 2);
+        key(&mut f, KeyCode::Enter, KeyModifiers::NONE);
+        assert!(f.grep().is_none());
+        assert_eq!(f.active_pane().current().unwrap().name, "a.txt");
+        f.apply(wfiler_core::Action::Grep, 10);
+        dialog_key(&mut f, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        key(&mut f, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(f.grep().is_none());
     }
 
     #[test]

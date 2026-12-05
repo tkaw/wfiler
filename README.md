@@ -8,7 +8,7 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > rename / make directory work. Copy, move and delete run in the background
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
-> quickly, and each pane can be sorted by name, extension, size or time.
+> quickly, a content search (grep) finds lines inside them, and each pane can be sorted by name, extension, size or time.
 > The list shows each file's size and modification time. Recent
 > directories and bookmarks take you back to folders quickly.
 > Control and invisible characters in file names are shown safely, and
@@ -98,6 +98,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `/` | Incremental search: the cursor jumps to matching names as you type |
 | `n` / `N` | Next / previous match of the last search |
 | `f` | Filter: show only matching names (`*.txt` and other wildcards work) |
+| `g` | Search the contents of the files below here (or in the marked items) |
 | `s` | Sort menu: name / extension / size / time, reverse, directories first |
 | `c` / `m` | Copy / move the marked files (or the one under the cursor) to the other pane |
 | `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
@@ -278,6 +279,50 @@ How names match, for both:
 While typing, the line editing keys of dialogs work (`Left`/`Right`,
 `Home`/`End`, `Backspace`/`Delete`, `Ctrl+u`), and every letter goes into
 the text, so letters bound to commands never fire by accident.
+
+### Searching file contents (grep)
+
+`g` (`Ctrl+g` in the vim preset) asks for a text and searches the contents
+of every file under the active pane's directory, or only the marked files
+and folders when some are marked. The text follows the same rules as the
+name search (smart case, full / half width, hiragana / katakana); `*` and
+`?` work as wildcards anywhere in a line. The last text is filled in, and
+submitting the same text in the same place shows the last results again.
+
+The results open in a large list as they are found, one line each as
+`path:line: text`, while the search runs on a background thread; the
+summary above the list counts the lines and files and what was skipped.
+
+| Key | In the results |
+|---|---|
+| typing | Narrow the results (matched against the path and the line) |
+| `Up` / `Down`, `PageUp` / `PageDown` | Move (also `Ctrl+p` / `Ctrl+n`, `Ctrl+Home` / `Ctrl+End`) |
+| `Enter` (or double-click) | Go to the file in the active pane; with the preview on, it scrolls to the line and marks it |
+| `F4` | Edit the file |
+| `F5`, `Ctrl+r` | Search again (files may have changed) |
+| `Esc`, `Ctrl+c` | Stop the search while it runs; when stopped, close the list |
+
+The search is careful in the same ways as the rest of wfiler:
+
+- Links (symbolic links, Windows junctions) are not followed, so it never
+  loops or leaves the folders you chose.
+- FIFOs, devices and other special files are never opened (they could
+  hang), nor are online-only cloud files (reading would download them).
+- Binary files are skipped, and so are files over 10 MiB; hidden files
+  and folders (such as `.git`) are skipped unless the pane shows them.
+- Text is read as UTF-8, UTF-16, Shift_JIS, EUC-JP or ISO-2022-JP, like
+  the preview.
+- Paths and lines are shown with control and invisible characters made
+  visible, so a file cannot send escape sequences to your terminal.
+- The search stops at 10,000 matching lines and says so.
+
+The limits can be changed in the config file:
+
+```toml
+[grep]
+max_file_mib = 10    # larger files are skipped, 1 to 1024
+max_hits = 10000     # stop after this many lines, 1 to 1000000
+```
 
 ### Size and time columns
 
@@ -732,6 +777,9 @@ columns = ["size", "time"]   # detail columns after the name
 [open]
 confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # replaces the built-in list
 
+[grep]
+max_file_mib = 10    # the content search skips larger files
+
 [keys]
 quit = ["q", "Ctrl+q"]
 copy = ["c", "F5"]
@@ -771,6 +819,7 @@ crates/
                  disguised-program check from the first bytes (content.rs),
                  files that run when a folder is opened (autorun.rs),
                  the background thread for both checks (scan.rs), the
+                 file content search (grep.rs), the
                  text preview (preview.rs), hidden text aimed at AI
                  (textcheck.rs), files AI assistants obey (aifiles.rs),
                  download marks kept in copies (origin.rs) and checks
@@ -787,7 +836,9 @@ double click is `Filer::click` followed by `Action::Open`. While a
 directory list is open (`Filer::picker`), move and type in it with
 `Filer::picker_mut` and act with `Filer::picker_command`; the front end
 decides where the recent list and the bookmarks are saved
-(`RecentDirs::load`, `Bookmarks::load`). The preview's state is
+(`RecentDirs::load`, `Bookmarks::load`). The content search results work
+the same way: `Filer::grep`, `Filer::grep_mut` and `Filer::grep_command`;
+poll `Filer::is_grepping` to redraw while it runs. The preview's state is
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
 escaped pieces that say which finding they belong to.
 

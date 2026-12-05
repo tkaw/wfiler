@@ -96,6 +96,7 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::SearchNext,
             Action::SearchPrev,
             Action::Filter,
+            Action::Grep,
         ],
     ),
     (
@@ -164,8 +165,8 @@ pub fn mouse_section(lang: Lang) -> HelpSection {
             fixed(
                 l,
                 &["Double-click"],
-                "Recent directories / bookmarks list: go there",
-                "最近使ったフォルダ・ブックマークの一覧: そのフォルダへ移動",
+                "Directory lists and search results: go there",
+                "フォルダの一覧・内容検索の結果: そこへ移動",
             ),
             fixed(
                 l,
@@ -325,6 +326,39 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 "ブックマークを削除（フォルダ自体は消えません）",
             ),
             fixed(l, &["Esc", "Ctrl+c"], "Close", "閉じる"),
+        ],
+    });
+    out.push(HelpSection {
+        title: l
+            .pick("In the content search results", "内容検索の結果一覧")
+            .into(),
+        entries: vec![
+            fixed(
+                l,
+                &["[text]"],
+                "Narrow the results (path or line)",
+                "入力で結果を絞り込み（パスか行の内容）",
+            ),
+            fixed(
+                l,
+                &["Up", "Down", "PageUp", "PageDown"],
+                "Move (also Ctrl+p / Ctrl+n, Ctrl+Home / Ctrl+End)",
+                "移動（Ctrl+p / Ctrl+n、Ctrl+Home / Ctrl+End も可）",
+            ),
+            fixed(
+                l,
+                &["Enter"],
+                "Go to the file (the preview shows the line)",
+                "そのファイルへ移動（プレビューは該当行を表示）",
+            ),
+            fixed(l, &["F4"], "Edit the file", "ファイルを編集"),
+            fixed(l, &["F5", "Ctrl+r"], "Search again", "同じ条件で再検索"),
+            fixed(
+                l,
+                &["Esc", "Ctrl+c"],
+                "Stop the search; when stopped: close",
+                "検索を中止。止まっていれば閉じる",
+            ),
         ],
     });
     out.push(HelpSection {

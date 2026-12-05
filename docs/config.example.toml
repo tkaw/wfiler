@@ -90,6 +90,7 @@ mouse = true
 # search_next = ["n"]
 # search_prev = ["N"]
 # filter = ["f"]             # show only matching names (*.txt, ...)
+# grep = ["g"]               # search file contents (vim preset: Ctrl+g)
 # sort = ["s"]               # sort menu (name / ext / size / time)
 # preview = ["v", "F3"]      # text preview in the other pane (on / off)
 # preview_down = ["J", "Shift+Down"]     # scroll the preview
@@ -182,3 +183,11 @@ mouse = true
 # with a magenta "@" in the list; hidden ones are named at the bottom of the
 # pane.
 # mark_ai_files = true
+
+# The file content search ("grep": g in the fd preset, Ctrl+g in vim) looks
+# through the files under the current directory, or the marked items, on a
+# background thread. Links are not followed; binary files, FIFOs and devices,
+# online-only cloud files and hidden files (unless shown) are skipped.
+[grep]
+# max_file_mib = 10      # larger files are skipped (MiB), 1 to 1024
+# max_hits = 10000       # stop after this many matching lines, 1 to 1000000

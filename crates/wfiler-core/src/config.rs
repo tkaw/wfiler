@@ -37,6 +37,10 @@
 //! check_ignore = ["comment"]  # kinds not to point out (see textcheck.rs)
 //! mark_ai_files = true   # mark CLAUDE.md, AGENTS.md, .cursorrules, ...
 //!
+//! [grep]                 # the file content search (g)
+//! max_file_mib = 10      # larger files are skipped, 1 to 1024
+//! max_hits = 10000       # stop after this many lines, 1 to 1000000
+//!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
 //! copy = "F5"            # a single string is fine too
@@ -52,6 +56,7 @@ use serde::Deserialize;
 
 use crate::action::Action;
 use crate::columns::Column;
+use crate::grep::{GrepSettings, MAX_FILE_MIB_LIMIT, MAX_HITS_LIMIT};
 use crate::keymap::{KeyChord, Keymap, Preset};
 use crate::lang::Lang;
 use crate::preview::{PreviewSettings, MAX_KIB_LIMIT};
@@ -85,6 +90,8 @@ pub struct Config {
     pub preview: PreviewSettings,
     /// Whether files that AI assistants obey are marked in the list.
     pub mark_ai_files: bool,
+    /// Limits of the file content search.
+    pub grep: GrepSettings,
 }
 
 impl Default for Config {
@@ -103,6 +110,7 @@ impl Default for Config {
             recent_save: true,
             preview: PreviewSettings::default(),
             mark_ai_files: true,
+            grep: GrepSettings::default(),
         }
     }
 }
@@ -126,6 +134,8 @@ struct RawConfig {
     recent: RawRecent,
     #[serde(default)]
     preview: RawPreview,
+    #[serde(default)]
+    grep: RawGrep,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -217,6 +227,36 @@ impl RawPreview {
                 .map(|id| id.parse::<Kind>())
                 .collect::<Result<Vec<_>, _>>()?;
             out.text_check = out.text_check.ignoring(&kinds);
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawGrep {
+    max_file_mib: Option<i64>,
+    max_hits: Option<i64>,
+}
+
+impl RawGrep {
+    fn settings(&self) -> Result<GrepSettings, String> {
+        let mut out = GrepSettings::default();
+        if let Some(n) = self.max_file_mib {
+            if !(1..=MAX_FILE_MIB_LIMIT as i64).contains(&n) {
+                return Err(format!(
+                    "[grep] max_file_mib = {n} is out of range (1 to {MAX_FILE_MIB_LIMIT})"
+                ));
+            }
+            out.max_file_bytes = n as u64 * 1024 * 1024;
+        }
+        if let Some(n) = self.max_hits {
+            if !(1..=MAX_HITS_LIMIT as i64).contains(&n) {
+                return Err(format!(
+                    "[grep] max_hits = {n} is out of range (1 to {MAX_HITS_LIMIT})"
+                ));
+            }
+            out.max_hits = n as usize;
         }
         Ok(out)
     }
@@ -329,6 +369,7 @@ impl Config {
         let columns = raw.view.columns()?;
         let recent_max = raw.recent.max()?;
         let preview = raw.preview.settings()?;
+        let grep = raw.grep.settings()?;
         let language = match raw.language.as_deref() {
             None => None,
             Some(l) if l.eq_ignore_ascii_case("auto") => None,
@@ -348,6 +389,7 @@ impl Config {
             recent_save: raw.recent.save.unwrap_or(true),
             preview,
             mark_ai_files: raw.preview.mark_ai_files.unwrap_or(true),
+            grep,
         })
     }
 
@@ -385,6 +427,24 @@ mod tests {
         assert!(Config::from_toml("").unwrap().mouse);
         assert!(!Config::from_toml("mouse = false").unwrap().mouse);
         assert!(Config::from_toml("mouse = \"no\"").is_err());
+    }
+
+    #[test]
+    fn grep_settings() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!(cfg.grep, GrepSettings::default());
+        assert_eq!(cfg.keymap.get(&"g".parse().unwrap()), Some(Action::Grep));
+        let cfg = Config::from_toml("[grep]\nmax_file_mib = 2\nmax_hits = 50").unwrap();
+        assert_eq!(cfg.grep.max_file_bytes, 2 * 1024 * 1024);
+        assert_eq!(cfg.grep.max_hits, 50);
+        assert!(Config::from_toml("[grep]\nmax_file_mib = 0").is_err());
+        assert!(Config::from_toml("[grep]\nmax_hits = 0").is_err());
+        assert!(Config::from_toml("[grep]\nnope = 1").is_err());
+        let cfg = Config::from_toml("preset = 'vim'").unwrap();
+        assert_eq!(
+            cfg.keymap.get(&"Ctrl+g".parse().unwrap()),
+            Some(Action::Grep)
+        );
     }
 
     #[test]
