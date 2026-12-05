@@ -2,7 +2,7 @@
 
 **English** | [日本語](README.ja.md)
 
-Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows and Ubuntu.
+Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows, Ubuntu and macOS.
 
 > Status: early development. Browsing, copy / move / delete (to the trash) /
 > rename / make directory work. Copy, move and delete run in the background
@@ -128,9 +128,9 @@ and marked `(not found)`, so they work again when the drive is back;
 whole list after asking, and deletes the saved file.
 
 The list is saved to `recent.txt` in wfiler's data folder:
-`~/.local/share/wfiler/` on Linux (or `$XDG_DATA_HOME/wfiler/`) and
-`%LOCALAPPDATA%\wfiler\` on Windows. On Linux the file is readable by you
-only (mode 600). Settings:
+`~/.local/share/wfiler/` on Linux and macOS (or `$XDG_DATA_HOME/wfiler/`)
+and `%LOCALAPPDATA%\wfiler\` on Windows. On Linux and macOS the file is
+readable by you only (mode 600). Settings:
 
 ```toml
 [recent]
@@ -165,7 +165,7 @@ in the list, dimmed and marked `(not found)`, like the recent directories;
 `Delete` removes it.
 
 Bookmarks are kept in `bookmarks.toml` next to the config file:
-`~/.config/wfiler/bookmarks.toml` on Linux (readable by you only, mode 600)
+`~/.config/wfiler/bookmarks.toml` on Linux and macOS (readable by you only, mode 600)
 and `%APPDATA%\wfiler\bookmarks.toml` on Windows. It is a separate file
 rather than a `[bookmarks]` table in `config.toml` because wfiler rewrites
 it whenever you change a bookmark, and rewriting `config.toml` would lose
@@ -295,7 +295,8 @@ The order both panes start with is set in the config file (`[sort]`).
 ### Opening and editing files
 
 `Enter` on a file opens it with the app your system associates with it
-(ShellExecute on Windows, `xdg-open` and friends on Linux). The app runs
+(ShellExecute on Windows, `open` on macOS, `xdg-open` and friends on
+Linux). The app runs
 detached from the terminal, so it never draws over wfiler. On Linux without
 a desktop (no `DISPLAY` / `WAYLAND_DISPLAY`, e.g. over SSH) wfiler says so
 instead; use `e`.
@@ -303,7 +304,7 @@ instead; use `e`.
 `e` or `F4` edits the file in the terminal: wfiler steps aside while the
 editor runs and comes back, refreshed, when it exits. The editor is the
 config's `editor`, else `$VISUAL`, else `$EDITOR`, else `sensible-editor`,
-`editor`, `nano` or `vi` on Linux and `notepad` on Windows. A GUI editor
+`editor`, `nano` or `vi` on Linux and macOS and `notepad` on Windows. A GUI editor
 works too if it waits until closed (e.g. `code --wait`).
 
 ### Safety when opening files
@@ -312,15 +313,18 @@ Opening a program runs it, so `Enter` asks first (default answer: No) when
 the file:
 
 - has an extension that runs code: `.exe .bat .cmd .ps1 .vbs .js .msi .scr
-  .lnk ...` on Windows, `.sh .desktop .appimage ...` on Linux (the list is in
-  the config, `[open] confirm_extensions`);
-- has an execute permission bit (Linux; `[open] confirm_executable_bit`);
+  .lnk ...` on Windows, `.sh .desktop .appimage ...` on Linux, `.command
+  .pkg .scpt .workflow .terminal .webloc ...` on macOS (the list is in the
+  config, `[open] confirm_extensions`);
+- has an execute permission bit (Linux and macOS;
+  `[open] confirm_executable_bit`);
 - hides its real extension behind a document-like one (`invoice.pdf.exe`)
   or behind invisible right-to-left characters;
 - has control or invisible characters in its name (see below);
 - is a program, script or shortcut behind a picture, document or text
   name (`cat.jpg` that is really an `.exe`; see below);
-- was downloaded from the internet (Windows "Mark of the Web");
+- was downloaded from the internet (Windows "Mark of the Web", macOS
+  quarantine; the dialog names the app that saved it, such as Safari);
 - acts as soon as it is opened even though it looks like a setting: an
   Explorer command file (`.scf`), a `.url` or library file pointing to
   another computer, a `.desktop` launcher outside the usual places (see
@@ -512,7 +516,7 @@ moving or deleting:
   copied and why (a move fails instead, keeping the original link).
   Junctions are copied as directory symbolic links.
 - **Swapping a folder for a link while an operation runs** does not redirect
-  it. On Linux, folders are worked on through open directory handles and
+  it. On Linux and macOS, folders are worked on through open directory handles and
   every entry is opened without following links; on Windows, every folder
   being worked on is kept open so that it cannot be renamed or replaced, and
   every entry is checked through its own handle. An entry that turned into a
@@ -520,7 +524,7 @@ moving or deleting:
 - A file at the destination is replaced, never written into, so an existing
   link there cannot redirect the copy to another file. A folder is never
   merged into a link that points to a folder.
-- Copies on Linux drop the set-user-ID and set-group-ID bits, so a copied
+- Copies on Linux and macOS drop the set-user-ID and set-group-ID bits, so a copied
   program never runs with its owner's rights. Devices, pipes and sockets are
   not copied (reading them could hang or never end).
 
@@ -533,6 +537,10 @@ is opened:
 - **Windows**: the "Mark of the Web" (the `Zone.Identifier` stream). It is
   what makes SmartScreen, Office Protected View and wfiler's own open check
   (see above) warn. Without it a copy would open with no warning at all.
+- **macOS**: the quarantine attribute (`com.apple.quarantine`), which makes
+  Gatekeeper check a program before its first run and wfiler's open check
+  warn, and the download address browsers record
+  (`com.apple.metadata:kMDItemWhereFroms`).
 - **Linux**: the `user.xdg.origin.url` and `user.xdg.referrer.url`
   attributes some browsers record (where the file came from).
 
@@ -595,7 +603,7 @@ Explanations on screen (the help screen, dialogs, status messages, the sort
 menu and progress) are shown in English or Japanese. Key names and short
 labels such as `Name ↑` stay in English. By default wfiler follows the OS
 language: `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` or `LANG` on Linux (for
-example `ja_JP.UTF-8`), the display language on Windows. Anything other
+example `ja_JP.UTF-8`), the display language on Windows and macOS. Anything other
 than Japanese shows English. To choose explicitly, set `language` in the
 config file:
 
@@ -603,11 +611,35 @@ config file:
 language = "ja"      # en | ja | auto (default)
 ```
 
+## macOS
+
+wfiler runs in Terminal, iTerm2 and other macOS terminals. Things that work
+differently there:
+
+- **Keys**: `Cmd` shortcuts belong to the terminal and never reach wfiler.
+  The Mac `delete` key is Backspace (go to the parent folder); delete files
+  with `d` (or `fn`+`delete`, the Delete key). Function keys may need `fn`;
+  every one of them has a letter key too (`?`, `v`, `e`, `Ctrl+r`). For
+  `Alt+Left` / `Alt+Right` turn on "Use Option as Meta key" in the
+  terminal's settings, or use `[` and `]`.
+- **Trash**: deleting moves items to the Trash through Finder, so "Put
+  Back" works. The first time, macOS asks whether your terminal may
+  control Finder; without that permission use `D` (delete for good) or
+  allow it in System Settings > Privacy & Security > Automation.
+- **Apps**: an `.app` is a folder, so `Enter` goes into it rather than
+  launching it.
+- **Hidden files**: files hidden in Finder (`chflags hidden`, such as
+  `~/Library`) are hidden like dotfiles; `.` shows them.
+- **Names**: macOS often stores names decomposed (`が` as `か` + `゙`);
+  wfiler shows them composed, so they look the same as names typed in.
+- **Config and data** live in `~/.config/wfiler/` and
+  `~/.local/share/wfiler/`, as on Linux.
+
 ## Configuration
 
 wfiler reads a TOML file from `$WFILER_CONFIG`, or else from
-`~/.config/wfiler/config.toml` on Linux and `%APPDATA%\wfiler\config.toml`
-on Windows. Pick a preset and override any action:
+`~/.config/wfiler/config.toml` on Linux and macOS (or under
+`$XDG_CONFIG_HOME`) and `%APPDATA%\wfiler\config.toml` on Windows. Pick a preset and override any action:
 
 ```toml
 preset = "fd"        # or "vim"

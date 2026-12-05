@@ -107,7 +107,16 @@ pub(crate) fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
     name.starts_with('.') || meta.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0
 }
 
-#[cfg(not(windows))]
+/// macOS also hides files with the `UF_HIDDEN` flag (`chflags hidden`),
+/// such as `~/Library`, the way Finder does.
+#[cfg(target_os = "macos")]
+pub(crate) fn is_hidden(name: &str, meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    const UF_HIDDEN: u32 = 0x8000;
+    name.starts_with('.') || meta.st_flags() & UF_HIDDEN != 0
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn is_hidden(name: &str, _meta: &fs::Metadata) -> bool {
     name.starts_with('.')
 }

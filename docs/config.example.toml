@@ -121,9 +121,10 @@ mouse = true
 #   "wsh", "hta", "reg", "lnk", "url", "scf", "library-ms",
 #   "searchconnector-ms", "settingcontent-ms", "inf", "jar", "py", "pyw", "pl",
 #   "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage",
-#   "deb", "rpm",
+#   "deb", "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd",
+#   "applescript", "workflow", "terminal", "fileloc", "inetloc", "webloc",
 # ]
-# Also ask for files with an execute permission bit (Linux). Turn off on
+# Also ask for files with an execute permission bit (Linux, macOS). Turn off on
 # file systems that mark every file executable (e.g. some USB / NTFS mounts).
 # confirm_executable_bit = true
 # Read the first 512 bytes of files to find programs, scripts and shortcuts
