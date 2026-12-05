@@ -499,6 +499,25 @@ unchanged leaves the file alone, even when it is not valid text). Ordinary
 text is untouched, including Japanese and other wide characters, emoji
 sequences (👨‍👩‍👧, keycaps, flags) and a kanji with its variation selector.
 
+### Names you type for rename and new folders
+
+When renaming (`r`) or making a directory (`k`), wfiler refuses names that
+would not do what they look like, says why, and shows the field again with
+what you typed so you can fix it:
+
+| Name | Why it is refused |
+|---|---|
+| `../x`, `/x`, `\x` (Windows) | Leaves the current folder |
+| Control characters (newline, tab, ESC, ...) | Hard to see and type, breaks scripts |
+| `C:foo` (Windows) | A drive-relative path: it lands in drive C:'s current folder, not here |
+| `file.txt:hidden` (Windows) | `:` makes an alternate data stream, a hidden part of a file most tools do not show |
+| `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, `CONIN$`, `CONOUT$` (Windows, any case, also with an extension like `nul.txt`) | Reserved device names: they open a device instead of a file, and such files are hard to delete |
+| A name ending in `.` or a space (Windows) | Windows drops it silently, so the file gets another name than the one typed and some tools cannot open or delete it |
+| `<` `>` `"` `\|` `?` `*` (Windows) | Not allowed in Windows names |
+
+On Linux and macOS the Windows-only rules do not apply: names like
+`12:30 notes.txt` or `con.txt` are ordinary there.
+
 ### Links in copy, move and delete
 
 Symbolic links, and junctions on Windows, are never followed when copying,
@@ -688,8 +707,9 @@ crates/
                  files that run when a folder is opened (autorun.rs),
                  the background thread for both checks (scan.rs), the
                  text preview (preview.rs), hidden text aimed at AI
-                 (textcheck.rs), files AI assistants obey (aifiles.rs)
-                 and download marks kept in copies (origin.rs)
+                 (textcheck.rs), files AI assistants obey (aifiles.rs),
+                 download marks kept in copies (origin.rs) and checks
+                 for names typed by the user (names.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

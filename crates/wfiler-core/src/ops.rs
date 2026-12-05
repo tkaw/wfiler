@@ -493,18 +493,7 @@ pub fn count_links(paths: &[PathBuf], budget: usize) -> (u64, bool) {
 
 /// Check a single name typed by the user (rename, make directory).
 fn check_name(name: &str, allow_nested: bool) -> io::Result<()> {
-    let invalid = |msg: &str| Err(err(io::ErrorKind::InvalidInput, msg));
-    if name.trim().is_empty() {
-        return invalid("name is empty");
-    }
-    let is_sep = |c: char| c == '/' || std::path::is_separator(c);
-    if !allow_nested && name.contains(is_sep) {
-        return invalid("name must not contain a path separator");
-    }
-    if Path::new(name).is_absolute() || name.split(is_sep).any(|p| p == "..") {
-        return invalid("name must stay inside the current directory");
-    }
-    Ok(())
+    Ok(crate::names::check(name, allow_nested)?)
 }
 
 /// Rename `path` to `new_name` in the same directory. Returns the new path.
