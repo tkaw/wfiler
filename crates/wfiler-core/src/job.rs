@@ -539,8 +539,7 @@ fn to_result(r: std::io::Result<()>) -> ItemResult {
     }
 }
 
+/// The last component of `p`, safe to show (see [`crate::sanitize`]).
 pub(crate) fn file_name(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| p.display().to_string())
+    crate::sanitize::file_name(p)
 }

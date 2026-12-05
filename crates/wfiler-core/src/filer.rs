@@ -72,6 +72,10 @@ enum Pending {
     Quit,
     Rename {
         path: PathBuf,
+        /// The text the field started with. Submitting it unchanged is a
+        /// no-op, even when it is a lossy spelling of a name that is not
+        /// valid UTF-8 / UTF-16.
+        original: String,
     },
     MakeDir,
     /// "Open this program?"
@@ -674,12 +678,12 @@ impl Filer {
 
     /// Show an error message in the status bar.
     pub fn set_status(&mut self, msg: impl Into<String>) {
-        self.status = Some(msg.into());
+        self.status = Some(crate::sanitize::sanitize(&msg.into()).into_owned());
         self.status_is_error = true;
     }
 
     fn info(&mut self, msg: impl Into<String>) {
-        self.status = Some(msg.into());
+        self.status = Some(crate::sanitize::sanitize(&msg.into()).into_owned());
         self.status_is_error = false;
     }
 
@@ -1254,9 +1258,11 @@ impl Filer {
                     return Outcome::Quit;
                 }
             }
-            Pending::Rename { path } => {
+            Pending::Rename { path, original } => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
-                    self.rename(&path, &name);
+                    if name != original {
+                        self.rename(&path, &name);
+                    }
                 }
             }
             Pending::MakeDir => {
@@ -1424,7 +1430,7 @@ impl Filer {
         match self.active_pane().current() {
             Some(e) if e.kind != EntryKind::Parent && !e.is_dir_like() => Some(e.path.clone()),
             Some(e) if e.kind != EntryKind::Parent => {
-                let name = &e.name;
+                let name = e.display_name();
                 self.set_status(tr!(
                     self.lang,
                     "{what}: {name} is a directory",
@@ -1492,10 +1498,11 @@ impl Filer {
             return;
         };
         let input = LineInput::for_file_name(&entry.name, entry.is_dir_like());
-        let name = &entry.name;
+        let name = entry.display_name();
         let title = tr!(self.lang, "Rename {name}", "名前の変更: {name}");
         self.pending = Some(Pending::Rename {
             path: entry.path.clone(),
+            original: entry.name.clone(),
         });
         self.dialog = Some(Dialog::text_input(title, input));
     }
@@ -1847,6 +1854,71 @@ mod tests {
         f.choose(Choice::Cancel);
         assert!(f.dialog().is_none());
         assert!(!f.active_pane().sort().dirs_first);
+    }
+
+    #[test]
+    fn names_with_controls_are_shown_safely_but_kept_on_disk() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Windows forbids control characters in names; a zero-width space
+        // and a right-to-left override are allowed everywhere.
+        let name = if cfg!(windows) {
+            "pay\u{200B}ment\u{202E}txt.exe"
+        } else {
+            "evil\u{1b}]0;pwned\u{7}\u{1b}[2J.txt"
+        };
+        std::fs::write(tmp.path().join(name), "x").unwrap();
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        select(&mut f, name);
+        let e = f.active_pane().current().unwrap();
+        assert_eq!(e.name, name);
+        assert!(e.name_is_suspicious());
+        let shown = e.display_name();
+        assert!(
+            !shown.contains(|c: char| c.is_control() || c == '\u{202E}'),
+            "{shown}"
+        );
+
+        // The rename dialog: a clean title, the real name to edit.
+        f.apply(Action::Rename, 10);
+        let d = f.dialog().unwrap();
+        assert!(d.title.contains(&shown), "{}", d.title);
+        assert!(!has_hidden(&d.title));
+        assert_eq!(f.dialog_input_mut().unwrap().text(), name);
+        // Submitting it unchanged leaves the file alone.
+        f.choose(Choice::Yes);
+        assert!(tmp.path().join(name).exists());
+
+        // Status messages that quote the name are clean too.
+        f.set_status(format!("x: {name}"));
+        assert!(!has_hidden(f.status().unwrap()));
+    }
+
+    fn has_hidden(s: &str) -> bool {
+        crate::sanitize::is_suspicious(s)
+    }
+
+    /// A name that is not valid UTF-8 is shown byte by byte, and renaming
+    /// it without editing does not replace the bad bytes with U+FFFD.
+    #[cfg(unix)]
+    #[test]
+    fn invalid_utf8_names() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = OsStr::from_bytes(b"bad\xffname");
+        if std::fs::write(tmp.path().join(raw), "x").is_err() {
+            return; // a file system that insists on UTF-8 (e.g. on macOS)
+        }
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        select(&mut f, "bad\u{FFFD}name");
+        let e = f.active_pane().current().unwrap();
+        assert_eq!(e.display_name(), "bad<xFF>name");
+        assert!(e.name_is_suspicious());
+        f.apply(Action::Rename, 10);
+        assert!(f.dialog().unwrap().title.contains("bad<xFF>name"));
+        f.choose(Choice::Yes);
+        assert!(tmp.path().join(raw).exists());
+        assert!(!tmp.path().join("bad\u{FFFD}name").exists());
     }
 
     #[test]

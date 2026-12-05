@@ -24,6 +24,7 @@ pub mod pane;
 pub mod picker;
 pub mod recent;
 pub mod safety;
+pub mod sanitize;
 pub mod search;
 pub mod sort;
 

@@ -134,6 +134,17 @@ pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
         );
     }
 
+    let raw_name = path.file_name().unwrap_or_default();
+    if !has_bidi_controls(&name) && crate::sanitize::os_str_is_suspicious(raw_name) {
+        out.reasons.push(
+            lang.pick(
+                "The name contains control or invisible characters (shown as <U+...>, <x..> or symbols like ␛).",
+                "名前に制御文字や見えない文字が含まれています（<U+...>・<x..>・␛ などで表示しています）。",
+            )
+            .into(),
+        );
+    }
+
     // A link is judged by what it points to: "notes.txt" -> "evil.exe".
     let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     let real = if is_link {
@@ -346,6 +357,15 @@ mod tests {
         let a = check(tmp.path(), "invoice\u{202E}fdp.exe");
         assert!(a.reasons[0].contains("text-direction"));
         assert!(!has_double_extension("setup.exe"));
+    }
+
+    #[test]
+    fn invisible_characters_in_the_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = check(tmp.path(), "pay\u{200B}ment.txt");
+        assert!(a.reasons[0].contains("invisible"), "{:?}", a.reasons);
+        // Kanji and emoji alone are fine.
+        assert!(!check(tmp.path(), "報告書😀.txt").needs_confirmation());
     }
 
     #[test]

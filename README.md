@@ -332,12 +332,51 @@ the file:
 - has an execute permission bit (Linux; `[open] confirm_executable_bit`);
 - hides its real extension behind a document-like one (`invoice.pdf.exe`)
   or behind invisible right-to-left characters;
+- has control or invisible characters in its name (see below);
 - was downloaded from the internet (Windows "Mark of the Web").
 
 A symbolic link is judged by the file it points to, and the dialog shows
 that real path. File names are never passed through a shell (`cmd /c`,
 `sh -c`), for opening or for the editor, so special characters in a name
 cannot run commands.
+
+### Safe display of file names
+
+A file name may contain characters that a terminal obeys instead of
+showing: escape sequences that clear the screen, change the window title or
+fake text, C1 controls, right-to-left overrides that make `fdp.exe` read
+as `exe.pdf`, and invisible characters (zero-width spaces, Unicode "tag"
+characters that only software reads, a run of variation selectors) that
+can hide text in a name. wfiler never writes them to the terminal. Wherever
+a name or path is shown (the list, pane titles, dialogs, the text field
+when renaming, progress, messages, the recent and bookmark lists) they are
+replaced by visible stand-ins:
+
+| In the name | Shown as |
+|---|---|
+| Control characters (ESC, newline, tab, ...) and DEL | `␛` `␊` `␉` ... `␡` |
+| C1 controls, direction overrides, zero-width and other invisible characters | `<U+202E>` |
+| Bytes that are not valid UTF-8 (Linux) | `<xFF>` |
+| Unpaired UTF-16 surrogates (Windows) | `<U+D800>` |
+
+Such a name gets a red `!` before it in the list, and opening such a file
+asks first. Only the display changes: the real name is used for every
+operation, and the rename field starts with the real name (accepting it
+unchanged leaves the file alone, even when it is not valid text). Ordinary
+text is untouched, including Japanese and other wide characters, emoji
+sequences (👨‍👩‍👧, keycaps, flags) and a kanji with its variation selector.
+
+ファイル名には、端末が「表示せずに実行してしまう」文字を仕込めます（画面を
+消す・ウィンドウのタイトルを変える・偽の文字を出すエスケープシーケンス、C1
+制御文字、`fdp.exe` を `exe.pdf` に見せる文字方向の制御文字、ゼロ幅文字や
+ソフトウェアだけが読めるタグ文字などの見えない文字）。wfiler はこれらを端末に
+そのまま出さず、名前やパスを表示するすべての場所（一覧、ペインの枠、
+ダイアログ、名前変更の入力欄、進捗、メッセージ、最近使ったフォルダ・
+ブックマークの一覧）で、上の表のように目に見える表記に置き換えます。
+該当する名前には一覧で赤い `!` が付き、開くときは確認が出ます。変わるのは
+表示だけで、操作には常に実際の名前を使います（名前変更の欄の初期値も実際の
+名前で、変更せずに確定しても何も起きません）。日本語などの全角文字、絵文字、
+異体字セレクタ付きの漢字は通常どおり表示されます。
 
 ### Background operations
 
@@ -464,7 +503,7 @@ crates/
                  recent directories (recent.rs), bookmarks (bookmark.rs)
                  and the directory list they share (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
-                 detection (mouse.rs)
+                 detection (mouse.rs), safe display of names (sanitize.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
 use wfiler_core::columns::{self, human_size};
+use wfiler_core::sanitize::{self, sanitize};
 use wfiler_core::{
     tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap,
     Lang, LineInput, Picker, PickerCommand, Progress, Prompt, PromptKind, Side, Text,
@@ -214,14 +215,14 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
     let number_w = if numbered { 2 } else { 0 };
     let name_w = picker
         .shown()
-        .filter_map(|it| it.name.as_deref().map(display_width))
+        .filter_map(|it| it.name.as_deref().map(|n| display_width(&sanitize(n))))
         .max()
         .map_or(0, |w| w.min(30) + 2);
     let longest = picker
         .shown()
         .map(|it| {
             let note = if it.missing { missing_note } else { "" };
-            display_width(&it.path.to_string_lossy()) + display_width(note) + 2
+            display_width(&sanitize::path(&it.path)) + display_width(note) + 2
         })
         .max()
         .unwrap_or(0)
@@ -303,7 +304,7 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
                 };
                 let name = match &it.name {
                     Some(n) => {
-                        let n = truncate(n, 30);
+                        let n = truncate(&sanitize(n), 30);
                         let pad = name_w.saturating_sub(display_width(&n));
                         format!("{n}{}", " ".repeat(pad))
                     }
@@ -313,7 +314,7 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
                 // Keep the end of long paths: the folder name matters most.
                 let used = 1 + display_width(&number) + display_width(&name);
                 let room = width.saturating_sub(used + display_width(note));
-                let path = truncate_start(&it.path.to_string_lossy(), room);
+                let path = truncate_start(&sanitize::path(&it.path), room);
                 let (main, dim) = if it.missing {
                     let s = Style::new().fg(Color::DarkGray);
                     (s, s)
@@ -401,7 +402,14 @@ fn draw_dialog(
     } else {
         Color::Cyan
     };
-    let mut lines: Vec<Line> = dialog.lines.iter().map(|l| Line::raw(l.clone())).collect();
+    // The core already cleans dialog text; clean again in case a caller
+    // filled the fields directly.
+    let title = sanitize(&dialog.title);
+    let mut lines: Vec<Line> = dialog
+        .lines
+        .iter()
+        .map(|l| Line::raw(sanitize(l).into_owned()))
+        .collect();
     let input = dialog.input();
     // The last line holds the answers: (text, choice) pairs, two spaces apart.
     let mut answers: Vec<(Span, Choice)> = Vec::new();
@@ -443,7 +451,7 @@ fn draw_dialog(
                 .map(|s| display_width(&s.content))
                 .sum::<usize>()
         })
-        .chain([display_width(&dialog.title) + 2, 40])
+        .chain([display_width(&title) + 2, 40])
         .max()
         .unwrap_or(40);
     let w = (content_w as u16 + 4).min(area.width);
@@ -460,7 +468,7 @@ fn draw_dialog(
         .borders(Borders::ALL)
         .border_style(Style::new().fg(accent))
         .title(Span::styled(
-            format!(" {} ", dialog.title),
+            format!(" {title} "),
             Style::new().fg(accent).add_modifier(Modifier::BOLD),
         ));
     let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
@@ -491,18 +499,29 @@ fn draw_dialog(
 }
 
 /// A one-line text field that scrolls horizontally to keep the cursor visible.
+/// Controls and invisible characters in the text (a file name being
+/// renamed may hold them) are drawn as their visible stand-ins; the text
+/// itself is not changed.
 fn draw_input(frame: &mut Frame, input: &LineInput, area: Rect) {
     let width = area.width as usize;
     let chars: Vec<char> = input.text().chars().collect();
-    let before: usize = chars[..input.cursor()].iter().map(|c| char_width(*c)).sum();
+    let pieces: Vec<String> = chars
+        .iter()
+        .zip(sanitize::escapes(&chars))
+        .map(|(c, e)| e.unwrap_or_else(|| c.to_string()))
+        .collect();
+    let before: usize = pieces[..input.cursor()]
+        .iter()
+        .map(|p| display_width(p))
+        .sum();
     // Skip leading characters until the cursor fits.
     let mut skip = 0;
     let mut skipped_w = 0;
-    while before - skipped_w + 1 > width && skip < chars.len() {
-        skipped_w += char_width(chars[skip]);
+    while before - skipped_w + 1 > width && skip < pieces.len() {
+        skipped_w += display_width(&pieces[skip]);
         skip += 1;
     }
-    let visible: String = chars[skip..].iter().collect();
+    let visible: String = pieces[skip..].concat();
     frame.render_widget(
         Paragraph::new(truncate(&visible, width))
             .style(Style::new().bg(Color::DarkGray).fg(Color::White)),
@@ -520,7 +539,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
     } else {
         Style::new().fg(Color::DarkGray)
     };
-    let mut title = format!(" {} ", pane.cwd().display());
+    let mut title = format!(" {} ", sanitize::path(pane.cwd()));
     if pane.marked_count() > 0 {
         let n = pane.marked_count();
         title.push_str(&tr!(filer.lang(), "[{n} marked] ", "[{n} 個マーク] "));
@@ -533,7 +552,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         format!(" {} ", pane.sort().short_label()),
         border,
     ));
-    if let Some(filter) = pane.filter() {
+    if let Some(filter) = pane.filter().map(sanitize) {
         let (shown, total) = (pane.shown_count(), pane.total_count());
         let text = tr!(
             filer.lang(),
@@ -570,10 +589,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
             } else if i == pane.cursor() {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
-            Line::styled(
-                format_row(e, pane.is_marked(e), &cols, &clock, width),
-                style,
-            )
+            format_row(e, pane.is_marked(e), &cols, &clock, width, style)
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -593,22 +609,49 @@ fn entry_style(e: &Entry) -> Style {
 
 /// `*name/        12.3K 12/04 21:05`, padded to exactly `width` columns.
 /// `columns` must already fit (see [`columns::fit`]).
-fn format_row(e: &Entry, marked: bool, columns: &[Column], clock: &Clock, width: usize) -> String {
-    let mark = if marked { '*' } else { ' ' };
-    let mut name = e.name.clone();
+///
+/// The name is shown with controls and invisible characters replaced (see
+/// [`sanitize`]), and such a name gets a red `!` in front of it.
+fn format_row(
+    e: &Entry,
+    marked: bool,
+    columns: &[Column],
+    clock: &Clock,
+    width: usize,
+    style: Style,
+) -> Line<'static> {
+    let mark = if marked { "*" } else { " " };
+    let flag = e.name_is_suspicious();
+    let mut name = e.display_name();
     if e.is_dir_like() && e.kind != EntryKind::Parent {
         name.push(std::path::MAIN_SEPARATOR);
     }
-    let name_w = width.saturating_sub(1 + columns::columns_width(columns));
+    let lead = 1 + usize::from(flag);
+    let name_w = width.saturating_sub(lead + columns::columns_width(columns));
     let name = truncate(&name, name_w);
     let pad = name_w.saturating_sub(display_width(&name));
-    let mut row = format!("{mark}{name}{}", " ".repeat(pad));
+    let mut rest = format!("{name}{}", " ".repeat(pad));
     for c in columns {
-        row.push(' ');
-        row.push_str(&c.cell(e, clock));
+        rest.push(' ');
+        rest.push_str(&c.cell(e, clock));
     }
-    truncate(&row, width)
+    let mut spans = vec![Span::styled(mark, style)];
+    if flag && width > 1 {
+        spans.push(Span::styled(
+            SUSPICIOUS_FLAG,
+            style.fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    }
+    spans.push(Span::styled(
+        truncate(&rest, width.saturating_sub(lead)),
+        style,
+    ));
+    Line::from(spans)
 }
+
+/// Shown before a name that holds controls, invisible characters or
+/// invalid encoding.
+const SUSPICIOUS_FLAG: &str = "!";
 
 /// Terminal columns of a character: two for CJK and other wide
 /// characters. Uses the same table as ratatui, so our padding agrees with
@@ -667,7 +710,7 @@ fn draw_progress(frame: &mut Frame, p: &Progress, keymap: &Keymap, area: Rect, l
     let current = p
         .current
         .as_ref()
-        .map(|c| c.display().to_string())
+        .map(|c| sanitize::path(c))
         .unwrap_or_default();
     let width = info.width as usize;
     let head = format!(" {state}: ");
@@ -819,9 +862,9 @@ const STATUS_HINTS: &[(Action, Text)] = &[
 fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
     let line = match filer.status() {
         Some(msg) if filer.status_is_error() => {
-            Line::styled(msg.to_string(), Style::new().fg(Color::Red))
+            Line::styled(sanitize(msg).into_owned(), Style::new().fg(Color::Red))
         }
-        Some(msg) => Line::styled(msg.to_string(), Style::new().fg(Color::Green)),
+        Some(msg) => Line::styled(sanitize(msg).into_owned(), Style::new().fg(Color::Green)),
         None => {
             let lang = filer.lang();
             let spans: Vec<Span> = STATUS_HINTS
@@ -924,7 +967,7 @@ mod help_tests {
         }
         let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
         let cfg = Config::default();
-        let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+        let mut term = Terminal::new(TestBackend::new(220, 12)).unwrap();
         let mut render = |filer: &mut Filer| {
             term.draw(|f| {
                 draw(f, filer, &cfg.keymap, None);
@@ -1088,6 +1131,77 @@ mod help_tests {
         })
         .unwrap();
         assert!(screen(&term).contains("Insert で現在のフォルダを追加"));
+    }
+
+    #[test]
+    fn hostile_names_are_drawn_harmlessly() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Windows forbids control characters in names.
+        let evil = if cfg!(windows) {
+            "a\u{200B}b\u{202E}fdp.exe"
+        } else {
+            "a\u{1b}[2J\u{9b}31mb\u{202E}fdp.exe"
+        };
+        let shown = if cfg!(windows) {
+            "a<U+200B>b<U+202E>fdp.exe"
+        } else {
+            "a␛[2J<U+009B>31mb<U+202E>fdp.exe"
+        };
+        let sub = tmp.path().join("dir\u{200B}x");
+        std::fs::create_dir(&sub).unwrap();
+        for n in [evil, "報告書.txt"] {
+            std::fs::write(sub.join(n), "").unwrap();
+        }
+        let mut filer = Filer::new(&sub, &sub, false).unwrap();
+        let cfg = Config::default();
+        let render = |filer: &mut Filer| {
+            let mut term = Terminal::new(TestBackend::new(220, 12)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            let buf = term.backend().buffer().clone();
+            (screen(&term), buf)
+        };
+        let (s, buf) = render(&mut filer);
+        assert!(s.contains(&format!("!{shown}")), "{s}");
+        assert!(s.contains(" 報告書.txt"), "{s}");
+        assert!(!s.contains("!報告書"), "{s}");
+        // The pane title shows the directory with its hidden character.
+        assert!(s.contains("dir<U+200B>x"), "{s}");
+        // Nothing that a terminal would obey reaches the screen.
+        assert!(!s.contains(|c: char| c.is_control() && c != '\n'), "{s:?}");
+        assert!(!s.contains('\u{202E}') && !s.contains('\u{200B}'));
+        // The flag is red; the name keeps the row's style.
+        let y = (0..buf.area.height)
+            .find(|&y| row_text(&buf, y).contains(shown))
+            .unwrap();
+        let x = (0..buf.area.width)
+            .find(|&x| buf[(x, y)].symbol() == "!")
+            .unwrap();
+        assert_eq!(buf[(x, y)].fg, Color::Red);
+        // Size and time columns stay in line with the plain name's row.
+        let y2 = (0..buf.area.height)
+            .find(|&y| row_text(&buf, y).contains("報告書"))
+            .unwrap();
+        let size_col = |y: u16| {
+            let r = row_text(&buf, y);
+            display_width(&r[..r.rfind(" 0 ").unwrap()])
+        };
+        assert_eq!(size_col(y), size_col(y2), "{s}");
+
+        // The rename field shows stand-ins, not the raw characters.
+        let i = filer
+            .active_pane()
+            .entries()
+            .iter()
+            .position(|e| e.name == evil)
+            .unwrap();
+        filer.active_pane_mut().set_cursor(i);
+        filer.apply(Action::Rename, 10);
+        let (s, _) = render(&mut filer);
+        assert!(s.matches(shown).count() >= 2, "title and field: {s}");
+        assert!(!s.contains(|c: char| c.is_control() && c != '\n'), "{s:?}");
     }
 
     #[test]

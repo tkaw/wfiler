@@ -365,6 +365,24 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
             fixed(l, &["Esc", "q", "?", "F1"], "Close", "閉じる"),
         ],
     });
+    out.push(HelpSection {
+        title: l.pick("Marks in the list", "一覧の印").into(),
+        entries: vec![
+            fixed(l, &["*"], "Marked", "マーク済み"),
+            fixed(
+                l,
+                &["!"],
+                "The name has control or invisible characters, or bytes that are not text",
+                "名前に制御文字・見えない文字・文字として読めないバイトがある",
+            ),
+            fixed(
+                l,
+                &["␛", "<U+202E>", "<xFF>"],
+                "How such characters are shown (the real name is unchanged)",
+                "そうした文字の表示（実際の名前は変えません）",
+            ),
+        ],
+    });
     out
 }
 

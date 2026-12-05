@@ -35,6 +35,27 @@ impl Entry {
             || (self.kind == EntryKind::Symlink && self.points_to_dir)
     }
 
+    /// The name as it should be shown: controls, invisible characters and
+    /// invalid encoding replaced by visible stand-ins (see
+    /// [`crate::sanitize`]). `name` stays the real (lossily decoded) name.
+    pub fn display_name(&self) -> String {
+        match (self.kind, self.path.file_name()) {
+            (EntryKind::Parent, _) | (_, None) => {
+                crate::sanitize::sanitize(&self.name).into_owned()
+            }
+            (_, Some(n)) => crate::sanitize::os_str(n),
+        }
+    }
+
+    /// Whether the name holds controls, invisible characters or invalid
+    /// encoding, so a front end can flag it.
+    pub fn name_is_suspicious(&self) -> bool {
+        match (self.kind, self.path.file_name()) {
+            (EntryKind::Parent, _) | (_, None) => false,
+            (_, Some(n)) => crate::sanitize::os_str_is_suspicious(n),
+        }
+    }
+
     fn parent(path: &Path) -> Self {
         Entry {
             name: "..".into(),
