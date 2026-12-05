@@ -113,16 +113,21 @@ mouse = true
 # Checks before "open" hands a file to its default app. When one matches,
 # wfiler asks first (default answer: No).
 [open]
-# Extensions (without the dot, any case) that run code when opened. Setting
-# this replaces the built-in list, which is:
+# Extensions (without the dot, any case) that run code when opened, or bring
+# it in (a disk image that mounts, an Office file with macros). Everyday
+# documents (.docx .xlsx .doc .xls ...) are left out on purpose. Setting this
+# replaces the built-in list, which is:
 # confirm_extensions = [
 #   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
-#   "appref-ms", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-#   "wsh", "hta", "reg", "lnk", "url", "scf", "library-ms",
-#   "searchconnector-ms", "settingcontent-ms", "inf", "jar", "py", "pyw", "pl",
-#   "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage",
-#   "deb", "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd",
-#   "applescript", "workflow", "terminal", "fileloc", "inetloc", "webloc",
+#   "appref-ms", "application", "vsto", "msu", "diagcab", "xll", "bat", "cmd",
+#   "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "lnk",
+#   "url", "scf", "library-ms", "searchconnector-ms", "settingcontent-ms",
+#   "chm", "wsc", "sct", "rdp", "one", "inf", "jar", "py", "pyw", "pl", "rb",
+#   "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage", "deb",
+#   "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd", "applescript",
+#   "workflow", "terminal", "fileloc", "inetloc", "webloc", "iso", "img", "vhd",
+#   "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam", "xla", "pptm", "potm",
+#   "ppsm", "ppam", "sldm",
 # ]
 # Also ask for files with an execute permission bit (Linux, macOS). Turn off on
 # file systems that mark every file executable (e.g. some USB / NTFS mounts).

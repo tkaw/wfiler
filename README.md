@@ -316,6 +316,10 @@ the file:
   .lnk ...` on Windows, `.sh .desktop .appimage ...` on Linux, `.command
   .pkg .scpt .workflow .terminal .webloc ...` on macOS (the list is in the
   config, `[open] confirm_extensions`);
+- is a disk image that mounts when opened (`.iso .img .vhd .vhdx .dmg`), an
+  Office file with macros (`.docm .xlsm .pptm ...`), or another file that
+  brings code in: `.chm .xll .one .application .msu .wsc .sct .rdp ...`.
+  Everyday documents (`.docx .xlsx .doc .xls ...`) open without a question;
 - has an execute permission bit (Linux and macOS;
   `[open] confirm_executable_bit`);
 - hides its real extension behind a document-like one (`invoice.pdf.exe`)
