@@ -303,6 +303,10 @@ Linux（`DISPLAY` / `WAYLAND_DISPLAY` がない、SSH 接続など）ではそ�
 - コードを実行する拡張子: Windows では `.exe .bat .cmd .ps1 .vbs .js .msi .scr
   .lnk ...`、Linux では `.sh .desktop .appimage ...`、macOS では `.command .pkg
   .scpt .workflow .terminal .webloc ...`（一覧は設定の `[open] confirm_extensions`）
+- 開くとマウントされるディスクイメージ（`.iso .img .vhd .vhdx .dmg`）、マクロ付きの
+  Office ファイル（`.docm .xlsm .pptm ...`）、その他コードを持ち込むファイル
+  （`.chm .xll .one .application .msu .wsc .sct .rdp ...`）。普段の文書
+  （`.docx .xlsx .doc .xls ...`）は確認なしで開きます
 - 実行権限のビットが立っている（Linux と macOS。`[open] confirm_executable_bit`）
 - 本当の拡張子を文書風の拡張子（`invoice.pdf.exe`）や、見えない右から左への
   文字で隠している

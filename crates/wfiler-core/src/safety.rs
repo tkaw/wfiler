@@ -13,9 +13,14 @@ use crate::autorun::AutoRunPolicy;
 use crate::lang::Lang;
 use crate::tr;
 
-/// Extensions that run code when opened, on Windows, Linux or macOS. Compared
-/// case-insensitively, without the dot. Replaceable in the config
-/// (`[open] confirm_extensions`).
+/// Extensions that run code when opened, on Windows, Linux or macOS, or that
+/// bring code in on opening (a disk image that mounts, an Office file with
+/// macros). Compared case-insensitively, without the dot. Replaceable in the
+/// config (`[open] confirm_extensions`).
+///
+/// Everyday documents stay out on purpose: `.doc` / `.xls` can hold macros
+/// too, but Office blocks those from the internet itself, and asking for
+/// every spreadsheet would teach people to answer Yes without reading.
 pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     // Windows programs and installers
     "exe",
@@ -29,6 +34,11 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "appx",
     "msix",
     "appref-ms",
+    "application", // ClickOnce
+    "vsto",        // ClickOnce Office add-in
+    "msu",         // Windows Update package
+    "diagcab",     // troubleshooter package
+    "xll",         // Excel add-in (a DLL)
     // Windows scripts and shortcuts
     "bat",
     "cmd",
@@ -48,6 +58,11 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "library-ms",
     "searchconnector-ms",
     "settingcontent-ms",
+    "chm", // compiled help, runs scripts
+    "wsc", // script components
+    "sct",
+    "rdp", // Remote Desktop: connects out and can share local drives
+    "one", // OneNote: embedded files run on a click
     "inf", // cross-platform
     "jar",
     "py",
@@ -78,7 +93,65 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "fileloc",
     "inetloc",
     "webloc",
+    // Disk images: opening one mounts it, and what is inside is one more
+    // click away (and on older Windows had no download mark)
+    "iso",
+    "img",
+    "vhd",
+    "vhdx",
+    "dmg",
+    // Office files whose type says "with macros"
+    "docm",
+    "dotm",
+    "xlsm",
+    "xltm",
+    "xlam",
+    "xla",
+    "pptm",
+    "potm",
+    "ppsm",
+    "ppam",
+    "sldm",
 ];
+
+const DISK_IMAGES: &[&str] = &["iso", "img", "vhd", "vhdx", "dmg"];
+const MACRO_DOCUMENTS: &[&str] = &[
+    "docm", "dotm", "xlsm", "xltm", "xlam", "xla", "pptm", "potm", "ppsm", "ppam", "sldm",
+];
+
+/// Why a file with a risky extension is asked about. Extensions the
+/// built-in list does not single out (including ones added in the config)
+/// are called a program or script.
+fn extension_reason(ext: &str, lang: Lang) -> String {
+    let lower = ext.to_lowercase();
+    match lower.as_str() {
+        e if DISK_IMAGES.contains(&e) => tr!(
+            lang,
+            "It is a disk image (.{ext}): opening it mounts it as a drive, and the programs inside can then be run.",
+            "ディスクイメージ（.{ext}）です。開くとドライブとしてマウントされ、中のプログラムを実行できる状態になります。"
+        ),
+        e if MACRO_DOCUMENTS.contains(&e) => tr!(
+            lang,
+            "It is an Office file with macros (.{ext}): enabling them runs code.",
+            "マクロ付きの Office ファイル（.{ext}）です。マクロを有効にするとコードが実行されます。"
+        ),
+        "one" => tr!(
+            lang,
+            "It is a OneNote file (.{ext}): files embedded in it run when clicked.",
+            "OneNote ファイル（.{ext}）です。埋め込まれたファイルはクリックで実行されます。"
+        ),
+        "rdp" => tr!(
+            lang,
+            "It is a Remote Desktop file (.{ext}): opening it connects to another computer, which can be given your drives and clipboard.",
+            "リモートデスクトップのファイル（.{ext}）です。開くと別のコンピュータに接続し、こちらのドライブやクリップボードを渡すことがあります。"
+        ),
+        _ => tr!(
+            lang,
+            "It is a program or script (.{ext}) and will be run.",
+            "プログラムまたはスクリプト（.{ext}）なので実行されます。"
+        ),
+    }
+}
 
 /// What to check before opening a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,12 +266,13 @@ pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
         .filter_map(|n| extension(n))
         .find(|e| policy.is_risky_ext(e));
     if let Some(ext) = risky {
-        out.reasons.push(tr!(
-            lang,
-            "It is a program or script (.{ext}) and will be run.",
-            "プログラムまたはスクリプト（.{ext}）なので実行されます。"
-        ));
-        if let Some(n) = names.iter().find(|n| has_double_extension(n)) {
+        out.reasons.push(extension_reason(ext, lang));
+        // "minutes.final.docm" is still a document; "invoice.pdf.iso" is not.
+        let is_document = MACRO_DOCUMENTS.contains(&ext.to_lowercase().as_str());
+        if let Some(n) = names
+            .iter()
+            .find(|n| !is_document && has_double_extension(n))
+        {
             out.reasons.push(tr!(
                 lang,
                 "{n:?} has a double extension: it looks like a document but is not.",
@@ -293,6 +367,8 @@ fn has_double_extension(name: &str) -> bool {
             !before.is_empty()
                 && (1..=5).contains(&ext.len())
                 && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                // "debian-12.8.iso", "setup-2.0.exe": a version, not a disguise
+                && ext.chars().any(|c| c.is_ascii_alphabetic())
         }
         None => false,
     }
@@ -443,6 +519,52 @@ mod tests {
             assert!(a.needs_confirmation(), "{n}");
             assert!(a.reasons[0].contains("program or script"), "{n}");
         }
+    }
+
+    #[test]
+    fn images_macros_and_other_openers_need_confirmation() {
+        let tmp = tempfile::tempdir().unwrap();
+        for (n, why) in [
+            ("ubuntu.iso", "disk image"),
+            ("disk.VHDX", "disk image"),
+            ("App.dmg", "disk image"),
+            ("budget.xlsm", "macros"),
+            ("letter.DOCM", "macros"),
+            ("slides.ppsm", "macros"),
+            ("notes.one", "OneNote"),
+            ("work.rdp", "Remote Desktop"),
+            ("help.chm", "program or script"),
+            ("addin.xll", "program or script"),
+            ("app.application", "program or script"),
+            ("kb5000.msu", "program or script"),
+            ("x.sct", "program or script"),
+        ] {
+            let a = check(tmp.path(), n);
+            assert!(a.reasons[0].contains(why), "{n}: {:?}", a.reasons);
+        }
+        // Everyday documents and archives still open directly.
+        for n in [
+            "a.docx", "b.xlsx", "c.pptx", "d.doc", "e.xls", "f.zip", "g.cab",
+        ] {
+            assert!(!check(tmp.path(), n).needs_confirmation(), "{n}");
+        }
+        let a = assess(
+            &tmp.path().join("budget.xlsm"),
+            &OpenPolicy::default(),
+            Lang::Ja,
+        );
+        assert!(a.reasons[0].contains("マクロ付き"), "{:?}", a.reasons);
+    }
+
+    #[test]
+    fn versions_and_macro_documents_are_not_double_extensions() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["debian-12.8.iso", "setup-2.0.exe", "minutes.final.docm"] {
+            let a = check(tmp.path(), n);
+            assert_eq!(a.reasons.len(), 1, "{n}: {:?}", a.reasons);
+        }
+        let a = check(tmp.path(), "invoice.pdf.iso");
+        assert!(a.reasons.iter().any(|r| r.contains("double extension")));
     }
 
     #[test]
