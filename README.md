@@ -15,6 +15,50 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > opening a program asks first. Messages, dialogs and the help screen are
 > in English or Japanese.
 
+## Download
+
+Prebuilt binaries are on the
+[Releases](https://github.com/tkaw/wfiler/releases) page. Pick the archive
+for your system; each holds `wfiler` (`wfiler.exe`), the README, the
+license and an example config.
+
+| System | Archive |
+| --- | --- |
+| Linux, x86-64 (any distribution) | `wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `wfiler-VERSION-aarch64-unknown-linux-musl.tar.gz` |
+| Windows, x86-64 | `wfiler-VERSION-x86_64-pc-windows-msvc.zip` |
+| Windows, ARM64 | `wfiler-VERSION-aarch64-pc-windows-msvc.zip` |
+| macOS, Apple silicon | `wfiler-VERSION-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `wfiler-VERSION-x86_64-apple-darwin.tar.gz` |
+
+The Linux builds are static, so they run on old and new distributions alike
+(Ubuntu 22.04, 24.04, ...). The Windows builds need no Visual C++ runtime.
+
+Check the download before you run it. `SHA256SUMS.txt` on the same page
+lists the checksum of every archive:
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS.txt        # Linux
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # macOS
+```
+
+```powershell
+# Windows: compare with the line for this file in SHA256SUMS.txt
+Get-FileHash .\wfiler-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+Once the repository is public, each release also carries a signed build
+provenance attestation, which proves the archive was built by this
+repository's release workflow from the tagged commit:
+
+```sh
+gh attestation verify wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wfiler
+```
+
+The binaries are not code-signed yet, so Windows SmartScreen and macOS
+Gatekeeper may warn the first time. On macOS, after checking the checksum,
+`xattr -d com.apple.quarantine wfiler` lets it run.
+
 ## Build and run
 
 ```sh
@@ -739,6 +783,44 @@ refreshing.
 ```sh
 cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
 ```
+
+### Dependency checks
+
+CI runs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on every
+push and once a week. It fails on dependencies with known vulnerabilities
+or that are no longer maintained (RustSec), on licenses not listed in
+`deny.toml`, and on crates from anywhere but crates.io. Run it locally with:
+
+```sh
+cargo install --locked cargo-deny
+cargo deny check
+```
+
+The GitHub Actions in the workflows are pinned to full commit SHAs, and
+Dependabot opens pull requests to update them and the crates.
+
+### Making a release
+
+1. Set `version` in the root `Cargo.toml` (for example `0.2.0`), run
+   `cargo build` so `Cargo.lock` follows, and merge that to `main`.
+2. Tag the merged commit and push the tag:
+   ```sh
+   git tag -a v0.2.0 -m "wfiler 0.2.0"
+   git push origin v0.2.0
+   ```
+3. The Release workflow checks that the tag matches the version, runs
+   cargo-deny, builds and tests all six targets from a clean state (no
+   build cache), and creates a **draft** release with the archives and
+   `SHA256SUMS.txt` (plus provenance once the repository is public).
+4. Review the draft on the Releases page, edit the notes and publish it.
+
+To try the builds without making a release, run the workflow by hand
+(Actions > Release > Run workflow); the archives are then kept as workflow
+artifacts.
+
+If a build fails, fix it on `main`, then delete the tag
+(`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and the draft, and
+tag again.
 
 ## License
 

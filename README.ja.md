@@ -14,6 +14,51 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
 > 見えない文字は安全に表示し、プログラムを開くときは確認します。
 > メッセージ・ダイアログ・ヘルプ画面は英語と日本語に対応しています。
 
+## ダウンロード
+
+ビルド済みの実行ファイルは
+[Releases](https://github.com/tkaw/wfiler/releases) ページにあります。お使いの
+環境に合うアーカイブを選んでください。中身は `wfiler`（`wfiler.exe`）、README、
+ライセンス、設定例です。
+
+| 環境 | アーカイブ |
+| --- | --- |
+| Linux, x86-64（ディストリビューションを問わず） | `wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `wfiler-VERSION-aarch64-unknown-linux-musl.tar.gz` |
+| Windows, x86-64 | `wfiler-VERSION-x86_64-pc-windows-msvc.zip` |
+| Windows, ARM64 | `wfiler-VERSION-aarch64-pc-windows-msvc.zip` |
+| macOS, Apple シリコン | `wfiler-VERSION-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `wfiler-VERSION-x86_64-apple-darwin.tar.gz` |
+
+Linux 版は静的リンクなので、古いディストリビューションでも新しいものでも
+動きます（Ubuntu 22.04、24.04 など）。Windows 版は Visual C++ ランタイムが
+なくても動きます。
+
+実行する前にダウンロードしたファイルを確認してください。同じページの
+`SHA256SUMS.txt` に全アーカイブのチェックサムがあります。
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS.txt        # Linux
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # macOS
+```
+
+```powershell
+# Windows: SHA256SUMS.txt の該当行と比べる
+Get-FileHash .\wfiler-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+リポジトリを公開した後は、各リリースに署名付きのビルド来歴（provenance）が
+付きます。アーカイブがこのリポジトリのリリース用ワークフローで、タグの
+コミットからビルドされたことを確かめられます。
+
+```sh
+gh attestation verify wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wfiler
+```
+
+実行ファイルにはまだコード署名がないため、初回は Windows の SmartScreen や
+macOS の Gatekeeper が警告することがあります。macOS ではチェックサムを確認した
+うえで `xattr -d com.apple.quarantine wfiler` とすると起動できます。
+
 ## ビルドと起動
 
 ```sh
@@ -712,6 +757,44 @@ crates/
 ```sh
 cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
 ```
+
+### 依存関係の検査
+
+CI は push のたびと週に 1 回、
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny) を実行します。
+既知の脆弱性がある依存、保守が終わった依存（RustSec）、`deny.toml` にない
+ライセンス、crates.io 以外から取得する crate があると失敗します。手元では
+次のように実行します。
+
+```sh
+cargo install --locked cargo-deny
+cargo deny check
+```
+
+ワークフローで使う GitHub Actions はコミット SHA に固定してあり、
+Dependabot がそれらと crate の更新 PR を作ります。
+
+### リリースの作り方
+
+1. ルートの `Cargo.toml` の `version` を上げ（例: `0.2.0`）、`cargo build` で
+   `Cargo.lock` を追従させて `main` にマージします。
+2. マージしたコミットにタグを付けて push します。
+   ```sh
+   git tag -a v0.2.0 -m "wfiler 0.2.0"
+   git push origin v0.2.0
+   ```
+3. Release ワークフローがタグとバージョンの一致を確認し、cargo-deny を実行し、
+   6 種類のターゲットをキャッシュなしでビルド・テストして、アーカイブと
+   `SHA256SUMS.txt`（公開リポジトリなら provenance も）を付けた
+   **下書き** リリースを作ります。
+4. Releases ページで下書きを確認し、説明を整えて公開します。
+
+リリースを作らずにビルドだけ試すときは、ワークフローを手動で実行します
+（Actions > Release > Run workflow）。アーカイブはワークフローの成果物として
+残ります。
+
+ビルドが失敗したら `main` で直し、タグ（`git push --delete origin v0.2.0`、
+`git tag -d v0.2.0`）と下書きを消してから付け直します。
 
 ## ライセンス
 
