@@ -6,8 +6,9 @@ use std::time::Duration;
 use crate::action::Action;
 use crate::bookmark::Bookmarks;
 use crate::columns::Column;
+use crate::content::{Disguise, Scanner};
 use crate::dialog::{Choice, Dialog, LineInput};
-use crate::entry::EntryKind;
+use crate::entry::{Entry, EntryKind};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
 use crate::lang::Lang;
 use crate::launch;
@@ -112,6 +113,9 @@ pub struct Filer {
     /// A question from the job not shown yet (another dialog was open).
     ask: Option<(PathBuf, PathBuf)>,
     open_policy: OpenPolicy,
+    /// Looks at the first bytes of the files on screen, in the background,
+    /// for programs behind harmless-looking names.
+    scanner: Scanner,
     opener: Opener,
     /// The search or filter line being typed.
     prompt: Option<Prompt>,
@@ -159,6 +163,7 @@ impl Filer {
             job: None,
             ask: None,
             open_policy: OpenPolicy::default(),
+            scanner: Scanner::new(OpenPolicy::default().check_content),
             opener: launch::open_with_default_app,
             prompt: None,
             last_search: None,
@@ -621,7 +626,22 @@ impl Filer {
 
     /// What to ask about before opening a file with its app.
     pub fn set_open_policy(&mut self, policy: OpenPolicy) {
+        self.scanner.set_enabled(policy.check_content);
         self.open_policy = policy;
+    }
+
+    /// What `entry` really is when its name hides a program, a script or
+    /// a shortcut (`photo.jpg` that is an `.exe`). Known only once the
+    /// background check of the rows on screen has reached it (see
+    /// [`Filer::tick`]); `None` until then.
+    pub fn content_warning(&self, entry: &Entry) -> Option<&Disguise> {
+        self.scanner.lookup(entry)
+    }
+
+    /// Whether the content check is still reading files on screen, so a
+    /// front end can redraw soon to show the result.
+    pub fn is_checking_content(&self) -> bool {
+        self.scanner.is_busy()
     }
 
     /// Replace how files are opened (the OS default app). For tests and
@@ -712,6 +732,10 @@ impl Filer {
     /// this regularly (every redraw); it never blocks.
     pub fn tick(&mut self) {
         self.pump(None);
+        self.scanner.poll();
+        let [left, right] = &self.panes;
+        self.scanner
+            .request(left.visible().iter().chain(right.visible()));
         // A refresh after the job may have moved a pane whose directory
         // was removed.
         self.track_dirs();
@@ -2087,6 +2111,60 @@ mod tests {
         f.apply(Action::Open, 10);
         assert!(f.dialog().is_none());
         assert_eq!(opened(), ["invoice.pdf.exe"]);
+    }
+
+    #[test]
+    fn disguised_programs_are_flagged_on_screen() {
+        let (a, _b, mut f) = setup();
+        f.set_opener(record_open);
+        let mut pe = vec![0u8; 0x100];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3C] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        fs::write(a.path().join("cat.jpg"), &pe).unwrap();
+        f.apply(Action::Refresh, 10);
+        let entry = |f: &Filer, n: &str| {
+            f.active_pane()
+                .entries()
+                .iter()
+                .find(|e| e.name == n)
+                .unwrap()
+                .clone()
+        };
+        // Nothing is read before the rows are on screen.
+        f.tick();
+        assert!(f.content_warning(&entry(&f, "cat.jpg")).is_none());
+        f.active_pane_mut().scroll_into_view(10);
+        f.tick();
+        while f.is_checking_content() {
+            std::thread::sleep(Duration::from_millis(5));
+            f.tick();
+        }
+        let d = f.content_warning(&entry(&f, "cat.jpg")).expect("flagged");
+        assert_eq!(d.content, crate::content::Executable::WindowsProgram);
+        assert!(f.content_warning(&entry(&f, "one.txt")).is_none());
+
+        // Opening asks, with the reason.
+        select(&mut f, "cat.jpg");
+        f.apply(Action::Open, 10);
+        let d = f.dialog().expect("asks first");
+        assert!(
+            d.lines.iter().any(|l| l.contains("Windows program")),
+            "{:?}",
+            d.lines
+        );
+        f.choose(Choice::No);
+        assert!(opened().is_empty());
+
+        // Turned off: no mark, no question.
+        f.set_open_policy(OpenPolicy {
+            check_content: false,
+            ..OpenPolicy::default()
+        });
+        assert!(f.content_warning(&entry(&f, "cat.jpg")).is_none());
+        f.apply(Action::Open, 10);
+        assert!(f.dialog().is_none());
+        assert_eq!(opened(), ["cat.jpg"]);
     }
 
     #[test]

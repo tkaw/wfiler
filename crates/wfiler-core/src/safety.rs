@@ -70,6 +70,10 @@ pub struct OpenPolicy {
     /// Ask for files with an execute permission bit (Unix only). Turn off
     /// on file systems that mark every file executable.
     pub confirm_executable_bit: bool,
+    /// Read the first bytes of files to find programs, scripts and
+    /// shortcuts behind a harmless-looking name (see [`crate::content`]),
+    /// when opening and for the mark in the list.
+    pub check_content: bool,
 }
 
 impl Default for OpenPolicy {
@@ -80,6 +84,7 @@ impl Default for OpenPolicy {
                 .map(|e| e.to_string())
                 .collect(),
             confirm_executable_bit: true,
+            check_content: true,
         }
     }
 }
@@ -177,14 +182,23 @@ pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
                 "{n:?} は二重拡張子です。文書に見えますが文書ではありません。"
             ));
         }
-    } else if policy.confirm_executable_bit && is_executable(real.as_deref().unwrap_or(path)) {
-        out.reasons.push(
-            lang.pick(
-                "It has execute permission and may be run as a program.",
-                "実行権限があり、プログラムとして実行される可能性があります。",
-            )
-            .into(),
-        );
+    } else {
+        // What the name hides: a program saved as "photo.jpg". Judged by
+        // the name shown, as that is what the user trusts.
+        if policy.check_content {
+            if let Ok(Some(d)) = crate::content::inspect(path, &name) {
+                out.reasons.push(d.reason(lang));
+            }
+        }
+        if policy.confirm_executable_bit && is_executable(real.as_deref().unwrap_or(path)) {
+            out.reasons.push(
+                lang.pick(
+                    "It has execute permission and may be run as a program.",
+                    "実行権限があり、プログラムとして実行される可能性があります。",
+                )
+                .into(),
+            );
+        }
     }
 
     if let Some(zone) = downloaded_zone(path) {
@@ -415,6 +429,57 @@ mod tests {
         let a = assess(&link, &OpenPolicy::default(), Lang::En);
         assert!(!a.needs_confirmation());
         assert!(a.link_target.is_some());
+    }
+
+    fn pe() -> Vec<u8> {
+        let mut b = vec![0u8; 0x100];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C] = 0x80;
+        b[0x80..0x84].copy_from_slice(b"PE\0\0");
+        b
+    }
+
+    #[test]
+    fn disguised_content() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("holiday.jpg");
+        fs::write(&p, pe()).unwrap();
+        let a = assess(&p, &OpenPolicy::default(), Lang::En);
+        assert!(a.needs_confirmation());
+        assert!(
+            a.reasons[0].contains(".jpg") && a.reasons[0].contains("Windows program"),
+            "{:?}",
+            a.reasons
+        );
+        let ja = assess(&p, &OpenPolicy::default(), Lang::Ja);
+        assert!(ja.reasons[0].contains("中身は"), "{:?}", ja.reasons);
+
+        // Turned off in the config.
+        let off = OpenPolicy {
+            check_content: false,
+            ..OpenPolicy::default()
+        };
+        assert!(!assess(&p, &off, Lang::En).needs_confirmation());
+
+        // A script with .txt; a real picture; an honest program.
+        let s = tmp.path().join("notes.txt");
+        fs::write(&s, "#!/bin/sh\nrm -rf ~\n").unwrap();
+        assert!(assess(&s, &OpenPolicy::default(), Lang::En)
+            .reasons
+            .iter()
+            .any(|r| r.contains("script")));
+        let real = tmp.path().join("real.jpg");
+        fs::write(&real, b"\xFF\xD8\xFF\xE0").unwrap();
+        assert!(!assess(&real, &OpenPolicy::default(), Lang::En).needs_confirmation());
+        let exe = tmp.path().join("setup.exe");
+        fs::write(&exe, pe()).unwrap();
+        let a = assess(&exe, &OpenPolicy::default(), Lang::En);
+        assert_eq!(
+            a.reasons.len(),
+            1,
+            "only the extension reason: {:?}",
+            a.reasons
+        );
     }
 
     #[test]

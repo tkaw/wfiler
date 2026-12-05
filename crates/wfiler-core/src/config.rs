@@ -27,6 +27,7 @@
 //! [open]                 # checks before opening a file with its app
 //! confirm_extensions = ["exe", "bat", "sh"]  # replaces the built-in list
 //! confirm_executable_bit = true
+//! check_content = true   # look at the first bytes for disguised programs
 //!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
@@ -112,6 +113,7 @@ struct RawConfig {
 struct RawOpen {
     confirm_extensions: Option<Vec<String>>,
     confirm_executable_bit: Option<bool>,
+    check_content: Option<bool>,
 }
 
 #[derive(Deserialize, Default)]
@@ -227,6 +229,9 @@ impl Config {
         if let Some(on) = raw.open.confirm_executable_bit {
             open_policy.confirm_executable_bit = on;
         }
+        if let Some(on) = raw.open.check_content {
+            open_policy.check_content = on;
+        }
         let sort = raw.sort.resolve()?;
         let columns = raw.view.columns()?;
         let recent_max = raw.recent.max()?;
@@ -328,12 +333,14 @@ mod tests {
             [open]
             confirm_extensions = [".EXE", "docm"]
             confirm_executable_bit = false
+            check_content = false
             "#,
         )
         .unwrap();
         assert_eq!(cfg.editor.unwrap(), ["code", "--wait"]);
         assert_eq!(cfg.open_policy.confirm_extensions, ["exe", "docm"]);
         assert!(!cfg.open_policy.confirm_executable_bit);
+        assert!(!cfg.open_policy.check_content);
         assert!(Config::from_toml("[open]\nbogus = 1").is_err());
     }
 

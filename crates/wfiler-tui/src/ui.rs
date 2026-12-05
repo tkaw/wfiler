@@ -589,7 +589,8 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
             } else if i == pane.cursor() {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
-            format_row(e, pane.is_marked(e), &cols, &clock, width, style)
+            let flag = e.name_is_suspicious() || filer.content_warning(e).is_some();
+            format_row(e, pane.is_marked(e), flag, &cols, &clock, width, style)
         })
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
@@ -611,17 +612,18 @@ fn entry_style(e: &Entry) -> Style {
 /// `columns` must already fit (see [`columns::fit`]).
 ///
 /// The name is shown with controls and invisible characters replaced (see
-/// [`sanitize`]), and such a name gets a red `!` in front of it.
+/// [`sanitize`]). `flag` (such a name, or a program behind a harmless
+/// name) puts a red `!` in front of it.
 fn format_row(
     e: &Entry,
     marked: bool,
+    flag: bool,
     columns: &[Column],
     clock: &Clock,
     width: usize,
     style: Style,
 ) -> Line<'static> {
     let mark = if marked { "*" } else { " " };
-    let flag = e.name_is_suspicious();
     let mut name = e.display_name();
     if e.is_dir_like() && e.kind != EntryKind::Parent {
         name.push(std::path::MAIN_SEPARATOR);
@@ -650,7 +652,8 @@ fn format_row(
 }
 
 /// Shown before a name that holds controls, invisible characters or
-/// invalid encoding.
+/// invalid encoding, or that hides a program (see
+/// [`wfiler_core::content`]).
 const SUSPICIOUS_FLAG: &str = "!";
 
 /// Terminal columns of a character: two for CJK and other wide
@@ -1202,6 +1205,39 @@ mod help_tests {
         let (s, _) = render(&mut filer);
         assert!(s.matches(shown).count() >= 2, "title and field: {s}");
         assert!(!s.contains(|c: char| c.is_control() && c != '\n'), "{s:?}");
+    }
+
+    #[test]
+    fn disguised_programs_get_the_flag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut pe = vec![0u8; 0x100];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3C] = 0x80;
+        pe[0x80..0x84].copy_from_slice(b"PE\0\0");
+        std::fs::write(tmp.path().join("cat.jpg"), &pe).unwrap();
+        std::fs::write(tmp.path().join("dog.jpg"), b"\xFF\xD8\xFF\xE0").unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        let render = |filer: &mut Filer| {
+            let mut term = Terminal::new(TestBackend::new(100, 10)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            screen(&term)
+        };
+        // The first draw sizes the panes; the check then runs behind.
+        let s = render(&mut filer);
+        assert!(!s.contains("!cat.jpg"), "{s}");
+        filer.tick();
+        while filer.is_checking_content() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            filer.tick();
+        }
+        let s = render(&mut filer);
+        assert!(s.contains("!cat.jpg"), "{s}");
+        assert!(s.contains(" dog.jpg"), "{s}");
+        assert!(!s.contains("!dog.jpg"), "{s}");
     }
 
     #[test]

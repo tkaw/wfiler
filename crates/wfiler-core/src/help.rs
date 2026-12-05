@@ -377,6 +377,12 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
             ),
             fixed(
                 l,
+                &["!"],
+                "Or: the content is a program, script or shortcut behind a picture, document or text name (cat.jpg that is an .exe)",
+                "または: 画像・文書・テキストの名前なのに中身がプログラム・スクリプト・ショートカット（中身が .exe の cat.jpg など）",
+            ),
+            fixed(
+                l,
                 &["␛", "<U+202E>", "<xFF>"],
                 "How such characters are shown (the real name is unchanged)",
                 "そうした文字の表示（実際の名前は変えません）",

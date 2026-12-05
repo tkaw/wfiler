@@ -127,3 +127,8 @@ mouse = true
 # Also ask for files with an execute permission bit (Linux). Turn off on
 # file systems that mark every file executable (e.g. some USB / NTFS mounts).
 # confirm_executable_bit = true
+# Read the first 512 bytes of files to find programs, scripts and shortcuts
+# behind a picture, document or text name (cat.jpg that is an .exe): they
+# get a red "!" in the list and opening them asks first. Only files on
+# screen are read, in the background.
+# check_content = true
