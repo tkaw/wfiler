@@ -13,6 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use crate::fsat::{self, Dir, Kind};
+use crate::origin::Origin;
 
 /// Receives progress from long operations and tells them when to stop.
 pub trait Monitor {
@@ -25,6 +26,10 @@ pub trait Monitor {
     /// A link was left out of a copy because the user may not create
     /// links (Windows without Developer Mode or administrator rights).
     fn link_skipped(&mut self, _path: &Path) {}
+    /// A copy was made, but the destination could not keep the mark that
+    /// says the source was downloaded (see [`crate::origin`]), e.g. a
+    /// FAT or exFAT drive has no place for Windows' Mark of the Web.
+    fn origin_lost(&mut self, _path: &Path) {}
     /// Whether the operation should stop as soon as possible.
     fn cancelled(&self) -> bool {
         false
@@ -274,6 +279,13 @@ fn copy_file_at(
         drop(to);
         let _ = dd.remove_file(dn);
         return Err(e);
+    }
+    // Keep the "downloaded from the internet" marks, so a copy is checked
+    // like the original when opened (Windows' copy keeps them too). Before
+    // the times: writing a stream changes the modification time.
+    let origin = Origin::read(&sd.child(sn), &from);
+    if !origin.is_empty() && origin.write(&dd.child(dn), &to).is_err() && origin.guards_opening() {
+        m.origin_lost(&dd.child(dn));
     }
     // Keep the modification time, like `cp -p` and Explorer do.
     if let Ok(mtime) = meta.modified() {
@@ -581,6 +593,46 @@ mod tests {
             .modified()
             .unwrap();
         assert_eq!(m, old);
+    }
+
+    #[test]
+    fn copy_keeps_the_downloaded_mark() {
+        use crate::origin::{mark_for_test, read_for_test, test_mark};
+        let Some((name, value)) = test_mark() else {
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir(&src).unwrap();
+        let file = src.join("setup.exe");
+        fs::write(&file, "MZ").unwrap();
+        if !mark_for_test(&file, name, value) {
+            eprintln!("file system cannot hold {name}; skipped");
+            return;
+        }
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let f = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        f.set_modified(old).unwrap();
+        let mut perms = f.metadata().unwrap().permissions();
+        perms.set_readonly(true);
+        drop(f);
+        fs::set_permissions(&file, perms).unwrap();
+
+        // A single file, a file inside a copied folder, and an overwrite.
+        let one = tmp.path().join("one.exe");
+        copy(&file, &one, false).unwrap();
+        assert_eq!(read_for_test(&one, name).as_deref(), Some(value));
+        assert_eq!(fs::metadata(&one).unwrap().modified().unwrap(), old);
+        let tree = tmp.path().join("tree");
+        copy(&src, &tree, false).unwrap();
+        assert_eq!(
+            read_for_test(&tree.join("setup.exe"), name).as_deref(),
+            Some(value)
+        );
+        let plain = tmp.path().join("plain");
+        fs::write(&plain, "x").unwrap();
+        copy(&plain, &one, true).unwrap();
+        assert_eq!(read_for_test(&one, name), None, "no stale mark");
     }
 
     #[test]

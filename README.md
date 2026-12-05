@@ -524,6 +524,25 @@ moving or deleting:
   program never runs with its owner's rights. Devices, pipes and sockets are
   not copied (reading them could hang or never end).
 
+### Download marks in copies
+
+Files downloaded from the internet carry a mark saying so, and copying a
+file with wfiler keeps it, so a copy is checked like the original when it
+is opened:
+
+- **Windows**: the "Mark of the Web" (the `Zone.Identifier` stream). It is
+  what makes SmartScreen, Office Protected View and wfiler's own open check
+  (see above) warn. Without it a copy would open with no warning at all.
+- **Linux**: the `user.xdg.origin.url` and `user.xdg.referrer.url`
+  attributes some browsers record (where the file came from).
+
+This applies to copies and to moves to another drive (a move within a
+drive keeps everything anyway), including files inside copied folders.
+When the destination cannot store the mark, such as a FAT or exFAT USB
+drive on Windows, the file is still copied and the status line says how
+many copies lost the mark and that they will open without the download
+warning.
+
 ### Background operations
 
 Copy, move and delete run in the background. While they run, a progress
@@ -637,7 +656,8 @@ crates/
                  files that run when a folder is opened (autorun.rs),
                  the background thread for both checks (scan.rs), the
                  text preview (preview.rs), hidden text aimed at AI
-                 (textcheck.rs) and files AI assistants obey (aifiles.rs)
+                 (textcheck.rs), files AI assistants obey (aifiles.rs)
+                 and download marks kept in copies (origin.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

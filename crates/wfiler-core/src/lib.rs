@@ -24,6 +24,7 @@ pub mod lang;
 pub mod launch;
 pub mod mouse;
 pub mod ops;
+pub mod origin;
 pub mod pane;
 pub mod picker;
 pub mod preview;
