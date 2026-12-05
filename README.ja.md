@@ -305,6 +305,10 @@ Linux（`DISPLAY` / `WAYLAND_DISPLAY` がない、SSH 接続など）ではそ�
 - 画像・文書・テキストの名前をした、中身はプログラム・スクリプト・ショートカット
   のファイル（中身が `.exe` の `cat.jpg` など。下記参照）
 - インターネットからダウンロードされた（Windows の「Mark of the Web」）
+- 設定ファイルのように見えても、開いただけで動作するもの: Explorer コマンド
+  ファイル（`.scf`）、別のコンピュータを指す `.url` やライブラリファイル、
+  通常の場所にない `.desktop` 起動ファイル（下記「フォルダを開くだけで動く
+  ファイル」参照）
 
 シンボリックリンクはリンク先のファイルで判断し、ダイアログにはその実際のパスを
 表示します。開くときもエディタに渡すときも、ファイル名をシェル（`cmd /c`、
@@ -342,6 +346,49 @@ Linux（`DISPLAY` / `WAYLAND_DISPLAY` がない、SSH 接続など）ではそ�
 開かず、Windows の「オンライン専用」のクラウドファイル（OneDrive）は、見ただけで
 ダウンロードされないよう飛ばします。`[open] check_content = false` で無効に
 できます。
+
+### フォルダを開くだけで動くファイル
+
+ファイルそのものを開かなくても、フォルダを Explorer で表示したり、VS Code で
+開いたり、シェルで入ったりするだけで何かが実行されるファイルがあります。
+ダウンロードしたプロジェクトや USB メモリに、ふつうのファイルに混ざって入って
+いることがあります。wfiler はこれらに赤い `!` を付け、カーソルを合わせると
+ステータスバーに理由を表示します:
+
+| ファイル | 何が・いつ実行されるか |
+|---|---|
+| `"runOn": "folderOpen"` を含む `.vscode/tasks.json` | VS Code でフォルダを開いた時点でタスク |
+| 実行するプログラムを指定する `.vscode/settings.json`（または `*.code-workspace`）: `python.defaultInterpreterPath`、`*.executablePath`、`terminal.integrated.*`、`git.path`、`task.allowAutomaticTasks` など | VS Code でフォルダを開くとそのプログラム |
+| `initializeCommand` を含む `devcontainer.json` | 開発コンテナの起動前に、このPC上でコマンド |
+| `.envrc` | direnv が、シェルでフォルダに入るたびに実行（許可した後） |
+| `core.fsmonitor` のコマンドや `filter`（Git LFS を除く）を含む `.git/config` | `git status` のたびにコマンド。プロンプトやエディタはフォルダに入るだけで実行する |
+| `.git/hooks/*`（`*.sample` 以外、Linux では実行権限ありのもの） | コミットやチェックアウトなどでスクリプト |
+| `autorun.inf` | ドライブやディスクを開いたときに Windows が起動するプログラム |
+| `CLSID` / `UICLSID` を含む `desktop.ini`（Windows フォルダ以外） | Explorer がそのフォルダ用に別のプログラム部品を読み込む |
+| `.scf` | フォルダを表示しただけで Explorer が読み込む |
+| `\\host\...` や URL を指す `desktop.ini`・`.url`・`.library-ms`・`.searchConnector-ms` | フォルダを表示しただけで Windows がそのコンピュータに接続し、Windows のサインイン情報（NTLM ハッシュ）が送られることがある |
+| `applications`・`autostart`・デスクトップ以外にある `.desktop` | 開くとそのコマンド。表示名がファイル名と違うことがある |
+| ホームフォルダ以外にある `.bashrc`・`.profile`・`.zshrc` など | ホームにコピーすると、シェルを起動するたび |
+
+隠しファイルを表示していないときは、隠れているもの（`.vscode`、`.devcontainer`、
+`.git`、`.envrc`、Windows で隠し属性の `desktop.ini`）をペインの下端に表示し
+（`! 隠し: .vscode`）、ステータスバーで最初のものの理由を説明します。フォルダは
+中身で判断します。たとえば `.vscode` に `!` が付くのは、中の `tasks.json` や
+`settings.json` が何かを実行する場合だけです。
+
+誤検知を減らすため、調べるのはよく知られた名前が通常の場所にあるものだけで、
+多くは中身で判断します。ふつうの `tasks.json`・`desktop.ini`・Web ショートカット・
+Git LFS の設定には付きません。`Makefile` や `package.json` のように、頼んだとき
+だけ実行されるビルド用のファイルも対象外です。読むのは小さなファイル（最大 64 KiB）
+だけで、偽装プログラムの検出と同じバックグラウンドのスレッドで読みます。`.scf`、
+別のコンピュータを指す `.url` やライブラリファイル、通常の場所にない `.desktop` は
+開く前に確認します。それ以外は、ほかの理由で確認するときに理由を書き添えます。
+
+`[open] check_autorun = false` で無効に、`[open] autorun_ignore = ["direnv",
+"shell_startup"]` で種類ごとに外せます（種類は `autorun_inf`、`desktop_ini`、
+`explorer_command`、`remote_share`、`vscode_tasks`、`vscode_settings`、
+`devcontainer`、`direnv`、`git_hook`、`git_config`、`desktop_launcher`、
+`shell_startup`）。
 
 ### ファイル名の安全な表示
 
@@ -503,7 +550,9 @@ crates/
                  とそれらが共有するフォルダ一覧 (picker.rs)、英語と日本語の
                  メッセージ (lang.rs)、ダブルクリック判定 (mouse.rs)、
                  名前の安全な表示 (sanitize.rs)、先頭バイトによる偽装
-                 プログラムの検出 (content.rs)
+                 プログラムの検出 (content.rs)、フォルダを開くだけで動く
+                 ファイルの検出 (autorun.rs)、両方の検査を行う
+                 バックグラウンドスレッド (scan.rs)
   wfiler-tui/    端末用フロントエンド（ratatui + crossterm）。`wfiler`
                  バイナリを作る
 ```

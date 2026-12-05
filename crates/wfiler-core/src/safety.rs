@@ -9,6 +9,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::autorun::AutoRunPolicy;
 use crate::lang::Lang;
 use crate::tr;
 
@@ -44,6 +45,9 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "lnk",
     "url",
     "scf",
+    "library-ms",
+    "searchconnector-ms",
+    "settingcontent-ms",
     "inf", // cross-platform
     "jar",
     "py",
@@ -74,6 +78,10 @@ pub struct OpenPolicy {
     /// shortcuts behind a harmless-looking name (see [`crate::content`]),
     /// when opening and for the mark in the list.
     pub check_content: bool,
+    /// Which files that run something just by opening their folder
+    /// (`.vscode/tasks.json`, `desktop.ini`, ...) to point out, in the
+    /// list and when opening (see [`crate::autorun`]).
+    pub autorun: AutoRunPolicy,
 }
 
 impl Default for OpenPolicy {
@@ -85,6 +93,7 @@ impl Default for OpenPolicy {
                 .collect(),
             confirm_executable_bit: true,
             check_content: true,
+            autorun: AutoRunPolicy::default(),
         }
     }
 }
@@ -198,6 +207,15 @@ pub fn assess(path: &Path, policy: &OpenPolicy, lang: Lang) -> Assessment {
                 )
                 .into(),
             );
+        }
+    }
+
+    // Files that act when merely opened (an Explorer command file, a
+    // launcher) ask for that reason alone; the others (a VS Code task)
+    // only add their reason when there is another one.
+    if let Some(f) = crate::autorun::inspect(real.as_deref().unwrap_or(path), &policy.autorun) {
+        if f.runs_when_opened() || !out.reasons.is_empty() {
+            out.reasons.push(f.reason(lang));
         }
     }
 

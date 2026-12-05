@@ -552,6 +552,18 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         format!(" {} ", pane.sort().short_label()),
         border,
     ));
+    let hidden = filer.hidden_autorun(side);
+    if !hidden.is_empty() {
+        let names: Vec<String> = hidden
+            .iter()
+            .map(|(n, _)| sanitize(n).into_owned())
+            .collect();
+        let names = names.join(" ");
+        block = block.title_bottom(Line::styled(
+            tr!(filer.lang(), " ! hidden: {names} ", " ! 隠し: {names} "),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+    }
     if let Some(filter) = pane.filter().map(sanitize) {
         let (shown, total) = (pane.shown_count(), pane.total_count());
         let text = tr!(
@@ -589,7 +601,9 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
             } else if i == pane.cursor() {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
-            let flag = e.name_is_suspicious() || filer.content_warning(e).is_some();
+            let flag = e.name_is_suspicious()
+                || filer.content_warning(e).is_some()
+                || filer.autorun_warning(e).is_some();
             format_row(e, pane.is_marked(e), flag, &cols, &clock, width, style)
         })
         .collect();
@@ -842,6 +856,31 @@ fn draw_prompt(frame: &mut Frame, prompt: &Prompt, area: Rect, lang: Lang) {
     frame.render_widget(Paragraph::new(Line::from(right)), right_area);
 }
 
+/// Why the entry under the cursor has a red `!`, or what the hidden
+/// auto-run files of the directory do, for the status bar.
+fn warning_line(filer: &Filer, keymap: &Keymap) -> Option<Line<'static>> {
+    let pane = filer.active_pane();
+    let flag = Span::styled(
+        "! ",
+        Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+    );
+    let text = Style::new().fg(Color::Yellow);
+    if let Some(reason) = pane.current().and_then(|e| filer.entry_warning(e)) {
+        return Some(Line::from(vec![flag, Span::styled(reason, text)]));
+    }
+    let (name, finding) = filer.hidden_autorun(filer.active()).first()?;
+    let lang = filer.lang();
+    let mut msg = format!("{}: {}", sanitize(name), finding.reason(lang));
+    if let Some(k) = keymap.keys_for(Action::ToggleHidden).first() {
+        msg.push_str(&tr!(
+            lang,
+            "  ({k}: show hidden)",
+            "  （{k}: 隠しファイルを表示）"
+        ));
+    }
+    Some(Line::from(vec![flag, Span::styled(msg, text)]))
+}
+
 /// Keys shown in the status bar when there is no message. Help comes
 /// first so it stays visible on narrow terminals.
 const STATUS_HINTS: &[(Action, Text)] = &[
@@ -868,21 +907,26 @@ fn draw_status(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
             Line::styled(sanitize(msg).into_owned(), Style::new().fg(Color::Red))
         }
         Some(msg) => Line::styled(sanitize(msg).into_owned(), Style::new().fg(Color::Green)),
-        None => {
-            let lang = filer.lang();
-            let spans: Vec<Span> = STATUS_HINTS
-                .iter()
-                .filter_map(|(a, label)| {
-                    keymap
-                        .keys_for(*a)
-                        .first()
-                        .map(|k| Span::raw(format!(" {k}:{} ", label.get(lang))))
-                })
-                .collect();
-            Line::from(spans).style(Style::new().fg(Color::DarkGray))
-        }
+        None => match warning_line(filer, keymap) {
+            Some(line) => line,
+            None => hint_line(filer, keymap),
+        },
     };
     frame.render_widget(Paragraph::new(line), area);
+}
+
+fn hint_line(filer: &Filer, keymap: &Keymap) -> Line<'static> {
+    let lang = filer.lang();
+    let spans: Vec<Span> = STATUS_HINTS
+        .iter()
+        .filter_map(|(a, label)| {
+            keymap
+                .keys_for(*a)
+                .first()
+                .map(|k| Span::raw(format!(" {k}:{} ", label.get(lang))))
+        })
+        .collect();
+    Line::from(spans).style(Style::new().fg(Color::DarkGray))
 }
 
 #[cfg(test)]
@@ -1238,6 +1282,49 @@ mod help_tests {
         assert!(s.contains("!cat.jpg"), "{s}");
         assert!(s.contains(" dog.jpg"), "{s}");
         assert!(!s.contains("!dog.jpg"), "{s}");
+    }
+
+    #[test]
+    fn autorun_files_are_explained() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join(".vscode")).unwrap();
+        std::fs::write(
+            tmp.path().join(".vscode").join("tasks.json"),
+            r#"{"tasks":[{"runOptions":{"runOn":"folderOpen"}}]}"#,
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("a.scf"), "[Shell]").unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        let render = |filer: &mut Filer| {
+            let mut term = Terminal::new(TestBackend::new(160, 10)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            screen(&term)
+        };
+        render(&mut filer);
+        filer.tick();
+        while filer.is_checking_content() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            filer.tick();
+        }
+        // The cursor is on "..": the status bar explains the hidden folder.
+        let s = render(&mut filer);
+        assert!(s.contains("! hidden: .vscode"), "{s}");
+        assert!(s.contains("runOn: folderOpen"), "{s}");
+        assert!(s.contains(".: show hidden"), "{s}");
+        // On the marked file: its own reason.
+        filer.apply(Action::CursorDown, 10);
+        let s = render(&mut filer);
+        assert!(s.contains("!a.scf"), "{s}");
+        assert!(s.contains("! An Explorer command file"), "{s}");
+
+        filer.set_lang(Lang::Ja);
+        let s = render(&mut filer);
+        assert!(s.contains("! 隠し: .vscode"), "{s}");
+        assert!(s.contains("Explorer コマンドファイル"), "{s}");
     }
 
     #[test]

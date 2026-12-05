@@ -315,7 +315,11 @@ the file:
 - has control or invisible characters in its name (see below);
 - is a program, script or shortcut behind a picture, document or text
   name (`cat.jpg` that is really an `.exe`; see below);
-- was downloaded from the internet (Windows "Mark of the Web").
+- was downloaded from the internet (Windows "Mark of the Web");
+- acts as soon as it is opened even though it looks like a setting: an
+  Explorer command file (`.scf`), a `.url` or library file pointing to
+  another computer, a `.desktop` launcher outside the usual places (see
+  "Files that run when a folder is opened" below).
 
 A symbolic link is judged by the file it points to, and the dialog shows
 that real path. File names are never passed through a shell (`cmd /c`,
@@ -354,6 +358,51 @@ freezes the screen), once per file version. Directories, FIFOs and devices
 are never opened, and Windows "online-only" cloud files (OneDrive) are
 skipped so that looking never downloads them. Turn it off with
 `[open] check_content = false`.
+
+### Files that run when a folder is opened
+
+Some files make something run without being opened themselves: just
+showing the folder in Explorer, opening it in VS Code, or entering it in a
+shell is enough. A downloaded project or a USB stick can carry them next to
+harmless files. wfiler points them out with a red `!` and explains each in
+the status bar when the cursor is on it:
+
+| File | What runs, and when |
+|---|---|
+| `.vscode/tasks.json` with `"runOn": "folderOpen"` | A task, as soon as the folder is opened in VS Code |
+| `.vscode/settings.json` (or `*.code-workspace`) that chooses a program: `python.defaultInterpreterPath`, `*.executablePath`, `terminal.integrated.*`, `git.path`, `task.allowAutomaticTasks` ... | That program, when VS Code opens the folder |
+| `devcontainer.json` with `initializeCommand` | A command on this computer, before the dev container starts |
+| `.envrc` | Run by direnv each time a shell enters the folder (once allowed) |
+| `.git/config` with a `core.fsmonitor` command or a `filter` (except Git LFS) | A command on `git status`, which prompts and editors run on entering |
+| `.git/hooks/*` (not `*.sample`, executable on Linux) | A script on commit, checkout and so on |
+| `autorun.inf` | The program Windows starts when the drive or disc is opened |
+| `desktop.ini` with `CLSID` / `UICLSID` (outside the Windows folder) | Other code loaded by Explorer for the folder |
+| `.scf` | Read by Explorer as soon as the folder is shown |
+| `desktop.ini`, `.url`, `.library-ms`, `.searchConnector-ms` pointing to `\\host\...` or a URL | Windows connects to that computer when the folder is shown, which can hand over the Windows sign-in (NTLM hash) |
+| `.desktop` outside `applications`, `autostart` and the desktop | Its command, when opened; its shown name can differ from the file name |
+| `.bashrc`, `.profile`, `.zshrc` ... outside the home folder | Every new shell, if copied home |
+
+Hidden ones (`.vscode`, `.devcontainer`, `.git`, `.envrc`, Windows' hidden
+`desktop.ini`) are named at the bottom of the pane while hidden files are
+not shown (`! hidden: .vscode`), and the status bar explains the first one.
+Folders are judged by what is inside: `.vscode` gets the `!` only when its
+`tasks.json` or `settings.json` would run something.
+
+To keep false alarms rare, only these well-known names in their usual
+places are looked at, and most are judged by their content: a normal
+`tasks.json`, `desktop.ini`, web shortcut or Git LFS setup is not flagged,
+and build files such as `Makefile` or `package.json`, which only run when
+asked to, are left alone. Only small files are read (at most 64 KiB), on
+the same background thread as the disguised-program check. Opening an
+`.scf`, a remote `.url` or library file, or a stray `.desktop` file asks
+first; for the others the reason is added when opening asks for another
+reason.
+
+Turn the check off with `[open] check_autorun = false`, or drop some kinds
+with `[open] autorun_ignore = ["direnv", "shell_startup"]` (the kinds are
+`autorun_inf`, `desktop_ini`, `explorer_command`, `remote_share`,
+`vscode_tasks`, `vscode_settings`, `devcontainer`, `direnv`, `git_hook`,
+`git_config`, `desktop_launcher`, `shell_startup`).
 
 ### Safe display of file names
 
@@ -519,7 +568,9 @@ crates/
                  and the directory list they share (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
                  detection (mouse.rs), safe display of names (sanitize.rs),
-                 disguised-program check from the first bytes (content.rs)
+                 disguised-program check from the first bytes (content.rs),
+                 files that run when a folder is opened (autorun.rs) and
+                 the background thread for both checks (scan.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```

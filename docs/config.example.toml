@@ -111,7 +111,8 @@ mouse = true
 # confirm_extensions = [
 #   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
 #   "appref-ms", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf",
-#   "wsh", "hta", "reg", "lnk", "url", "scf", "inf", "jar", "py", "pyw", "pl",
+#   "wsh", "hta", "reg", "lnk", "url", "scf", "library-ms",
+#   "searchconnector-ms", "settingcontent-ms", "inf", "jar", "py", "pyw", "pl",
 #   "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage",
 #   "deb", "rpm",
 # ]
@@ -123,3 +124,15 @@ mouse = true
 # get a red "!" in the list and opening them asks first. Only files on
 # screen are read, in the background.
 # check_content = true
+# Point out files that make something run just by opening their folder (in
+# Explorer, VS Code, a dev container, a shell): a VS Code task that runs on
+# folder open, a desktop.ini or .scf that contacts another computer, a Git
+# config that runs a command on "git status", and so on. They get a red "!"
+# and the reason is shown in the status bar; hidden ones (.vscode, .git) are
+# listed at the bottom of the pane. Only small, well-known files are read.
+# check_autorun = true
+# Kinds not to point out:
+#   autorun_inf, desktop_ini, explorer_command, remote_share, vscode_tasks,
+#   vscode_settings, devcontainer, direnv, git_hook, git_config,
+#   desktop_launcher, shell_startup
+# autorun_ignore = ["direnv", "shell_startup"]

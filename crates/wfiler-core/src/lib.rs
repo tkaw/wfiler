@@ -7,6 +7,7 @@
 //! a [`Keymap`], and feeds the resulting [`Action`]s to [`Filer::apply`].
 
 pub mod action;
+pub mod autorun;
 pub mod bookmark;
 pub mod columns;
 pub mod config;
@@ -27,10 +28,12 @@ pub mod picker;
 pub mod recent;
 pub mod safety;
 pub mod sanitize;
+pub mod scan;
 pub mod search;
 pub mod sort;
 
 pub use action::Action;
+pub use autorun::{AutoRunPolicy, Finding};
 pub use bookmark::{Bookmark, Bookmarks};
 pub use columns::{Clock, Column};
 pub use config::Config;
