@@ -12,8 +12,9 @@
 //! - links (symbolic links, Windows junctions) are never followed, so the
 //!   search cannot loop or wander outside the folders it was given;
 //! - FIFOs, devices and other special files are never opened (they could
-//!   block), nor are cloud "online-only" files (reading would download
-//!   them);
+//!   block), nor are cloud files and folders that are not on this
+//!   computer (OneDrive "online-only" on Windows, iCloud Drive and other
+//!   "dataless" files on macOS): reading them would download them;
 //! - binary files are skipped, and so are files over
 //!   [`GrepSettings::max_file_bytes`];
 //! - hidden files and folders are skipped unless the pane shows them;
@@ -268,7 +269,10 @@ impl Grep {
         let roots = self.roots.clone();
         let spawned = thread::Builder::new()
             .name("wfiler-grep".into())
-            .spawn(move || job.run(roots));
+            .spawn(move || {
+                content::never_download_on_this_thread();
+                job.run(roots)
+            });
         if spawned.is_ok() {
             self.worker = Some((rx, cancel));
         } else {
@@ -683,7 +687,13 @@ impl Walk {
                 self.stats.skipped += 1;
             } else if let Some(disk) = self.disk(&path, &meta, parent) {
                 if ft.is_dir() {
-                    self.list(&path, disk, &mut stack);
+                    // A folder kept only in the cloud: listing it would
+                    // download its entries.
+                    if content::is_cloud_placeholder(&meta) {
+                        self.stats.skipped += 1;
+                    } else {
+                        self.list(&path, disk, &mut stack);
+                    }
                 } else {
                     self.file(&path, &meta);
                 }
