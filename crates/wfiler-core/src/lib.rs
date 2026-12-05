@@ -23,6 +23,7 @@ pub mod keymap;
 pub mod lang;
 pub mod launch;
 pub mod mouse;
+pub mod names;
 pub mod ops;
 pub mod origin;
 pub mod pane;

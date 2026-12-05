@@ -133,6 +133,12 @@ impl Dialog {
         }
     }
 
+    /// Replace the body lines (cleaned like the constructors do).
+    pub fn with_lines(mut self, lines: Vec<String>) -> Self {
+        self.lines = lines.into_iter().map(clean).collect();
+        self
+    }
+
     /// The buttons of a question dialog. Empty for text input, which is
     /// answered by submitting (Enter) or cancelling (Esc).
     pub fn options(&self) -> &'static [DialogOption] {

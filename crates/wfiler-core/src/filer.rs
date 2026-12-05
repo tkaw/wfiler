@@ -14,6 +14,7 @@ use crate::entry::{Entry, EntryKind};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
 use crate::lang::Lang;
 use crate::launch;
+use crate::names;
 use crate::ops;
 use crate::pane::Pane;
 use crate::picker::{Picker, PickerCommand, PickerKind};
@@ -1464,13 +1465,28 @@ impl Filer {
             Pending::Rename { path, original } => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
                     if name != original {
-                        self.rename(&path, &name);
+                        match names::check(&name, false) {
+                            Ok(()) => self.rename(&path, &name),
+                            Err(p) => {
+                                let shown = file_name(&path);
+                                let title = tr!(self.lang, "Rename {shown}", "名前の変更: {shown}");
+                                self.retry_name(title, &name, p);
+                                self.pending = Some(Pending::Rename { path, original });
+                            }
+                        }
                     }
                 }
             }
             Pending::MakeDir => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
-                    self.make_dir(&name);
+                    match names::check(&name, true) {
+                        Ok(()) => self.make_dir(&name),
+                        Err(p) => {
+                            let title = self.lang.pick("Make directory", "フォルダを作成");
+                            self.retry_name(title.to_string(), &name, p);
+                            self.pending = Some(Pending::MakeDir);
+                        }
+                    }
                 }
             }
             Pending::Open { path } => {
@@ -1716,6 +1732,15 @@ impl Filer {
             original: entry.name.clone(),
         });
         self.dialog = Some(Dialog::text_input(title, input));
+    }
+
+    /// Ask for a name again, keeping what was typed and saying why it
+    /// was refused, so the user can fix it instead of starting over.
+    fn retry_name(&mut self, title: String, typed: &str, problem: names::NameProblem) {
+        let mut dialog = Dialog::text_input(title, LineInput::new(typed))
+            .with_lines(vec![problem.message(self.lang)]);
+        dialog.danger = true;
+        self.dialog = Some(dialog);
     }
 
     fn rename(&mut self, path: &Path, name: &str) {
@@ -2214,6 +2239,63 @@ mod tests {
         f.choose(Choice::Cancel);
         f.wait_for_job();
         assert!(!a.path().join("z").exists());
+    }
+
+    #[test]
+    fn refused_name_asks_again_with_the_reason() {
+        let (a, _b, mut f) = setup();
+        // Refused on every OS: going up out of the folder.
+        f.apply(Action::MakeDir, 10);
+        for c in "../out".chars() {
+            f.dialog_input_mut().unwrap().insert(c);
+        }
+        f.choose(Choice::Yes);
+        let d = f.dialog().expect("asked again");
+        assert_eq!(d.input().unwrap().text(), "../out");
+        assert_eq!(d.lines.len(), 1);
+        assert!(d.danger);
+        // Fix it and try again.
+        let input = f.dialog_input_mut().unwrap();
+        input.clear_to_start();
+        for c in "ok".chars() {
+            input.insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(f.dialog().is_none());
+        assert!(a.path().join("ok").is_dir());
+
+        // Rename keeps the target after a refused name.
+        select(&mut f, "one.txt");
+        f.apply(Action::Rename, 10);
+        let input = f.dialog_input_mut().unwrap();
+        input.clear_to_start();
+        for c in "a/b".chars() {
+            input.insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(f.dialog().unwrap().lines[0].contains('/'));
+        let input = f.dialog_input_mut().unwrap();
+        input.clear_to_start();
+        for c in "dos.txt".chars() {
+            input.insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(a.path().join("dos.txt").exists());
+        assert!(!a.path().join("one.txt").exists());
+
+        // Windows-only problems are refused there, allowed elsewhere.
+        f.apply(Action::MakeDir, 10);
+        for c in "NUL".chars() {
+            f.dialog_input_mut().unwrap().insert(c);
+        }
+        f.choose(Choice::Yes);
+        if cfg!(windows) {
+            assert!(f.dialog().unwrap().lines[0].contains("NUL"));
+            f.choose(Choice::Cancel);
+        } else {
+            assert!(f.dialog().is_none());
+            assert!(a.path().join("NUL").is_dir());
+        }
     }
 
     /// Start a copy that stops at a conflict, then hide the question as if
