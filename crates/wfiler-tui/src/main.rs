@@ -105,8 +105,13 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
         filer.tick();
         terminal.draw(|frame| hits = ui::draw(frame, filer, &config.keymap, help.as_mut()))?;
         let page = hits.rows;
-        // Redraw often while a job runs so its progress moves.
-        let timeout = if filer.is_busy() { 100 } else { 500 };
+        // Redraw often while a job runs so its progress moves, and while
+        // files on screen are being checked so their marks show up.
+        let timeout = if filer.is_busy() || filer.is_checking_content() {
+            100
+        } else {
+            500
+        };
         if !event::poll(Duration::from_millis(timeout))? {
             continue;
         }

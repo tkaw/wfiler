@@ -20,6 +20,8 @@ pub struct Pane {
     /// Index of the first visible row. Kept here so every front end scrolls
     /// the same way; call [`Pane::scroll_into_view`] before drawing.
     offset: usize,
+    /// Rows shown, as last given to [`Pane::scroll_into_view`].
+    height: usize,
     marked: HashSet<PathBuf>,
     show_hidden: bool,
     /// How entries are ordered. Kept when the directory changes.
@@ -59,6 +61,7 @@ impl Pane {
             filter: None,
             cursor: 0,
             offset: 0,
+            height: 0,
             marked: HashSet::new(),
             show_hidden,
             sort,
@@ -81,6 +84,18 @@ impl Pane {
 
     pub fn offset(&self) -> usize {
         self.offset
+    }
+
+    /// The entries on screen: from the scroll offset, as many as the last
+    /// [`Pane::scroll_into_view`] showed (only the cursor's before that).
+    pub fn visible(&self) -> &[Entry] {
+        if self.height == 0 {
+            let c = self.cursor.min(self.entries.len());
+            return &self.entries[c..(c + 1).min(self.entries.len())];
+        }
+        let start = self.offset.min(self.entries.len());
+        let end = (start + self.height).min(self.entries.len());
+        &self.entries[start..end]
     }
 
     pub fn current(&self) -> Option<&Entry> {
@@ -265,6 +280,7 @@ impl Pane {
     /// Adjust the scroll offset so the cursor is visible in `height` rows.
     pub fn scroll_into_view(&mut self, height: usize) {
         let height = height.max(1);
+        self.height = height;
         if self.cursor < self.offset {
             self.offset = self.cursor;
         } else if self.cursor >= self.offset + height {

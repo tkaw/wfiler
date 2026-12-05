@@ -333,12 +333,47 @@ the file:
 - hides its real extension behind a document-like one (`invoice.pdf.exe`)
   or behind invisible right-to-left characters;
 - has control or invisible characters in its name (see below);
+- is a program, script or shortcut behind a picture, document or text
+  name (`cat.jpg` that is really an `.exe`; see below);
 - was downloaded from the internet (Windows "Mark of the Web").
 
 A symbolic link is judged by the file it points to, and the dialog shows
 that real path. File names are never passed through a shell (`cmd /c`,
 `sh -c`), for opening or for the editor, so special characters in a name
 cannot run commands.
+
+### Programs disguised as documents
+
+The name of a file says nothing certain about what is inside: a program
+renamed `cat.jpg` or `invoice.pdf`, or saved with no extension, still is a
+program, and may be renamed back or run by another tool later. Programs
+and the like start with a fixed signature, so wfiler reads the first 512
+bytes of a file and compares them with its name. It recognizes:
+
+| Content | Signature |
+|---|---|
+| Windows program (`.exe`, `.dll`, `.scr`, ...) | `MZ` with a `PE` header |
+| Linux program | `\x7fELF` |
+| macOS program | Mach-O |
+| Script | `#!/...` |
+| Windows shortcut (can run any command) | `.lnk` header |
+| Windows installer (`.msi`) or old Office file that can hold macros | OLE compound file |
+| HTML application (runs with full rights) | `<HTA:APPLICATION` |
+
+When such content has a name ending in a picture, document, media, text or
+archive extension (`.jpg .png .pdf .txt .docx .mp4 .zip ...`), or has no
+extension at all (programs and `#!` scripts without one are normal on Linux
+and are left to the execute-permission check), the file gets a red `!` in
+the list and opening it asks first, saying what the content really is. An
+honest name is never flagged: `setup.exe`, `tool.dll`, `run.sh`, an old
+`.doc` (which is an OLE file), an encrypted `.docx`.
+
+Checking stays out of the way: only the files on screen are read, only
+their first 512 bytes, on a background thread (a slow network drive never
+freezes the screen), once per file version. Directories, FIFOs and devices
+are never opened, and Windows "online-only" cloud files (OneDrive) are
+skipped so that looking never downloads them. Turn it off with
+`[open] check_content = false`.
 
 ### Safe display of file names
 
@@ -503,7 +538,8 @@ crates/
                  recent directories (recent.rs), bookmarks (bookmark.rs)
                  and the directory list they share (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
-                 detection (mouse.rs), safe display of names (sanitize.rs)
+                 detection (mouse.rs), safe display of names (sanitize.rs),
+                 disguised-program check from the first bytes (content.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
