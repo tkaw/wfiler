@@ -247,6 +247,8 @@ impl Grep {
             batch: Vec::new(),
             found: 0,
             last_send: Instant::now(),
+            buf: Vec::new(),
+            lower: String::new(),
         };
         let roots = self.roots.clone();
         let spawned = thread::Builder::new()
@@ -572,6 +574,11 @@ struct Walk {
     batch: Vec<GrepHit>,
     found: usize,
     last_send: Instant,
+    /// Reused for every file, so that a search does not ask the memory
+    /// allocator for two file-sized blocks per file (slow with musl, the
+    /// static Linux build, which maps and unmaps large blocks each time).
+    buf: Vec<u8>,
+    lower: String,
 }
 
 /// How often found lines are sent to the screen.
@@ -652,9 +659,16 @@ impl Walk {
             self.stats.files += 1;
             return;
         }
-        let bytes = match read(path, self.settings.max_file_bytes) {
-            Ok(Some(b)) => b,
-            Ok(None) => {
+        let mut bytes = std::mem::take(&mut self.buf);
+        let read = read(path, self.settings.max_file_bytes, &mut bytes);
+        self.read_file(path, &bytes, read);
+        self.buf = bytes;
+    }
+
+    fn read_file(&mut self, path: &Path, bytes: &[u8], read: std::io::Result<bool>) {
+        match read {
+            Ok(true) => {}
+            Ok(false) => {
                 self.stats.skipped += 1;
                 return;
             }
@@ -668,7 +682,7 @@ impl Walk {
             self.stats.large += 1;
             return;
         }
-        let Some(text) = text_of(&bytes) else {
+        let Some(text) = text_of(bytes) else {
             self.stats.binary += 1;
             return;
         };
@@ -683,13 +697,24 @@ impl Walk {
         // characters go through the matcher, which also normalizes them
         // (a full-width "ＴＯＤＯ" matches "todo").
         let fast = self.matcher.plain_ascii();
-        let lowered = match fast {
+        let mut lower = std::mem::take(&mut self.lower);
+        let hay = match fast {
             Some((pat, false)) if pat.bytes().any(|b| b.is_ascii_alphabetic()) => {
-                Some(text.to_ascii_lowercase())
+                lower.clear();
+                lower.push_str(text);
+                lower.make_ascii_lowercase();
+                &lower[..]
             }
-            _ => None,
+            _ => text,
         };
-        let hay = lowered.as_deref().unwrap_or(text);
+        self.search_in(path, text, hay);
+        self.lower = lower;
+    }
+
+    /// Search `text`, with `hay` its lower-cased copy when case does not
+    /// matter for a plain ASCII query.
+    fn search_in(&mut self, path: &Path, text: &str, hay: &str) {
+        let fast = self.matcher.plain_ascii();
         // Whether an ASCII line can match at all.
         let anywhere = fast.is_none_or(|(pat, _)| hay.contains(pat));
         if !anywhere && text.is_ascii() {
@@ -762,17 +787,19 @@ fn text_of(bytes: &[u8]) -> Option<std::borrow::Cow<'_, str>> {
     preview::decode(bytes, false).map(|(s, _)| Cow::Owned(s))
 }
 
-/// Read a whole regular file, at most `max + 1` bytes. `None` when it
-/// turned out not to be a regular file (swapped for a FIFO).
-fn read(path: &Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+/// Read a whole regular file, at most `max + 1` bytes, into `bytes`
+/// (emptied first). False when it turned out not to be a regular file
+/// (swapped for a FIFO).
+fn read(path: &Path, max: u64, bytes: &mut Vec<u8>) -> std::io::Result<bool> {
+    bytes.clear();
     let file = content::open_no_block(path)?;
     let meta = file.metadata()?;
     if !meta.is_file() {
-        return Ok(None);
+        return Ok(false);
     }
-    let mut bytes = Vec::with_capacity(meta.len().min(max) as usize);
-    file.take(max + 1).read_to_end(&mut bytes)?;
-    Ok(Some(bytes))
+    bytes.reserve(meta.len().min(max) as usize);
+    file.take(max + 1).read_to_end(bytes)?;
+    Ok(true)
 }
 
 fn relative(path: &Path, base: &Path) -> String {
