@@ -69,6 +69,14 @@ pub fn handle(
         return Outcome::Continue;
     }
 
+    // The wheel scrolls the preview; clicks there do nothing.
+    if hits.preview.is_some_and(|r| r.contains(pos)) {
+        if wheel != 0 {
+            filer.scroll_preview(wheel);
+        }
+        return Outcome::Continue;
+    }
+
     let Some((side, row)) = hits.pane_at(pos) else {
         return Outcome::Continue;
     };

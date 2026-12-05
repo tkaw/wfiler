@@ -59,6 +59,8 @@ fn main() -> Result<()> {
     filer.set_sort(config.sort);
     filer.set_columns(config.columns.clone());
     filer.set_open_policy(config.open_policy.clone());
+    filer.set_preview_settings(config.preview);
+    filer.set_mark_ai_files(config.mark_ai_files);
     let recent_error = load_recent(&mut filer, &config);
     let bookmarks_error = load_bookmarks(&mut filer);
     if let Some(err) = config_error.or(recent_error).or(bookmarks_error) {
@@ -107,11 +109,12 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
         let page = hits.rows;
         // Redraw often while a job runs so its progress moves, and while
         // files on screen are being checked so their marks show up.
-        let timeout = if filer.is_busy() || filer.is_checking_content() {
-            100
-        } else {
-            500
-        };
+        let timeout =
+            if filer.is_busy() || filer.is_checking_content() || filer.preview().is_loading() {
+                100
+            } else {
+                500
+            };
         if !event::poll(Duration::from_millis(timeout))? {
             continue;
         }

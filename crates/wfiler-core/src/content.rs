@@ -277,7 +277,7 @@ pub fn read_start(path: &Path, len: usize) -> io::Result<Vec<u8>> {
 }
 
 #[cfg(target_os = "linux")]
-fn open_no_block(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_no_block(path: &Path) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     const O_NONBLOCK: i32 = 0o4000;
     fs::OpenOptions::new()
@@ -287,14 +287,14 @@ fn open_no_block(path: &Path) -> io::Result<fs::File> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn open_no_block(path: &Path) -> io::Result<fs::File> {
+pub(crate) fn open_no_block(path: &Path) -> io::Result<fs::File> {
     fs::File::open(path)
 }
 
 /// OneDrive and other cloud "online-only" files: reading them would
 /// download them.
 #[cfg(windows)]
-fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
@@ -303,7 +303,7 @@ fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_cloud_placeholder(_: &fs::Metadata) -> bool {
+pub(crate) fn is_cloud_placeholder(_: &fs::Metadata) -> bool {
     false
 }
 

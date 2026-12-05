@@ -59,6 +59,9 @@ FD / AFX と同じく、コマンドはキーを 1 回押すとすぐ実行さ�
 | `D`, `Shift+Delete` | 確認のうえ完全に削除 |
 | `r` / `k` | 名前変更 / フォルダ作成（`a/b` で階層をまとめて作成） |
 | `Esc` | 実行中のコピー / 移動 / 削除を取り消す（確認あり）、または絞り込みを解除 |
+| `v`, `F3` | カーソル位置のファイルの中身を反対側のペインに表示し、隠れた文を指摘（オン / オフ） |
+| `J`, `Shift+Down` / `K`, `Shift+Up` | プレビューを 1 行スクロール（`Shift+PageDown` / `Shift+PageUp` で 1 ページ） |
+| `}` / `{` | プレビューで次 / 前の検出箇所へ |
 | `?`, `F1` | キー一覧を表示 |
 | `q` | 終了 |
 
@@ -81,6 +84,8 @@ FD / AFX と同じく、コマンドはキーを 1 回押すとすぐ実行さ�
 | `y` / `p` | 反対側のペインへコピー / 移動 |
 | `D`, `Delete` / `X`, `Shift+Delete` | ゴミ箱へ削除 / 完全に削除 |
 | `K` | フォルダ作成 |
+| `P`, `F3` | プレビューのオン / オフ |
+| `Ctrl+e` / `Ctrl+y`, `Ctrl+d` / `Ctrl+u` | プレビューを 1 行 / 1 ページスクロール（`Shift+` 矢印・ページキーも可） |
 
 vim プリセットには `F5` はありません（再読み込みは `Ctrl+r`）。
 
@@ -390,6 +395,65 @@ Git LFS の設定には付きません。`Makefile` や `package.json` のよう
 `devcontainer`、`direnv`、`git_hook`、`git_config`、`desktop_launcher`、
 `shell_startup`）。
 
+### プレビューと AI への隠れた指示
+
+`v`（または `F3`）で、カーソル位置のファイルの先頭を反対側のペインにテキスト
+として表示します。もう一度押すまでカーソルに合わせて切り替わります。カーソルは
+一覧に置いたまま、`J` / `K`（または `Shift+Down` / `Shift+Up`、
+`Shift+PageDown` / `Shift+PageUp`、プレビュー上でのマウスホイール）で
+スクロールできます。
+
+- 読むのは先頭の最大 256 KiB だけです（`[preview] max_kib`）。読み込みは
+  裏で行います。ほかの検査と同じく、FIFO やデバイス、OneDrive のオンライン
+  専用ファイル（読むとダウンロードされる）は読みません。
+- UTF-8 と UTF-16（BOM の有無を問わず）、Shift_JIS、EUC-JP、ISO-2022-JP を
+  判別し、文字コードを下端に表示します。バイナリファイルは表示せず、
+  プログラムならその種類を示します。
+- エスケープシーケンスなどの制御文字は `␛` などの記号で、見えない文字は
+  `<U+200B>` で、見えないタグ文字で書かれた文は `<TAG:その文>` で、連続した
+  異体字セレクタは `<VS×12>` で表示します。ファイルの中身がそのまま端末に
+  届くことはありません。
+
+AI アシスタントはファイルを読むと、人間には見えていない指示に従ってしまう
+ことがあります。プレビューはそのような文を見つけて強調し（見えない文字は赤、
+それ以外は黄）、種類ごとの件数と、いま注目している箇所の理由を本文の上に
+表示します。`}` / `{` で検出箇所を順に移動できます。
+
+| 種類（`check_ignore` での名前） | 指摘するもの |
+|---|---|
+| 見えない文字（`invisible`） | 必要のない場所にあるゼロ幅スペース・結合子などの見えない文字 |
+| 向き制御（`bidi`） | 文字の向きを変える制御文字。見た目と実際の並びが変わる |
+| タグ文字（`tags`） | Unicode のタグ文字。見えない文になっており、復元して表示 |
+| 異体字セレクタ（`variation_selectors`） | 連続した異体字セレクタ。隠しデータを運べる（文なら復元して表示） |
+| コメント（`comment`） | 文を含む Markdown のコメント（`<!-- ... -->`、`[//]: # (...)`）。表示すると消える |
+| 隠し HTML（`hidden_html`） | Markdown 内の `display:none`、`visibility:hidden`、`font-size:0`、`opacity:0` |
+| 指示文（`phrase`） | 注入された指示によくある英日の言い回し（「これまでの指示を無視」「ユーザーには知らせない」"ignore all previous instructions"、"if you are an AI" など）と、文章ファイル中の `<\|im_start\|>` などのチャット書式の記号 |
+| Base64（`base64`） | 40 文字以上で、読める文に復元できる Base64（復元した文を表示） |
+
+誤検知で使い勝手を損なわないよう、正しい絵文字の組み合わせ・旗・漢字の
+異体字、右から左に書く文中の向きマーク、短いコメントやツール向けの指示
+（`<!-- prettier-ignore -->`）、バイナリの Base64（画像・ハッシュ）は指摘
+しません。指摘は説明だけで、操作を止めることはありません。判定はすべて
+この PC 上で、テキストだけから行います。
+
+AI コーディングアシスタントが読み込んで従うファイルには一覧で紫の `@` が付き、
+ステータスバーに理由が出ます。対象は指示ファイル（`CLAUDE.md`、`AGENTS.md`、
+`GEMINI.md`、`.cursorrules`、`.windsurfrules`、`.clinerules`、
+`.github/copilot-instructions.md`、`*.instructions.md`、`*.prompt.md`、
+`SKILL.md`）、プログラムを起動できる設定（`.mcp.json`、`.vscode/mcp.json`、
+`.claude/settings.json`）、ツールのフォルダ（`.claude`、`.cursor`、
+`.windsurf`、`.gemini` など）です。隠しファイルを表示していないときは、
+隠れているものをペイン下端に表示します（`@ AI: .claude`）。名前だけで判定する
+ので、中身はプレビューで確認してください。
+
+```toml
+[preview]
+max_kib = 256                 # 1〜16384
+check_text = true             # false: 指摘しない
+check_ignore = ["comment"]    # 指摘しない種類（上の表の名前）
+mark_ai_files = true          # false: @ を付けない
+```
+
 ### ファイル名の安全な表示
 
 ファイル名には、端末が表示せずに従ってしまう文字を含めることができます。
@@ -552,7 +616,9 @@ crates/
                  名前の安全な表示 (sanitize.rs)、先頭バイトによる偽装
                  プログラムの検出 (content.rs)、フォルダを開くだけで動く
                  ファイルの検出 (autorun.rs)、両方の検査を行う
-                 バックグラウンドスレッド (scan.rs)
+                 バックグラウンドスレッド (scan.rs)、テキストのプレビュー
+                 (preview.rs)、AI に向けた隠れた文の検出 (textcheck.rs)、
+                 AI アシスタントが従うファイルの判定 (aifiles.rs)
   wfiler-tui/    端末用フロントエンド（ratatui + crossterm）。`wfiler`
                  バイナリを作る
 ```
@@ -564,7 +630,9 @@ crates/
 `Action::Open` です。フォルダ一覧を開いている間（`Filer::picker`）は
 `Filer::picker_mut` で移動・入力し、`Filer::picker_command` で実行します。
 最近使ったフォルダとブックマークの保存先はフロントエンドが決めます
-（`RecentDirs::load`、`Bookmarks::load`）。
+（`RecentDirs::load`、`Bookmarks::load`）。プレビューの状態は
+`Filer::preview`（`PreviewPanel`）で、`TextBody::segments` が各行を、
+無害化済みでどの検出箇所に属するかが分かる断片として返します。
 
 ## ライセンス
 

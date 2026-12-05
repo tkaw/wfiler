@@ -69,6 +69,17 @@ pub enum Action {
     MakeDir,
     /// Stop the copy, move or delete running in the background.
     CancelJob,
+    /// Show the file under the cursor as text in the other pane (on /
+    /// off), with hidden text for AI pointed out.
+    TogglePreview,
+    /// Scroll the preview by a line or a page.
+    PreviewDown,
+    PreviewUp,
+    PreviewPageDown,
+    PreviewPageUp,
+    /// Jump to the next / previous finding in the preview.
+    PreviewNextFinding,
+    PreviewPrevFinding,
     /// Show the list of key bindings.
     Help,
     Quit,
@@ -121,6 +132,13 @@ impl Action {
         (Action::Rename, "rename"),
         (Action::MakeDir, "make_dir"),
         (Action::CancelJob, "cancel_job"),
+        (Action::TogglePreview, "preview"),
+        (Action::PreviewDown, "preview_down"),
+        (Action::PreviewUp, "preview_up"),
+        (Action::PreviewPageDown, "preview_page_down"),
+        (Action::PreviewPageUp, "preview_page_up"),
+        (Action::PreviewNextFinding, "preview_next_finding"),
+        (Action::PreviewPrevFinding, "preview_prev_finding"),
         (Action::Help, "help"),
         (Action::Quit, "quit"),
     ];
@@ -221,6 +239,26 @@ impl Action {
             Action::CancelJob => Text::new(
                 "Cancel the running copy / move / delete, or clear the filter",
                 "実行中のコピー / 移動 / 削除を中止、または絞り込みを解除",
+            ),
+            Action::TogglePreview => Text::new(
+                "Preview the file in the other pane, pointing out hidden text (on / off)",
+                "反対側のペインにファイルの中身を表示し、隠れた文を指摘（オン / オフ）",
+            ),
+            Action::PreviewDown => Text::new("Scroll the preview down", "プレビューを下へ"),
+            Action::PreviewUp => Text::new("Scroll the preview up", "プレビューを上へ"),
+            Action::PreviewPageDown => Text::new(
+                "Scroll the preview a page down",
+                "プレビューを 1 ページ下へ",
+            ),
+            Action::PreviewPageUp => {
+                Text::new("Scroll the preview a page up", "プレビューを 1 ページ上へ")
+            }
+            Action::PreviewNextFinding => {
+                Text::new("Next finding in the preview", "プレビューで次の検出箇所へ")
+            }
+            Action::PreviewPrevFinding => Text::new(
+                "Previous finding in the preview",
+                "プレビューで前の検出箇所へ",
             ),
             Action::Help => Text::new("Show this help", "このヘルプを表示"),
             Action::Quit => Text::new("Quit", "終了"),

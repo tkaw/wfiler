@@ -15,6 +15,7 @@ toml.workspace = true
 trash.workspace = true
 open.workspace = true
 unicode-normalization.workspace = true
+encoding_rs.workspace = true
 sys-locale.workspace = true
 
 [dev-dependencies]

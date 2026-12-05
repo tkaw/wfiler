@@ -29,11 +29,18 @@ pub struct Findings {
 pub struct Checks {
     pub content: bool,
     pub autorun: AutoRunPolicy,
+    /// Also list hidden AI assistant files (`.claude`, `.cursorrules`) of
+    /// a directory (see [`crate::aifiles`]).
+    pub ai_files: bool,
 }
 
 impl Checks {
     fn any(&self) -> bool {
         self.content || self.autorun.enabled
+    }
+
+    fn wants_hidden(&self) -> bool {
+        self.autorun.enabled || self.ai_files
     }
 
     fn wants_content(&self, e: &Entry) -> bool {
@@ -83,6 +90,7 @@ enum Job {
         token: u64,
         dir: PathBuf,
         policy: AutoRunPolicy,
+        ai_files: bool,
     },
 }
 
@@ -92,6 +100,7 @@ enum Answer {
         slot: usize,
         token: u64,
         found: Vec<(String, Finding)>,
+        ai: Vec<String>,
     },
 }
 
@@ -107,6 +116,7 @@ struct HiddenSlot {
     token: Option<u64>,
     answered: bool,
     found: Vec<(String, Finding)>,
+    ai: Vec<String>,
 }
 
 /// Inspects files on a background thread and remembers the answers.
@@ -211,7 +221,7 @@ impl Scanner {
         let Some(s) = self.hidden.get_mut(slot) else {
             return;
         };
-        if !self.checks.autorun.enabled {
+        if !self.checks.wants_hidden() {
             *s = HiddenSlot::default();
             return;
         }
@@ -221,11 +231,13 @@ impl Scanner {
         s.token = Some(token);
         s.answered = false;
         let policy = self.checks.autorun;
+        let ai_files = self.checks.ai_files;
         self.send(Job::Hidden {
             slot,
             token,
             dir: dir.to_path_buf(),
             policy,
+            ai_files,
         });
     }
 
@@ -241,12 +253,18 @@ impl Scanner {
         self.hidden.get(slot).map_or(&[], |s| &s.found)
     }
 
+    /// Hidden AI assistant files found for `slot` by the newest request.
+    pub fn hidden_ai(&self, slot: usize) -> &[String] {
+        self.hidden.get(slot).map_or(&[], |s| &s.ai)
+    }
+
     fn send(&mut self, job: Job) {
         let (tx, _) = self.worker.get_or_insert_with(spawn);
         if tx.send(job).is_err() {
             // The thread is gone (it panicked); stop asking.
             self.checks.content = false;
             self.checks.autorun = AutoRunPolicy::off();
+            self.checks.ai_files = false;
             self.pending.clear();
             self.hidden = Default::default();
         }
@@ -269,11 +287,17 @@ impl Scanner {
                         self.done.insert(path, (stamp, is_dir, found));
                     }
                 }
-                Ok(Answer::Hidden { slot, token, found }) => {
+                Ok(Answer::Hidden {
+                    slot,
+                    token,
+                    found,
+                    ai,
+                }) => {
                     got = true;
                     if let Some(s) = self.hidden.get_mut(slot) {
                         if s.token == Some(token) {
                             s.found = found;
+                            s.ai = ai;
                             s.answered = true;
                         }
                     }
@@ -338,10 +362,16 @@ fn spawn() -> (Sender<Job>, Receiver<Answer>) {
                             token,
                             dir,
                             policy,
+                            ai_files,
                         } => vec![Answer::Hidden {
                             slot,
                             token,
                             found: autorun::hidden_findings(&dir, &policy),
+                            ai: if ai_files {
+                                crate::aifiles::hidden_names(&dir)
+                            } else {
+                                Vec::new()
+                            },
                         }],
                     };
                     for a in answers {
@@ -373,6 +403,7 @@ mod tests {
         Checks {
             content: true,
             autorun: AutoRunPolicy::default(),
+            ai_files: true,
         }
     }
 
@@ -410,6 +441,7 @@ mod tests {
         let mut off = Scanner::new(Checks {
             content: false,
             autorun: AutoRunPolicy::off(),
+            ai_files: false,
         });
         off.request(&entries);
         assert!(!off.is_busy());
@@ -419,11 +451,13 @@ mod tests {
     fn hidden_entries_per_slot() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(tmp.path().join(".envrc"), b"x").unwrap();
+        fs::write(tmp.path().join(".cursorrules"), b"x").unwrap();
         let mut s = Scanner::new(all_on());
         s.request_hidden(0, tmp.path(), 1);
         assert!(s.is_busy());
         s.wait();
         assert_eq!(s.hidden(0).len(), 1);
+        assert_eq!(s.hidden_ai(0), [".cursorrules"]);
         assert!(s.hidden(1).is_empty());
         // The same token is not asked again; a new one is.
         s.request_hidden(0, tmp.path(), 1);
