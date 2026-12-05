@@ -15,7 +15,37 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > opening a program asks first. Messages, dialogs and the help screen are
 > in English or Japanese.
 
-## Download
+## Install
+
+### Homebrew (macOS, Linux)
+
+```sh
+brew tap tkaw/wfiler https://github.com/tkaw/wfiler
+brew install tkaw/wfiler/wfiler
+```
+
+### Scoop (Windows)
+
+```powershell
+scoop bucket add wfiler https://github.com/tkaw/wfiler
+scoop install wfiler/wfiler
+```
+
+Both work from the first published release. They fetch the same archives
+as the Releases page and check them against the SHA-256 recorded in this
+repository (`Formula/wfiler.rb`, `bucket/wfiler.json`). They download with
+their own tools rather than a browser, so the warnings described under
+[Unsigned binaries](#unsigned-binaries) usually do not appear.
+
+### From source
+
+```sh
+cargo install --locked --git https://github.com/tkaw/wfiler wfiler
+```
+
+Requires Rust 1.89 or newer. See also [Build and run](#build-and-run).
+
+### Download
 
 Prebuilt binaries are on the
 [Releases](https://github.com/tkaw/wfiler/releases) page. Pick the archive
@@ -47,17 +77,40 @@ shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # macOS
 Get-FileHash .\wfiler-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
 ```
 
-Once the repository is public, each release also carries a signed build
-provenance attestation, which proves the archive was built by this
-repository's release workflow from the tagged commit:
+Releases made while the repository is public also carry a signed build
+provenance attestation (Sigstore), which proves the archive was built by
+this repository's release workflow from the tagged commit:
 
 ```sh
 gh attestation verify wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz --repo tkaw/wfiler
 ```
 
-The binaries are not code-signed yet, so Windows SmartScreen and macOS
-Gatekeeper may warn the first time. On macOS, after checking the checksum,
-`xattr -d com.apple.quarantine wfiler` lets it run.
+### Unsigned binaries
+
+The binaries are not code-signed. A code signing certificate costs money
+every year and, on Windows, does not stop the warning for a new program
+until it has built up a reputation anyway, so wfiler relies on the checksums
+and the provenance above instead. Signing may come later.
+
+So when you download an archive with a browser, the system may warn the
+first time you run wfiler. Check the checksum first, then:
+
+- **Windows**: if "Windows protected your PC" appears, choose
+  **More info**, then **Run anyway**. Or, before running it, remove the
+  download mark from the program:
+  ```powershell
+  Unblock-File .\wfiler.exe
+  ```
+  With Smart App Control turned on, Windows may block wfiler because it is
+  unsigned, and it has no exception for a single program. Use Scoop or
+  build from source in that case, or wait for a signed release.
+- **macOS**: if macOS says it cannot verify that wfiler is free of malware,
+  remove the quarantine mark:
+  ```sh
+  xattr -d com.apple.quarantine wfiler
+  ```
+  Or open **System Settings > Privacy & Security** and choose
+  **Open Anyway** next to the message about wfiler.
 
 ## Build and run
 
@@ -884,8 +937,18 @@ Dependabot opens pull requests to update them and the crates.
 3. The Release workflow checks that the tag matches the version, runs
    cargo-deny, builds and tests all six targets from a clean state (no
    build cache), and creates a **draft** release with the archives and
-   `SHA256SUMS.txt` (plus provenance once the repository is public).
+   `SHA256SUMS.txt`, the Homebrew formula and Scoop manifest (plus
+   provenance while the repository is public).
 4. Review the draft on the Releases page, edit the notes and publish it.
+5. Update the Homebrew formula and the Scoop manifest. The draft carries
+   `wfiler.rb` and `wfiler.json` for this version; once the release is
+   published, put them in a pull request to `main`:
+   ```sh
+   gh release download v0.2.0 -p wfiler.rb -D Formula --clobber
+   gh release download v0.2.0 -p wfiler.json -D bucket --clobber
+   ```
+   Until that is merged, `brew upgrade` and `scoop update` keep the previous
+   version.
 
 To try the builds without making a release, run the workflow by hand
 (Actions > Release > Run workflow); the archives are then kept as workflow
@@ -894,6 +957,10 @@ artifacts.
 If a build fails, fix it on `main`, then delete the tag
 (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and the draft, and
 tag again.
+
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
