@@ -63,6 +63,7 @@ fn main() -> Result<()> {
     filer.set_preview_settings(config.preview);
     filer.set_mark_ai_files(config.mark_ai_files);
     filer.set_grep_settings(config.grep);
+    filer.set_colors(config.colors);
     let recent_error = load_recent(&mut filer, &config);
     let bookmarks_error = load_bookmarks(&mut filer);
     if let Some(err) = config_error.or(recent_error).or(bookmarks_error) {

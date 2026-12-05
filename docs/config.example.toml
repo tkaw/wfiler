@@ -191,6 +191,18 @@ mouse = true
 # The search stays on the disk it started on: other disks, network shares and
 # USB sticks mounted inside the folder are skipped (F6 in the results searches
 # them too, once), and so are /proc, /sys and other system file systems.
+# Colors of names in the lists. A color is one of the 16 standard terminal
+# colors (black, red, green, yellow, blue, magenta, cyan, gray, darkgray,
+# lightred, lightgreen, lightyellow, lightblue, lightmagenta, lightcyan, white;
+# "bright_blue" and "light-blue" work too), "default" (the normal text color),
+# a 256-color index such as "75", or "#rrggbb". The 16 standard colors follow
+# the terminal's color scheme; the others are fixed, and terminals without
+# true color show "#rrggbb" approximately. NO_COLOR turns every color off.
+[colors]
+# directory = "lightblue"  # folders (bold). "blue" is dark in the Windows console
+# symlink = "cyan"         # links and junctions
+# hidden = "darkgray"      # hidden files
+
 [grep]
 # max_file_mib = 10      # larger files are skipped (MiB), 1 to 1024
 # max_hits = 10000       # stop after this many matching lines, 1 to 1000000

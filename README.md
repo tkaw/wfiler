@@ -811,6 +811,30 @@ config file:
 language = "ja"      # en | ja | auto (default)
 ```
 
+### Colors
+
+Folders are drawn in bold bright blue, links in cyan and hidden files in
+dark gray. These are the terminal's standard colors, so its color scheme
+decides the exact shade and they suit dark and light backgrounds alike.
+Plain blue is avoided because it is hard to read in many schemes, such as
+Campbell in the Windows console and Windows Terminal. To change a color, set
+it in the config file:
+
+```toml
+[colors]
+directory = "lightcyan"  # folders (bold); default "lightblue"
+symlink = "cyan"
+hidden = "darkgray"
+```
+
+A color is a name (`black`, `red`, `green`, `yellow`, `blue`, `magenta`,
+`cyan`, `gray`, `darkgray`, the `light` versions such as `lightblue`, or
+`white`), `default` (the normal text color), a 256-color index such as
+`"75"`, or `"#rrggbb"`. Names follow the terminal's scheme; the other two
+are fixed colors, and terminals without true color show `#rrggbb`
+approximately. Setting the `NO_COLOR` environment variable turns all colors
+off.
+
 ## macOS
 
 wfiler runs in Terminal, iTerm2 and other macOS terminals. Things that work
@@ -873,6 +897,9 @@ confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # replaces the built-in
 
 [grep]
 max_file_mib = 10    # the content search skips larger files
+
+[colors]
+directory = "lightblue"  # folders; a name, "75" (256 colors) or "#rrggbb"
 
 [keys]
 quit = ["q", "Ctrl+q"]

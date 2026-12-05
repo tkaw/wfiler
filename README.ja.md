@@ -785,6 +785,28 @@ GNOME Terminal、Konsole、xterm などほとんどの端末。iTerm2 は `Optio
 language = "ja"      # en | ja | auto（既定）
 ```
 
+### 色
+
+フォルダは太字の明るい青、リンクはシアン、隠しファイルは暗い灰色で表示します。
+どれも端末の標準色なので、正確な色合いは端末の配色が決め、暗い背景でも明るい
+背景でも合います。ふつうの青は、Windows のコンソールや Windows Terminal の
+Campbell など多くの配色で読みにくいため使いません。色を変えるには設定ファイルで
+指定します:
+
+```toml
+[colors]
+directory = "lightcyan"  # フォルダ（太字）。既定は "lightblue"
+symlink = "cyan"
+hidden = "darkgray"
+```
+
+色は名前（`black`、`red`、`green`、`yellow`、`blue`、`magenta`、`cyan`、
+`gray`、`darkgray`、`lightblue` のような `light` 付き、`white`）、`default`
+（ふつうの文字色）、`"75"` のような 256 色の番号、`"#rrggbb"` で書きます。
+名前は端末の配色に従い、残りの二つは固定の色です。True Color に対応しない端末では
+`#rrggbb` は近い色で表示されます。環境変数 `NO_COLOR` を設定すると色をすべて
+消します。
+
 ## macOS
 
 wfiler は macOS のターミナル、iTerm2 などの端末で動きます。違いは次のとおりです。
@@ -845,6 +867,9 @@ confirm_extensions = ["exe", "bat", "cmd", "ps1", "sh"]  # 内蔵の一覧を置
 
 [grep]
 max_file_mib = 10    # 内容検索でこれより大きいファイルは飛ばす
+
+[colors]
+directory = "lightblue"  # フォルダの色。名前、"75"（256 色）、"#rrggbb"
 
 [keys]
 quit = ["q", "Ctrl+q"]

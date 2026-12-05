@@ -42,6 +42,11 @@
 //! max_hits = 10000       # stop after this many lines, 1 to 1000000
 //! cross_filesystems = false  # also search other disks, network shares
 //!
+//! [colors]               # colors of names in the lists
+//! directory = "lightblue"  # a name (blue, lightblue, cyan, yellow, default, ...),
+//! symlink = "cyan"         #   a 256-color index ("75") or "#rrggbb"
+//! hidden = "darkgray"
+//!
 //! [keys]                 # override bindings per action
 //! quit = ["q", "Ctrl+q"]
 //! copy = "F5"            # a single string is fine too
@@ -56,6 +61,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::action::Action;
+use crate::colors::{Color, Colors};
 use crate::columns::Column;
 use crate::grep::{GrepSettings, MAX_FILE_MIB_LIMIT, MAX_HITS_LIMIT};
 use crate::keymap::{KeyChord, Keymap, Preset};
@@ -93,6 +99,8 @@ pub struct Config {
     pub mark_ai_files: bool,
     /// Limits of the file content search.
     pub grep: GrepSettings,
+    /// Colors of names in the lists.
+    pub colors: Colors,
 }
 
 impl Default for Config {
@@ -112,6 +120,7 @@ impl Default for Config {
             preview: PreviewSettings::default(),
             mark_ai_files: true,
             grep: GrepSettings::default(),
+            colors: Colors::default(),
         }
     }
 }
@@ -137,6 +146,8 @@ struct RawConfig {
     preview: RawPreview,
     #[serde(default)]
     grep: RawGrep,
+    #[serde(default)]
+    colors: RawColors,
     #[serde(default)]
     keys: BTreeMap<String, OneOrMany>,
 }
@@ -269,6 +280,31 @@ impl RawGrep {
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
+struct RawColors {
+    directory: Option<String>,
+    symlink: Option<String>,
+    hidden: Option<String>,
+}
+
+impl RawColors {
+    fn colors(&self) -> Result<Colors, String> {
+        let pick = |name: &str, value: &Option<String>, default: Color| match value {
+            Some(v) => v
+                .parse::<Color>()
+                .map_err(|e| format!("[colors] {name}: {e}")),
+            None => Ok(default),
+        };
+        let d = Colors::default();
+        Ok(Colors {
+            directory: pick("directory", &self.directory, d.directory)?,
+            symlink: pick("symlink", &self.symlink, d.symlink)?,
+            hidden: pick("hidden", &self.hidden, d.hidden)?,
+        })
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct RawView {
     columns: Option<Vec<String>>,
 }
@@ -375,6 +411,7 @@ impl Config {
         let recent_max = raw.recent.max()?;
         let preview = raw.preview.settings()?;
         let grep = raw.grep.settings()?;
+        let colors = raw.colors.colors()?;
         let language = match raw.language.as_deref() {
             None => None,
             Some(l) if l.eq_ignore_ascii_case("auto") => None,
@@ -395,6 +432,7 @@ impl Config {
             preview,
             mark_ai_files: raw.preview.mark_ai_files.unwrap_or(true),
             grep,
+            colors,
         })
     }
 
@@ -432,6 +470,21 @@ mod tests {
         assert!(Config::from_toml("").unwrap().mouse);
         assert!(!Config::from_toml("mouse = false").unwrap().mouse);
         assert!(Config::from_toml("mouse = \"no\"").is_err());
+    }
+
+    #[test]
+    fn color_settings() {
+        use crate::colors::Named;
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!(cfg.colors, Colors::default());
+        let cfg =
+            Config::from_toml("[colors]\ndirectory = \"yellow\"\nhidden = \"#808080\"").unwrap();
+        assert_eq!(cfg.colors.directory, Color::Named(Named::Yellow));
+        assert_eq!(cfg.colors.symlink, Colors::default().symlink);
+        assert_eq!(cfg.colors.hidden, Color::Rgb(0x80, 0x80, 0x80));
+        let err = Config::from_toml("[colors]\ndirectory = \"purple\"").unwrap_err();
+        assert!(err.contains("[colors] directory"), "{err}");
+        assert!(Config::from_toml("[colors]\nfile = \"red\"").is_err());
     }
 
     #[test]
