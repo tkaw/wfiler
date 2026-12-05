@@ -16,6 +16,29 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
 
 ## インストール
 
+### Ubuntu・Debian（.deb）
+
+[Releases](https://github.com/tkaw/wfiler/releases) ページから、お使いの
+マシンに合う `.deb` を取得します（x86-64 なら `wfiler_VERSION_amd64.deb`、
+ARM64 なら `wfiler_VERSION_arm64.deb`）。`SHA256SUMS.txt` で確かめてから
+（[ダウンロード](#ダウンロード)参照）、apt で入れます。
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS.txt
+sudo apt install ./wfiler_VERSION_amd64.deb
+```
+
+`./` は省かないでください。省くと apt はファイルではなく、その名前の
+パッケージをリポジトリから探します。`wfiler` は `/usr/bin` に、README、
+ライセンス、設定例は `/usr/share/doc/wfiler/` に入ります。中身は Linux 用
+アーカイブと同じ静的リンクの実行ファイルで、ほかのパッケージを必要と
+しないので、Ubuntu 22.04 以降、Debian 11 以降と、その派生ディストリビュー
+ションで使えます。
+
+wfiler は Ubuntu や Debian の公式リポジトリには入っていないので、
+`apt upgrade` では更新されません。更新するときは、新しいリリースの `.deb`
+を同じ手順で入れます。削除は `sudo apt remove wfiler` です。
+
 ### Homebrew（macOS、Linux）
 
 ```sh
@@ -30,7 +53,9 @@ scoop bucket add wfiler https://github.com/tkaw/wfiler
 scoop install wfiler/wfiler
 ```
 
-どちらも最初のリリースが公開されてから使えます。Releases ページと同じ
+どちらも最初のリリースが公開されてから使えます。Homebrew は Linux でも
+動くので、Linux で Homebrew を使っている人向けです。Ubuntu・Debian なら
+上の `.deb` のほうが追加のツールなしで入れられます。Releases ページと同じ
 アーカイブを取得し、このリポジトリに記録した SHA-256（`Formula/wfiler.rb`、
 `bucket/wfiler.json`）で確かめます。ブラウザではなく各ツールが自分で
 ダウンロードするので、[署名のない実行ファイル](#署名のない実行ファイル)で
@@ -58,7 +83,7 @@ Rust のほかに、OS 側の C リンカーも必要です。入っていない
 - **Linux**: C コンパイラーを入れます。Ubuntu なら
   `sudo apt install build-essential` です。
 
-ビルドせずに使うなら、[Scoop](#scoopwindows) や
+ビルドせずに使うなら、[.deb](#ubuntudebiandeb)、[Scoop](#scoopwindows)、
 [Homebrew](#homebrewmacoslinux)、または[ダウンロード](#ダウンロード)にある
 ビルド済みの実行ファイルを使えます。
 
@@ -77,13 +102,15 @@ Rust のほかに、OS 側の C リンカーも必要です。入っていない
 | Windows, ARM64 | `wfiler-VERSION-aarch64-pc-windows-msvc.zip` |
 | macOS, Apple シリコン | `wfiler-VERSION-aarch64-apple-darwin.tar.gz` |
 | macOS, Intel | `wfiler-VERSION-x86_64-apple-darwin.tar.gz` |
+| Ubuntu、Debian, x86-64 | `wfiler_VERSION_amd64.deb`（[上記](#ubuntudebiandeb)参照） |
+| Ubuntu、Debian, ARM64 | `wfiler_VERSION_arm64.deb` |
 
 Linux 版は静的リンクなので、古いディストリビューションでも新しいものでも
 動きます（Ubuntu 22.04、24.04 など）。Windows 版は Visual C++ ランタイムが
 なくても動きます。
 
 実行する前にダウンロードしたファイルを確認してください。同じページの
-`SHA256SUMS.txt` に全アーカイブのチェックサムがあります。
+`SHA256SUMS.txt` に全アーカイブと `.deb` のチェックサムがあります。
 
 ```sh
 sha256sum --ignore-missing -c SHA256SUMS.txt        # Linux
@@ -989,7 +1016,8 @@ Dependabot がそれらと crate の更新 PR を作ります。
    git push origin v0.2.0
    ```
 3. Release ワークフローがタグとバージョンの一致を確認し、cargo-deny を実行し、
-   6 種類のターゲットをキャッシュなしでビルド・テストして、アーカイブと
+   6 種類のターゲットをキャッシュなしでビルド・テストし、x86-64 の `.deb` を
+   Ubuntu 22.04 に入れて確かめてから、アーカイブ、`.deb`、
    `SHA256SUMS.txt`、Homebrew の formula と Scoop の manifest（公開中なら
    provenance も）を付けた
    **下書き** リリースを作ります。
