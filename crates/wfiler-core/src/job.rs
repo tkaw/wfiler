@@ -129,6 +129,8 @@ pub(crate) struct Summary {
     pub total: usize,
     pub done: usize,
     pub skipped: usize,
+    /// Links left out of a copy because links may not be created here.
+    pub links_skipped: usize,
     pub errors: Vec<String>,
     pub cancelled: bool,
     /// The worker thread went away without reporting.
@@ -185,8 +187,16 @@ impl Summary {
             let k = self.skipped;
             msg.push_str(&tr!(lang, ", {k} skipped", "（{k} 個スキップ）"));
         }
+        if self.links_skipped > 0 {
+            let k = self.links_skipped;
+            msg.push_str(&tr!(
+                lang,
+                "; {k} link(s) not copied: creating links on Windows needs Developer Mode or administrator rights",
+                "。リンク {k} 個はコピーしませんでした（Windows でリンクを作るには開発者モードか管理者権限が必要です）"
+            ));
+        }
         let Some(first) = self.errors.first() else {
-            return (msg, false);
+            return (msg, self.links_skipped > 0);
         };
         let more = match self.errors.len() {
             1 => String::new(),
@@ -259,6 +269,7 @@ impl Job {
             mon: Mon {
                 progress: progress.clone(),
                 cancel: cancel.clone(),
+                links_skipped: 0,
             },
             events: event_tx,
             answers: answer_rx,
@@ -349,6 +360,7 @@ impl Drop for Job {
 struct Mon {
     progress: Shared,
     cancel: Arc<AtomicBool>,
+    links_skipped: usize,
 }
 
 impl Monitor for Mon {
@@ -362,6 +374,10 @@ impl Monitor for Mon {
 
     fn file_done(&mut self) {
         lock(&self.progress).files_done += 1;
+    }
+
+    fn link_skipped(&mut self, _path: &Path) {
+        self.links_skipped += 1;
     }
 
     fn cancelled(&self) -> bool {
@@ -460,6 +476,7 @@ impl Worker {
             g.files_done = base.0;
             g.bytes_done = base.1;
         }
+        s.links_skipped = self.mon.links_skipped;
         s
     }
 
@@ -542,4 +559,31 @@ fn to_result(r: std::io::Result<()>) -> ItemResult {
 /// The last component of `p`, safe to show (see [`crate::sanitize`]).
 pub(crate) fn file_name(p: &Path) -> String {
     crate::sanitize::file_name(p)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skipped_links_are_reported() {
+        let s = Summary {
+            total: 1,
+            done: 1,
+            links_skipped: 2,
+            ..Summary::default()
+        };
+        let (msg, warn) = s.message(JobKind::Copy, None, Lang::En);
+        assert!(warn);
+        assert!(msg.contains("2 link(s) not copied"), "{msg}");
+        let (msg, _) = s.message(JobKind::Copy, None, Lang::Ja);
+        assert!(msg.contains("リンク 2 個"), "{msg}");
+        let (_, warn) = Summary {
+            total: 1,
+            done: 1,
+            ..Summary::default()
+        }
+        .message(JobKind::Copy, None, Lang::En);
+        assert!(!warn);
+    }
 }

@@ -1439,6 +1439,9 @@ impl Filer {
             let more = paths.len() - LIST_MAX;
             lines.push(tr!(lang, "... and {more} more", "ほか {more} 個"));
         }
+        if let Some(note) = links_note(&paths, lang) {
+            lines.push(note);
+        }
         if !to_trash {
             lines.push(
                 lang.pick("This cannot be undone.", "元に戻せません。")
@@ -1579,6 +1582,28 @@ fn entry_label(p: &Path) -> String {
 }
 
 /// "copy: nothing selected".
+/// Entries looked at when counting links for the delete dialog, so the
+/// dialog opens quickly even for a huge tree.
+const LINK_SCAN_MAX: usize = 20_000;
+
+/// The delete dialog's note on links among (or inside) `paths`, if any.
+fn links_note(paths: &[PathBuf], lang: Lang) -> Option<String> {
+    let (n, complete) = ops::count_links(paths, LINK_SCAN_MAX);
+    if n == 0 {
+        return None;
+    }
+    let n = if complete {
+        n.to_string()
+    } else {
+        format!("{n}+")
+    };
+    Some(tr!(
+        lang,
+        "Includes {n} link(s). Only the links are removed; the files and folders they point to are kept.",
+        "リンクを {n} 個含みます。消えるのはリンク自体だけで、リンク先の実体は消しません。"
+    ))
+}
+
 fn nothing_selected(what: &str, lang: Lang) -> String {
     tr!(
         lang,
@@ -1808,6 +1833,27 @@ mod tests {
         f.wait_for_job();
         assert!(f.status_is_error());
         assert!(f.dialog().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn delete_dialog_mentions_links() {
+        let (a, b, mut f) = setup();
+        select(&mut f, "dir");
+        f.apply(Action::DeletePermanently, 10);
+        assert!(!f.dialog().unwrap().lines.iter().any(|l| l.contains("link")));
+        f.choose(Choice::No);
+        std::os::unix::fs::symlink(b.path(), a.path().join("dir/out")).unwrap();
+        f.apply(Action::DeletePermanently, 10);
+        let lines = &f.dialog().unwrap().lines;
+        assert!(
+            lines.iter().any(|l| l.contains("Includes 1 link")),
+            "{lines:?}"
+        );
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert!(!a.path().join("dir").exists());
+        assert!(b.path().exists(), "link target kept");
     }
 
     #[test]
