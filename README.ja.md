@@ -44,6 +44,24 @@ cargo install --locked --git https://github.com/tkaw/wfiler wfiler
 
 Rust 1.89 以降が必要です。[ビルドと起動](#ビルドと起動)も参照してください。
 
+Rust のほかに、OS 側の C リンカーも必要です。入っていないと
+``linker `link.exe` not found``（Windows）や ``linker `cc` not found``（Linux）の
+エラーでビルドが止まります。
+
+- **Windows**:
+  [Visual Studio Build Tools](https://visualstudio.microsoft.com/ja/visual-cpp-build-tools/)
+  を入れ、**「C++ によるデスクトップ開発」** にチェックを入れてインストールします。
+  MSVC のリンカーと Windows SDK が入ります。Rust のインストーラー
+  （`rustup-init.exe`）からも、これらをまとめて入れられます。インストール後は
+  ターミナルを開き直してから、もう一度 `cargo install` を実行してください。
+- **macOS**: `xcode-select --install` を実行します（Xcode Command Line Tools）。
+- **Linux**: C コンパイラーを入れます。Ubuntu なら
+  `sudo apt install build-essential` です。
+
+ビルドせずに使うなら、[Scoop](#scoopwindows) や
+[Homebrew](#homebrewmacoslinux)、または[ダウンロード](#ダウンロード)にある
+ビルド済みの実行ファイルを使えます。
+
 ### ダウンロード
 
 ビルド済みの実行ファイルは
@@ -121,7 +139,7 @@ cargo run --release -- LEFT RIGHT
 ```
 
 実行ファイルは `target/release/wfiler`（Windows では `wfiler.exe`）です。
-Rust 1.89 以降が必要です。
+Rust 1.89 以降と C リンカーが必要です（[ソースから](#ソースから)を参照）。
 
 ## 既定のキー（FD プリセット）
 

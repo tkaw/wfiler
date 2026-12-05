@@ -45,6 +45,24 @@ cargo install --locked --git https://github.com/tkaw/wfiler wfiler
 
 Requires Rust 1.89 or newer. See also [Build and run](#build-and-run).
 
+Rust also needs a C linker from the system, which is not part of Rust itself.
+Without it the build stops with an error such as ``linker `link.exe` not found``
+(Windows) or ``linker `cc` not found`` (Linux).
+
+- **Windows**: install
+  [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+  and select the **Desktop development with C++** workload. It brings the
+  MSVC linker and the Windows SDK. The Rust installer (`rustup-init.exe`)
+  also offers to install these for you. After installing, open a new
+  terminal and run `cargo install` again.
+- **macOS**: run `xcode-select --install` (Xcode Command Line Tools).
+- **Linux**: install a C compiler, for example
+  `sudo apt install build-essential` on Ubuntu.
+
+To skip building, use [Scoop](#scoop-windows) or
+[Homebrew](#homebrew-macos-linux), or a prebuilt binary from
+[Download](#download).
+
 ### Download
 
 Prebuilt binaries are on the
@@ -121,7 +139,7 @@ cargo run --release -- LEFT RIGHT
 ```
 
 The binary is `target/release/wfiler` (`wfiler.exe` on Windows).
-Requires Rust 1.89 or newer.
+Requires Rust 1.89 or newer and a C linker; see [From source](#from-source).
 
 ## Default keys (FD preset)
 
