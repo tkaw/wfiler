@@ -57,6 +57,9 @@ pub enum Action {
     SearchPrev,
     /// Type to show only matching names (wildcards allowed).
     Filter,
+    /// Search the contents of the files under the current directory (or
+    /// the marked items) and list the matching lines.
+    Grep,
     /// Choose how the active pane is sorted (name, extension, size, time).
     Sort,
     Copy,
@@ -124,6 +127,7 @@ impl Action {
         (Action::SearchNext, "search_next"),
         (Action::SearchPrev, "search_prev"),
         (Action::Filter, "filter"),
+        (Action::Grep, "grep"),
         (Action::Sort, "sort"),
         (Action::Copy, "copy"),
         (Action::Move, "move"),
@@ -222,6 +226,10 @@ impl Action {
             Action::Filter => Text::new(
                 "Filter: show only matching names (*.txt)",
                 "絞り込み: 合う名前だけ表示（*.txt など）",
+            ),
+            Action::Grep => Text::new(
+                "Search file contents below here (or in the marked items)",
+                "ファイルの内容を検索（このフォルダ以下、または印を付けた項目）",
             ),
             Action::Sort => Text::new(
                 "Sort by name / extension / size / time",

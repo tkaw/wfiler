@@ -421,6 +421,11 @@ pub struct PreviewPanel {
     top: usize,
     /// The finding picked with next / previous.
     selected: Option<usize>,
+    /// A line to scroll to and mark when this file is shown next (from
+    /// the content search), 0-based.
+    goto: Option<(PathBuf, usize)>,
+    /// The line marked (0-based) in the file shown.
+    marked: Option<usize>,
     worker: Option<(Sender<Request>, Receiver<Answer>)>,
 }
 
@@ -449,6 +454,8 @@ impl PreviewPanel {
             shown: None,
             top: 0,
             selected: None,
+            goto: None,
+            marked: None,
             worker: None,
         }
     }
@@ -481,6 +488,38 @@ impl PreviewPanel {
         self.shown = None;
         self.top = 0;
         self.selected = None;
+        self.marked = None;
+    }
+
+    /// Scroll to line `line` (0-based) of `path` and mark it, now if
+    /// it is shown, otherwise once it is.
+    pub fn show_line(&mut self, path: &Path, line: usize) {
+        if self.target.as_ref().is_some_and(|(p, _)| p == path) {
+            self.goto = None;
+            self.go_to_line(line);
+        } else {
+            self.goto = Some((path.to_path_buf(), line));
+        }
+    }
+
+    fn go_to_line(&mut self, line: usize) {
+        // A little context above the line.
+        self.top = line.saturating_sub(2);
+        self.marked = Some(line);
+        self.selected = None;
+        self.clamp_top();
+    }
+
+    fn clamp_top(&mut self) {
+        if let Some(t) = self.text() {
+            self.top = self.top.min(t.lines.len().saturating_sub(1));
+        }
+    }
+
+    /// The line marked by [`PreviewPanel::show_line`] (0-based), if the
+    /// shown file has one.
+    pub fn marked_line(&self) -> Option<usize> {
+        self.marked
     }
 
     /// Show `entry` (the entry under the cursor), reading it in the
@@ -503,6 +542,13 @@ impl PreviewPanel {
         self.target = Some((e.path.clone(), stamp));
         self.top = 0;
         self.selected = None;
+        self.marked = None;
+        if let Some((path, line)) = self.goto.take() {
+            if path == e.path {
+                self.top = line.saturating_sub(2);
+                self.marked = Some(line);
+            }
+        }
         if e.is_dir_like() || e.kind == EntryKind::Parent {
             self.shown = Some(Preview {
                 path: e.path.clone(),
@@ -541,6 +587,9 @@ impl PreviewPanel {
                     break;
                 }
             }
+        }
+        if changed {
+            self.clamp_top();
         }
         changed
     }

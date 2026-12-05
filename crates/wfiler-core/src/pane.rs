@@ -436,7 +436,7 @@ impl Pane {
     }
 
     /// Position of the shown entry called `name`.
-    fn position_of(&self, name: &str) -> Option<usize> {
+    pub(crate) fn position_of(&self, name: &str) -> Option<usize> {
         self.entries().iter().position(|e| e.name == name)
     }
 

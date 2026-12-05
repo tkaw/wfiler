@@ -12,8 +12,9 @@ use wfiler_core::preview::{Body, PreviewPanel, Segment, TextBody};
 use wfiler_core::sanitize::{self, sanitize};
 use wfiler_core::textcheck;
 use wfiler_core::{
-    tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, HelpLine, HelpView, Keymap,
-    Lang, LineInput, Picker, PickerCommand, Progress, Prompt, PromptKind, Side, Text,
+    tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, Grep, GrepCommand,
+    HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress, Prompt,
+    PromptKind, Side, Text,
 };
 
 /// Where things were drawn, so mouse clicks can be matched to them.
@@ -33,6 +34,15 @@ pub struct HitMap {
     /// The directory list (recent directories) while it is open: its box,
     /// its rows, and the clickable command hints.
     pub picker: Option<PickerHits>,
+    /// The content search results while they are open.
+    pub grep: Option<GrepHits>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GrepHits {
+    pub area: Rect,
+    pub list: Rect,
+    pub commands: Vec<(Rect, GrepCommand)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,6 +74,21 @@ impl HitMap {
     pub fn picker_command_at(&self, pos: Position) -> Option<PickerCommand> {
         let p = self.picker.as_ref()?;
         p.commands
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, c)| *c)
+    }
+
+    /// The row of the content search results at `pos` (0 = top visible
+    /// row).
+    pub fn grep_row_at(&self, pos: Position) -> Option<usize> {
+        let g = self.grep.as_ref()?;
+        g.list.contains(pos).then(|| (pos.y - g.list.y) as usize)
+    }
+
+    pub fn grep_command_at(&self, pos: Position) -> Option<GrepCommand> {
+        let g = self.grep.as_ref()?;
+        g.commands
             .iter()
             .find(|(r, _)| r.contains(pos))
             .map(|(_, c)| *c)
@@ -125,6 +150,9 @@ pub fn draw(
     }
     if let Some(picker) = filer.picker_mut() {
         hits.picker = Some(draw_picker(frame, picker, main, lang));
+    }
+    if let Some(grep) = filer.grep_mut() {
+        hits.grep = Some(draw_grep(frame, grep, main, lang));
     }
     if let Some(dialog) = filer.dialog() {
         let (rect, buttons) = draw_dialog(frame, dialog, frame.area(), lang);
@@ -381,9 +409,160 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
     }
 }
 
+/// The content search results in a large box over the panes: the text
+/// that narrows them, a summary line, the hits as `path:line: text`, and
+/// the key hints. Paths and lines are drawn through [`sanitize`].
+fn draw_grep(frame: &mut Frame, grep: &mut Grep, area: Rect, lang: Lang) -> GrepHits {
+    let accent = Style::new().fg(Color::Cyan);
+    let running = grep.is_running();
+    let commands: Vec<(String, GrepCommand)> = GrepCommand::ALL
+        .iter()
+        .map(|c| (format!("{}:{}", c.key(), c.label(lang, running)), *c))
+        .collect();
+    let w = (area.width as usize * 19 / 20)
+        .max(20)
+        .min(area.width as usize) as u16;
+    let inner_w = (w as usize).saturating_sub(4).max(1);
+    let hint_rows = hint_layout(&commands, inner_w)
+        .iter()
+        .map(|(_, row)| *row)
+        .max()
+        .unwrap_or(0) as u16
+        + 1;
+    let h = area.height.saturating_sub(2).max(6).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let query = truncate(&sanitize(grep.query()), inner_w / 2);
+    let count = if grep.is_narrowed() {
+        format!(" {}/{} ", grep.shown_count(), grep.total_count())
+    } else {
+        format!(" {} ", grep.total_count())
+    };
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(accent)
+        .title(Span::styled(
+            tr!(lang, " Content search: {query} ", " 内容検索: {query} "),
+            accent.add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::styled(count, accent).right_aligned());
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    let [field_row, summary_row, list, hint_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(hint_rows),
+    ])
+    .areas(inner);
+
+    let label = "> ";
+    let [label_area, field] =
+        Layout::horizontal([Constraint::Length(label.len() as u16), Constraint::Min(1)])
+            .areas(field_row);
+    frame.render_widget(
+        Paragraph::new(Span::styled(label, accent.add_modifier(Modifier::BOLD))),
+        label_area,
+    );
+    draw_input(frame, grep.input(), field);
+
+    let summary_style = if running {
+        Style::new().fg(Color::Yellow)
+    } else {
+        Style::new().fg(Color::DarkGray)
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled(
+            truncate(&grep.summary(lang), summary_row.width as usize),
+            summary_style,
+        )),
+        summary_row,
+    );
+
+    grep.set_height(list.height as usize);
+    let width = list.width as usize;
+    let lines: Vec<Line> = if grep.shown_count() == 0 {
+        let msg = if running {
+            lang.pick("(searching…)", "（検索中…）")
+        } else if grep.total_count() == 0 {
+            lang.pick("(nothing found)", "（見つかりませんでした）")
+        } else {
+            lang.pick("(no match)", "（一致なし）")
+        };
+        vec![Line::styled(msg, Style::new().fg(Color::DarkGray))]
+    } else {
+        let (offset, cursor) = (grep.offset(), grep.cursor());
+        grep.shown()
+            .enumerate()
+            .skip(offset)
+            .take(list.height as usize)
+            .map(|(i, hit)| {
+                // The path keeps its end (the file name) and gets at most
+                // half the row.
+                let path = sanitize(&hit.rel);
+                let path = truncate_start(&path, (width / 2).max(8));
+                let number = format!(":{}: ", hit.line);
+                let text = hit.text.replace('\t', "    ");
+                let text = sanitize(text.trim_start()).into_owned();
+                let used = 1 + display_width(&path) + display_width(&number);
+                let text = truncate(&text, width.saturating_sub(used));
+                let pad = width.saturating_sub(used + display_width(&text));
+                let mut spans = vec![
+                    Span::raw(" "),
+                    Span::styled(
+                        path,
+                        Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(number, Style::new().fg(Color::DarkGray)),
+                    Span::raw(format!("{text}{}", " ".repeat(pad))),
+                ];
+                if i == cursor {
+                    for s in &mut spans {
+                        s.style = s.style.add_modifier(Modifier::REVERSED);
+                    }
+                }
+                Line::from(spans)
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), list);
+
+    let hint = Style::new().fg(Color::DarkGray);
+    let mut rows: Vec<Vec<Span>> = vec![Vec::new(); hint_rows as usize];
+    let mut buttons = Vec::new();
+    let placed = hint_layout(&commands, hint_area.width as usize);
+    for ((text, cmd), (x, row)) in commands.iter().zip(placed) {
+        let Some(line) = rows.get_mut(row) else {
+            continue;
+        };
+        let w = display_width(text) as u16;
+        let r = Rect::new(hint_area.x + x as u16, hint_area.y + row as u16, w, 1)
+            .intersection(hint_area);
+        if !r.is_empty() {
+            buttons.push((r, *cmd));
+        }
+        if !line.is_empty() {
+            line.push(Span::raw("  "));
+        }
+        line.push(Span::styled(text.clone(), hint));
+    }
+    let rows: Vec<Line> = rows.into_iter().map(Line::from).collect();
+    frame.render_widget(Paragraph::new(rows), hint_area);
+    GrepHits {
+        area: rect,
+        list,
+        commands: buttons,
+    }
+}
+
 /// Where each key hint goes in rows `width` wide: (column, row). A hint
 /// that does not fit on the row starts the next one.
-fn hint_layout(commands: &[(String, PickerCommand)], width: usize) -> Vec<(usize, usize)> {
+fn hint_layout<T>(commands: &[(String, T)], width: usize) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let (mut x, mut row) = (0, 0);
     for (text, _) in commands {
@@ -747,8 +926,22 @@ fn draw_preview(frame: &mut Frame, filer: &Filer, keymap: &Keymap, area: Rect) {
             } else {
                 " ".repeat(gutter + 1)
             };
-            let mut all = vec![Span::styled(number, Style::new().fg(Color::DarkGray))];
-            all.extend(spans);
+            // The line the content search went to stands out.
+            let marked = panel.marked_line() == Some(line);
+            let number_style = if marked {
+                Style::new().fg(Color::Black).bg(Color::Yellow)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            };
+            let mut all = vec![Span::styled(number, number_style)];
+            if marked {
+                all.extend(spans.into_iter().map(|s| {
+                    let style = s.style.add_modifier(Modifier::BOLD);
+                    s.style(style)
+                }));
+            } else {
+                all.extend(spans);
+            }
             rows.push(Line::from(all));
         }
         line += 1;
@@ -1433,6 +1626,57 @@ mod help_tests {
         })
         .unwrap();
         assert!(screen(&term).contains("（一致なし）"));
+    }
+
+    #[test]
+    fn grep_results_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("資料")).unwrap();
+        std::fs::write(
+            tmp.path().join("資料").join("メモ.txt"),
+            "\tこれは検索の例\nevil \x1b[2J here 検索\n",
+        )
+        .unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let km = Config::default().keymap;
+        filer.apply(Action::Grep, 10);
+        for c in "検索".chars() {
+            filer.dialog_input_mut().unwrap().insert(c);
+        }
+        filer.choose(Choice::Yes);
+        filer.wait_for_grep();
+        for (lang, title, summary, hint) in [
+            (
+                Lang::En,
+                " Content search: 検索 ",
+                "2 lines, 1 files searched",
+                "Enter:go to file",
+            ),
+            (
+                Lang::Ja,
+                " 内容検索: 検索 ",
+                "2 行が一致（1 個のファイルを",
+                "Enter:ファイルへ移動",
+            ),
+        ] {
+            filer.set_lang(lang);
+            let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &km, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            assert!(s.contains(title), "{s}");
+            assert!(s.contains(summary), "{s}");
+            assert!(s.contains(hint), "{s}");
+            assert!(s.contains("メモ.txt:1: これは検索の例"), "{s}");
+            // The escape is shown, not sent.
+            assert!(s.contains("evil ␛[2J here"), "{s}");
+            assert!(!s.contains('\x1b'));
+        }
     }
 
     #[test]

@@ -104,6 +104,18 @@ impl Matcher {
         }
     }
 
+    /// The pattern as ASCII text when it is plain (no wildcards) and all
+    /// ASCII, with whether case matters. Without case it is already lower
+    /// case. Lets the content search look through ASCII text with a fast
+    /// substring search.
+    pub(crate) fn plain_ascii(&self) -> Option<(&str, bool)> {
+        if self.wildcard {
+            return None;
+        }
+        let pat = std::str::from_utf8(self.ascii.as_deref()?).ok()?;
+        Some((pat, self.case_sensitive))
+    }
+
     /// True when every name `self` matches is also matched by `prev`, so
     /// the filter can narrow the names `prev` left instead of looking at
     /// all of them again: typing one more character into a plain (not

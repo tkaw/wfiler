@@ -11,6 +11,7 @@ use crate::columns::Column;
 use crate::content::Disguise;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::{Entry, EntryKind};
+use crate::grep::{Grep, GrepCommand, GrepSettings};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress};
 use crate::lang::Lang;
 use crate::launch;
@@ -100,6 +101,12 @@ enum Pending {
     RenameBookmark {
         path: PathBuf,
     },
+    /// The text to search the contents of `roots` for.
+    Grep {
+        roots: Vec<PathBuf>,
+        base: PathBuf,
+        show_hidden: bool,
+    },
 }
 
 /// The whole two-pane file manager state.
@@ -151,6 +158,12 @@ pub struct Filer {
     /// Whether files that AI assistants obey (`CLAUDE.md`, ...) are
     /// marked in the list.
     mark_ai_files: bool,
+    /// The last content search (it may still run while its list is
+    /// closed).
+    grep: Option<Grep>,
+    /// Whether the content search results list is open.
+    grep_shown: bool,
+    grep_settings: GrepSettings,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -201,6 +214,9 @@ impl Filer {
             bookmarks: Bookmarks::in_memory(),
             preview: PreviewPanel::default(),
             mark_ai_files: true,
+            grep: None,
+            grep_shown: false,
+            grep_settings: GrepSettings::default(),
         })
     }
 
@@ -483,6 +499,195 @@ impl Filer {
     /// Act on the open directory list: go to the selected directory,
     /// remove it from the list, clear the list (asks first), close, and
     /// for bookmarks also add, rename and reorder.
+    /// Content search settings (file size and hit limits).
+    pub fn set_grep_settings(&mut self, settings: GrepSettings) {
+        self.grep_settings = settings;
+    }
+
+    /// The content search results list, while it is open. While it is
+    /// open, [`Filer::apply`] does nothing; move in it and type with
+    /// [`Filer::grep_mut`], and act with [`Filer::grep_command`].
+    pub fn grep(&self) -> Option<&Grep> {
+        self.grep.as_ref().filter(|_| self.grep_shown)
+    }
+
+    pub fn grep_mut(&mut self) -> Option<&mut Grep> {
+        self.grep.as_mut().filter(|_| self.grep_shown)
+    }
+
+    /// Whether a content search is running (its list may be closed).
+    pub fn is_grepping(&self) -> bool {
+        self.grep.as_ref().is_some_and(Grep::is_running)
+    }
+
+    /// Block until the content search ends. For tests.
+    pub fn wait_for_grep(&mut self) {
+        if let Some(g) = self.grep.as_mut() {
+            g.wait();
+        }
+        self.poll_grep();
+    }
+
+    fn poll_grep(&mut self) {
+        let Some(g) = self.grep.as_mut() else {
+            return;
+        };
+        let was_running = g.is_running();
+        g.poll();
+        // Finished while its list was closed: say so.
+        if was_running && !g.is_running() && !self.grep_shown {
+            let msg = g.summary(self.lang);
+            self.info(msg);
+        }
+    }
+
+    /// Ask what to search the contents of the files for: under the active
+    /// pane's directory, or in the marked items.
+    fn ask_grep(&mut self) {
+        let lang = self.lang;
+        let pane = self.active_pane();
+        let base = pane.cwd().to_path_buf();
+        let show_hidden = pane.show_hidden();
+        let marked = pane.marked_count();
+        let roots = if marked > 0 {
+            pane.targets()
+        } else {
+            vec![base.clone()]
+        };
+        let place = if marked > 0 {
+            tr!(
+                lang,
+                "In the {marked} marked items",
+                "印を付けた {marked} 個の中"
+            )
+        } else {
+            let d = base.display();
+            tr!(lang, "In {d} and below", "{d} 以下")
+        };
+        let mut lines = vec![place];
+        let last = self.grep.as_ref().map(|g| g.query().to_string());
+        if self
+            .grep
+            .as_ref()
+            .is_some_and(|g| g.is_same(g.query(), &roots, show_hidden))
+        {
+            lines.push(
+                lang.pick(
+                    "Enter with the same text shows the last results (F5 there searches again).",
+                    "同じ語のまま Enter で前回の結果を表示（結果一覧で F5 を押すと再検索）。",
+                )
+                .into(),
+            );
+        }
+        self.dialog = Some(
+            Dialog::text_input(
+                lang.pick("Search file contents", "ファイルの内容を検索"),
+                LineInput::new(last.as_deref().unwrap_or("")),
+            )
+            .with_lines(lines),
+        );
+        self.pending = Some(Pending::Grep {
+            roots,
+            base,
+            show_hidden,
+        });
+    }
+
+    fn start_grep(&mut self, query: &str, roots: Vec<PathBuf>, base: PathBuf, show_hidden: bool) {
+        if query.is_empty() {
+            return;
+        }
+        if self
+            .grep
+            .as_ref()
+            .is_some_and(|g| g.is_same(query, &roots, show_hidden))
+        {
+            self.grep_shown = true;
+            return;
+        }
+        // Dropping the last search stops it.
+        self.grep = Grep::start(query, roots, base, show_hidden, self.grep_settings);
+        self.grep_shown = self.grep.is_some();
+    }
+
+    /// Act in the content search results list.
+    pub fn grep_command(&mut self, cmd: GrepCommand) -> Outcome {
+        if self.dialog.is_some() || !self.grep_shown {
+            return Outcome::Continue;
+        }
+        let Some(g) = self.grep.as_mut() else {
+            self.grep_shown = false;
+            return Outcome::Continue;
+        };
+        self.status = None;
+        let hit = g.current().cloned();
+        match cmd {
+            GrepCommand::Close => {
+                if g.is_running() {
+                    g.stop();
+                } else {
+                    self.grep_shown = false;
+                }
+            }
+            GrepCommand::Again => g.restart(),
+            GrepCommand::Edit => {
+                if let Some(hit) = hit {
+                    return Outcome::Edit(hit.path);
+                }
+            }
+            GrepCommand::Open => {
+                let Some(hit) = hit else {
+                    return Outcome::Continue;
+                };
+                self.go_to_hit(&hit.path, hit.line);
+            }
+        }
+        Outcome::Continue
+    }
+
+    /// Show `path` in the active pane with the cursor on it, and line
+    /// `line` (from 1) in the preview.
+    fn go_to_hit(&mut self, path: &Path, line: usize) {
+        let lang = self.lang;
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
+        let name = name.to_string_lossy().into_owned();
+        let pane = self.active_pane_mut();
+        let r = if pane.cwd() == dir {
+            // A filter may hide it.
+            if pane.position_of(&name).is_none() {
+                pane.set_filter(None);
+            }
+            if !pane.select(&name) {
+                // Created since the listing was read.
+                pane.refresh().map(|_| {
+                    pane.select(&name);
+                })
+            } else {
+                Ok(())
+            }
+        } else {
+            pane.chdir(dir, Some(&name))
+        };
+        if let Err(e) = r {
+            let d = dir.display();
+            self.set_status(format!("{d}: {e}"));
+            return;
+        }
+        if self.active_pane().current().map(|e| e.path.as_path()) != Some(path) {
+            let shown = crate::sanitize::path(path);
+            self.set_status(tr!(lang, "Not found: {shown}", "見つかりません: {shown}"));
+        }
+        self.grep_shown = false;
+        if self.preview.is_on() {
+            self.preview.show_line(path, line.saturating_sub(1));
+            let current = self.active_pane().current().cloned();
+            self.preview.follow(current.as_ref());
+        }
+        self.track_dirs();
+    }
+
     pub fn picker_command(&mut self, cmd: PickerCommand) -> Outcome {
         if self.dialog.is_some() {
             return Outcome::Continue;
@@ -877,6 +1082,7 @@ impl Filer {
         self.preview.poll();
         let current = self.active_pane().current().cloned();
         self.preview.follow(current.as_ref());
+        self.poll_grep();
         // A refresh after the job may have moved a pane whose directory
         // was removed.
         self.track_dirs();
@@ -1078,7 +1284,7 @@ impl Filer {
     /// Ignored while a dialog is open. An open search or filter line is
     /// finished first, as if Enter was pressed.
     pub fn click(&mut self, side: Side, row: Option<usize>) -> bool {
-        if self.dialog.is_some() || self.picker.is_some() {
+        if self.dialog.is_some() || self.picker.is_some() || self.grep_shown {
             return false;
         }
         if self.prompt.is_some() {
@@ -1115,7 +1321,11 @@ impl Filer {
     /// changing the active pane. Ignored while a dialog or the search /
     /// filter line is open.
     pub fn scroll(&mut self, side: Side, delta: isize) {
-        if self.dialog.is_some() || self.prompt.is_some() || self.picker.is_some() {
+        if self.dialog.is_some()
+            || self.prompt.is_some()
+            || self.picker.is_some()
+            || self.grep_shown
+        {
             return;
         }
         self.pane_mut(side).move_cursor(delta);
@@ -1146,7 +1356,11 @@ impl Filer {
 
     /// Run one action. `page` is the number of visible rows, used for paging.
     pub fn apply(&mut self, action: Action, page: usize) -> Outcome {
-        if self.dialog.is_some() || self.prompt.is_some() || self.picker.is_some() {
+        if self.dialog.is_some()
+            || self.prompt.is_some()
+            || self.picker.is_some()
+            || self.grep_shown
+        {
             return Outcome::Continue;
         }
         let outcome = self.run_action(action, page);
@@ -1342,6 +1556,10 @@ impl Filer {
                 self.open_prompt(PromptKind::Filter);
                 Ok(())
             }
+            Action::Grep => {
+                self.ask_grep();
+                Ok(())
+            }
             Action::SearchNext => {
                 self.search_again(true);
                 Ok(())
@@ -1512,6 +1730,15 @@ impl Filer {
             Pending::RenameBookmark { path } => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
                     self.rename_bookmark(&path, &name);
+                }
+            }
+            Pending::Grep {
+                roots,
+                base,
+                show_hidden,
+            } => {
+                if let (Choice::Yes, Some(query)) = (choice, text) {
+                    self.start_grep(&query, roots, base, show_hidden);
                 }
             }
         }
@@ -2918,6 +3145,76 @@ mod tests {
         f.apply(Action::SwapPanes, 10);
         assert_eq!(f.active(), Side::Left);
         assert_eq!(f.pane(Side::Left).cwd(), ca);
+    }
+
+    #[test]
+    fn grep_lists_lines_and_goes_to_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fs::create_dir(d.join("src")).unwrap();
+        fs::write(d.join("src/main.rs"), "fn main() {}\n// TODO later\n").unwrap();
+        fs::write(d.join("notes.txt"), "todo: buy milk\n").unwrap();
+        fs::write(d.join(".secret"), "todo hidden\n").unwrap();
+        let mut f = Filer::new(d, d, false).unwrap();
+        let root = f.active_pane().cwd().to_path_buf();
+        f.apply(Action::TogglePreview, 10);
+        f.apply(Action::Grep, 10);
+        let dialog = f.dialog().unwrap();
+        assert!(dialog.lines.iter().any(|l| l.contains("and below")));
+        for c in "todo".chars() {
+            f.dialog_input_mut().unwrap().insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(f.grep().is_some());
+        // The list takes the keys: actions do nothing meanwhile.
+        f.apply(Action::Parent, 10);
+        assert_eq!(f.active_pane().cwd(), root);
+        f.wait_for_grep();
+        let g = f.grep().unwrap();
+        let rels: Vec<String> = g.shown().map(|h| h.rel.replace('\\', "/")).collect();
+        assert_eq!(rels, ["notes.txt", "src/main.rs"]);
+        f.grep_mut().unwrap().move_cursor(1);
+        f.grep_command(GrepCommand::Open);
+        assert!(f.grep().is_none());
+        assert_eq!(f.active_pane().cwd(), root.join("src"));
+        assert_eq!(f.active_pane().current().unwrap().name, "main.rs");
+        f.tick();
+        f.wait_for_preview();
+        assert_eq!(f.preview().marked_line(), Some(1));
+
+        // The same text again shows the last results, cursor kept.
+        f.apply(Action::Parent, 10);
+        f.apply(Action::Grep, 10);
+        assert_eq!(f.dialog().unwrap().input().unwrap().text(), "todo");
+        f.choose(Choice::Yes);
+        assert_eq!(f.grep().unwrap().cursor(), 1);
+        assert!(!f.grep().unwrap().is_running());
+        // Esc closes a finished search; F4 edits the file.
+        assert_eq!(
+            f.grep_command(GrepCommand::Edit),
+            Outcome::Edit(root.join("src/main.rs"))
+        );
+        f.grep_command(GrepCommand::Close);
+        assert!(f.grep().is_none());
+
+        // Marked items only.
+        f.apply(Action::CursorTop, 10);
+        assert!(f.active_pane_mut().select("notes.txt"));
+        f.apply(Action::ToggleMark, 10);
+        f.apply(Action::Grep, 10);
+        assert!(f.dialog().unwrap().lines[0].contains("1 marked"));
+        f.choose(Choice::Yes);
+        f.wait_for_grep();
+        assert_eq!(f.grep().unwrap().total_count(), 1);
+        f.grep_command(GrepCommand::Close);
+
+        // Hidden files count when shown.
+        f.apply(Action::ToggleHidden, 10);
+        f.active_pane_mut().clear_marks();
+        f.apply(Action::Grep, 10);
+        f.choose(Choice::Yes);
+        f.wait_for_grep();
+        assert_eq!(f.grep().unwrap().total_count(), 3);
     }
 
     fn picker_names(f: &Filer) -> Vec<String> {

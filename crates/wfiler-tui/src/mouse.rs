@@ -5,7 +5,9 @@ use std::time::Instant;
 use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 use wfiler_core::mouse::WHEEL_STEP;
-use wfiler_core::{Action, ClickTracker, Filer, HelpView, Outcome, PickerCommand, Side};
+use wfiler_core::{
+    Action, ClickTracker, Filer, GrepCommand, HelpView, Outcome, PickerCommand, Side,
+};
 
 use crate::ui::HitMap;
 
@@ -16,6 +18,8 @@ pub enum Target {
     Entry(Side, usize),
     /// A directory (by row among the shown ones) of the directory list.
     Picked(usize),
+    /// A hit (by row among the shown ones) of the content search results.
+    Hit(usize),
 }
 
 /// A double click is two presses on the same target.
@@ -58,6 +62,10 @@ pub fn handle(
 
     if filer.picker().is_some() {
         return picker_mouse(filer, hits, pos, press, wheel, clicks, now);
+    }
+
+    if filer.grep().is_some() {
+        return grep_mouse(filer, hits, pos, press, wheel, clicks, now);
     }
 
     if let Some(view) = help.as_mut() {
@@ -149,6 +157,47 @@ fn picker_mouse(
     Outcome::Continue
 }
 
+/// The content search results are open: the wheel moves in them, a
+/// click picks a hit (a double click goes to its file), and a click on a
+/// command hint runs it. Clicks outside do nothing, so a stray click
+/// neither stops the search nor loses the results.
+fn grep_mouse(
+    filer: &mut Filer,
+    hits: &HitMap,
+    pos: Position,
+    press: Option<MouseButton>,
+    wheel: isize,
+    clicks: &mut Clicks,
+    now: Instant,
+) -> Outcome {
+    if wheel != 0 {
+        if let Some(g) = filer.grep_mut() {
+            g.scroll(wheel);
+        }
+        return Outcome::Continue;
+    }
+    if press != Some(MouseButton::Left) {
+        return Outcome::Continue;
+    }
+    if let Some(cmd) = hits.grep_command_at(pos) {
+        return filer.grep_command(cmd);
+    }
+    let Some(row) = hits.grep_row_at(pos) else {
+        return Outcome::Continue;
+    };
+    let Some(grep) = filer.grep_mut() else {
+        return Outcome::Continue;
+    };
+    if !grep.click_row(row) {
+        clicks.reset();
+        return Outcome::Continue;
+    }
+    if clicks.press(Target::Hit(grep.cursor()), now) {
+        return filer.grep_command(GrepCommand::Open);
+    }
+    Outcome::Continue
+}
+
 /// Forget the last click unless this is a left press on a list row of
 /// a pane (or of the directory list) with nothing in front of it.
 fn clicks_hold(
@@ -160,6 +209,8 @@ fn clicks_hold(
 ) {
     let on_list = if filer.picker().is_some() {
         hits.picker_row_at(pos).is_some()
+    } else if filer.grep().is_some() {
+        hits.grep_row_at(pos).is_some()
     } else {
         matches!(hits.pane_at(pos), Some((_, Some(_)))) && hits.help.is_none()
     };
