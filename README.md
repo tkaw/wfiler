@@ -907,7 +907,9 @@ copy = ["c", "F5"]
 ```
 
 See [`docs/config.example.toml`](docs/config.example.toml) for the key
-notation and every option.
+notation and every option (a Japanese version with the same content is
+[`docs/config.example.ja.toml`](docs/config.example.ja.toml)). Copy it to the
+config file's location and remove the `#` from the lines you want to use.
 
 ### Who may change the config file
 
