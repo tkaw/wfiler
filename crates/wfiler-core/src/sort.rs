@@ -4,6 +4,7 @@
 //! Names compare in natural order: runs of digits compare as numbers, so
 //! `file2` comes before `file10`, and letters ignore case.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
@@ -190,19 +191,29 @@ impl SortOrder {
     }
 
     pub fn sort(&self, entries: &mut [Entry]) {
+        // A stable sort finds runs already in order, so re-sorting a
+        // listing (by size after by name, say) is fast.
         entries.sort_by(|a, b| self.compare(a, b));
     }
 }
 
 /// The extension used for sorting: the part after the last dot, lower case.
-/// Directories and names like `.bashrc` or `Makefile` have none.
-fn extension(e: &Entry) -> String {
+/// Directories and names like `.bashrc` or `Makefile` have none. Borrowed
+/// unless it has upper-case letters, so sorting rarely allocates.
+fn extension(e: &Entry) -> Cow<'_, str> {
     if e.is_dir_like() {
-        return String::new();
+        return Cow::Borrowed("");
     }
     match e.name.rfind('.') {
-        Some(i) if i > 0 => e.name[i + 1..].to_lowercase(),
-        _ => String::new(),
+        Some(i) if i > 0 => {
+            let ext = &e.name[i + 1..];
+            if ext.chars().any(char::is_uppercase) {
+                Cow::Owned(ext.to_lowercase())
+            } else {
+                Cow::Borrowed(ext)
+            }
+        }
+        _ => Cow::Borrowed(""),
     }
 }
 
@@ -210,30 +221,50 @@ fn extension(e: &Entry) -> String {
 /// compare ignoring case. Names that are still equal (`a01` / `a1`, `A` /
 /// `a`) fall back to fewer leading zeros first, then plain code points, so
 /// the order is total and stable.
+///
+/// Called for every comparison while sorting, so it does not allocate.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut x = a.chars().peekable();
-    let mut y = b.chars().peekable();
+    let (x, y) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0, 0);
     let mut zeros = Ordering::Equal;
     loop {
-        match (x.peek().copied(), y.peek().copied()) {
+        match (x.get(i), y.get(j)) {
             (None, None) => break,
             (None, Some(_)) => return Ordering::Less,
             (Some(_), None) => return Ordering::Greater,
             (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let p = digit_run(&mut x);
-                let q = digit_run(&mut y);
-                let (pt, qt) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                // UTF-8 never uses ASCII bytes inside a multi-byte
+                // character, so byte-wise digit runs are safe.
+                let p = digit_run(x, i);
+                let q = digit_run(y, j);
+                let (pt, qt) = (trim_zeros(&x[i..p]), trim_zeros(&y[j..q]));
                 let ord = pt.len().cmp(&qt.len()).then_with(|| pt.cmp(qt));
                 if ord != Ordering::Equal {
                     return ord;
                 }
                 if zeros == Ordering::Equal {
-                    zeros = p.len().cmp(&q.len());
+                    zeros = (p - i).cmp(&(q - j));
+                }
+                i = p;
+                j = q;
+            }
+            (Some(&c), Some(&d)) if c.is_ascii() && d.is_ascii() => {
+                i += 1;
+                j += 1;
+                if c != d {
+                    let ord = c.to_ascii_lowercase().cmp(&d.to_ascii_lowercase());
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
                 }
             }
-            (Some(c), Some(d)) => {
-                x.next();
-                y.next();
+            _ => {
+                // Both indices are on character boundaries: digit runs and
+                // ASCII bytes are single characters.
+                let c = a[i..].chars().next().unwrap_or_default();
+                let d = b[j..].chars().next().unwrap_or_default();
+                i += c.len_utf8();
+                j += d.len_utf8();
                 if c != d {
                     let ord = c.to_lowercase().cmp(d.to_lowercase());
                     if ord != Ordering::Equal {
@@ -246,12 +277,14 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     zeros.then_with(|| a.cmp(b))
 }
 
-fn digit_run(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut s = String::new();
-    while let Some(c) = it.next_if(char::is_ascii_digit) {
-        s.push(c);
-    }
-    s
+/// The end of the run of ASCII digits starting at `start`.
+fn digit_run(s: &[u8], start: usize) -> usize {
+    start + s[start..].iter().take_while(|b| b.is_ascii_digit()).count()
+}
+
+fn trim_zeros(s: &[u8]) -> &[u8] {
+    let n = s.iter().take_while(|&&b| b == b'0').count();
+    &s[n..]
 }
 
 #[cfg(test)]
@@ -322,6 +355,77 @@ mod tests {
             Ordering::Less
         );
         assert_eq!(natural_cmp("あ2", "あ10"), Ordering::Less);
+    }
+
+    /// The earlier, allocating version of `natural_cmp`, kept to check
+    /// that the faster one orders names exactly the same way.
+    fn reference_cmp(a: &str, b: &str) -> Ordering {
+        fn run(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
+            let mut s = String::new();
+            while let Some(c) = it.next_if(char::is_ascii_digit) {
+                s.push(c);
+            }
+            s
+        }
+        let mut x = a.chars().peekable();
+        let mut y = b.chars().peekable();
+        let mut zeros = Ordering::Equal;
+        loop {
+            match (x.peek().copied(), y.peek().copied()) {
+                (None, None) => break,
+                (None, Some(_)) => return Ordering::Less,
+                (Some(_), None) => return Ordering::Greater,
+                (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
+                    let p = run(&mut x);
+                    let q = run(&mut y);
+                    let (pt, qt) = (p.trim_start_matches('0'), q.trim_start_matches('0'));
+                    let ord = pt.len().cmp(&qt.len()).then_with(|| pt.cmp(qt));
+                    if ord != Ordering::Equal {
+                        return ord;
+                    }
+                    if zeros == Ordering::Equal {
+                        zeros = p.len().cmp(&q.len());
+                    }
+                }
+                (Some(c), Some(d)) => {
+                    x.next();
+                    y.next();
+                    if c != d {
+                        let ord = c.to_lowercase().cmp(d.to_lowercase());
+                        if ord != Ordering::Equal {
+                            return ord;
+                        }
+                    }
+                }
+            }
+        }
+        zeros.then_with(|| a.cmp(b))
+    }
+
+    #[test]
+    fn natural_cmp_matches_reference() {
+        let alphabet: Vec<char> = "aAbZ_.-0019あア漢ÄäİßΣσ１".chars().collect();
+        let mut seed: u64 = 12345;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) as usize
+        };
+        let mut names = Vec::new();
+        for _ in 0..400 {
+            let len = next() % 7;
+            names.push(
+                (0..len)
+                    .map(|_| alphabet[next() % alphabet.len()])
+                    .collect::<String>(),
+            );
+        }
+        for a in &names {
+            for b in &names {
+                assert_eq!(natural_cmp(a, b), reference_cmp(a, b), "{a:?} vs {b:?}");
+            }
+        }
     }
 
     #[test]

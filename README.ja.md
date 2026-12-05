@@ -680,6 +680,15 @@ crates/
 `Filer::preview`（`PreviewPanel`）で、`TextBody::segments` が各行を、
 無害化済みでどの検出箇所に属するかが分かる断片として返します。
 
+### 速度の計測
+
+`crates/wfiler-core/examples/bench.rs` は、とても大きなフォルダで遅くなりやすい
+処理（両ペインで開く、絞り込みの入力、並べ替え、再読み込み）の時間を測ります。
+
+```sh
+cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
+```
+
 ## ライセンス
 
 MIT
