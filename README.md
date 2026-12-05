@@ -15,53 +15,305 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > opening a program asks first. Messages, dialogs and the help screen are
 > in English or Japanese.
 
+## Contents
+
+- [Speed and size](#speed-and-size)
+- [Safety features](#safety-features)
+- [Install](#install): [Windows](#on-windows), [Ubuntu and Debian](#on-ubuntu-and-debian),
+  [macOS](#on-macos), [from source](#from-source),
+  [checking a download](#download), [updating and removing](#updating-and-removing)
+- [Build and run](#build-and-run)
+- [Default keys (FD preset)](#default-keys-fd-preset) and how each feature works
+- [macOS](#macos)
+- [Configuration](#configuration): [where the file goes](#where-the-config-file-goes),
+  [creating it](#creating-the-config-file), [common settings](#common-settings),
+  [who may change it](#who-may-change-the-config-file)
+- [Project layout](#project-layout), [Security](#security), [License](#license)
+
+## Speed and size
+
+wfiler is meant to stay quick in folders with hundreds of thousands of
+files and to be a single small program.
+
+These numbers were measured on 2026-12-05 with the Linux release build
+(static, x86-64 musl) on a cloud virtual machine: 4 vCPUs of an Intel Xeon at
+2.3 GHz, a local disk, and the folder already in the OS file cache (second
+and later runs). The folders held empty files with names like `file1.jpg`
+and `ファイル2.txt`. The tool is `examples/bench`
+([Measuring speed](#measuring-speed)); it times wfiler's core, not drawing
+on the terminal. Your numbers will differ with the machine and the disk; a
+network drive or a folder not yet in the cache is slower.
+
+| | 10,000 entries | 200,000 entries |
+| --- | --- | --- |
+| Open a folder in both panes | 17-23 ms | 0.36-0.37 s |
+| Refresh both panes | 14-18 ms | 0.40-0.45 s |
+| Filter (`f`), per key typed | under 0.5 ms | 2-6 ms when few names match, 60-90 ms when a third of them still match |
+| Sort (`s`) | 1-2 ms | 18-75 ms |
+| Memory of the whole process after opening | 2 MB | 30 MB |
+
+- **Program size**: 2.2 MiB (2,352,680 bytes) for Linux x86-64, as one file.
+  There is no runtime, service or background process to install, and
+  wfiler has no network code.
+- **Moving the cursor and scrolling** do not depend on the size of the
+  folder: only the rows on screen are drawn, and the safety checks read
+  only the files on screen, on a background thread.
+- **Copy, move and delete** run on a background thread with a progress bar,
+  so the screen keeps responding and the operation can be cancelled.
+- **Reading a folder** on Linux uses large `getdents64` calls and gets the
+  file details on several threads at once.
+- **The content search (`g`)** reads one file at a time. On large trees
+  [ripgrep](https://github.com/BurntSushi/ripgrep) is several times faster;
+  wfiler's search is for finding a line without leaving the file manager,
+  with the [safety rules](#searching-file-contents-grep) of the rest of
+  wfiler.
+
+## Safety features
+
+wfiler's aim is to keep a PC as safe as possible without making file
+management less convenient. It does not get in the way of ordinary files:
+it points out what is unusual, asks before a step that could run something,
+and never lets a file name or a file's contents control the terminal. Every
+check runs on this computer; nothing is sent anywhere. Each item links to
+the details.
+
+**What you see is what is there**
+
+- File names with escape sequences, control characters, right-to-left
+  overrides (`fdp.exe` shown as `exe.pdf`) or invisible characters are shown
+  with visible stand-ins and a red `!`, everywhere a name appears.
+  ([Safe display of file names](#safe-display-of-file-names))
+- The preview never sends a file's control characters to the terminal, and
+  points out text hidden from people but read by AI assistants: invisible
+  and tag characters, Markdown comments, hidden HTML, typical injected
+  phrases, Base64. ([Preview and hidden instructions for AI](#preview-and-hidden-instructions-for-ai))
+- Files that AI coding assistants obey (`CLAUDE.md`, `AGENTS.md`,
+  `.mcp.json`, `.cursorrules`, ...) get a magenta `@`.
+
+**Asking before something runs**
+
+- Opening a program, script, shortcut, installer, disk image or Office file
+  with macros asks first; so does a file with an execute bit, a hidden
+  double extension (`invoice.pdf.exe`) or a download mark.
+  ([Safety when opening files](#safety-when-opening-files))
+- A program disguised as a picture or document (`cat.jpg` that is really
+  an `.exe`) is recognized by its first bytes and gets a red `!`.
+  ([Programs disguised as documents](#programs-disguised-as-documents))
+- Files that make something run just by opening their folder in Explorer,
+  VS Code, a shell or Git (`autorun.inf`, `.vscode/tasks.json`, `.envrc`,
+  Git hooks, `.scf`, remote `.url` files, ...) are pointed out.
+  ([Files that run when a folder is opened](#files-that-run-when-a-folder-is-opened))
+- File names are never passed through a shell, so a name cannot run commands.
+
+**File operations do only what they say**
+
+- Delete goes to the trash (Recycle Bin) by default, after a confirmation.
+- Copy, move and delete never follow symbolic links or junctions, even if
+  a folder is swapped for a link while they run.
+  ([Links in copy, move and delete](#links-in-copy-move-and-delete))
+- Copies drop the set-user-ID and set-group-ID bits (Linux, macOS) and skip
+  devices and pipes.
+- Copies keep the download mark (Windows Mark of the Web, macOS quarantine),
+  so a copied download still gets the warnings.
+  ([Download marks in copies](#download-marks-in-copies))
+- Names typed for rename and new folders are refused when Windows would
+  treat them differently than they look: `CON`, `nul.txt`, a trailing dot or
+  space, `file:stream`, `C:foo`, `../x`.
+  ([Names you type](#names-you-type-for-rename-and-new-folders))
+
+**Looking never costs anything**
+
+- Cloud files that are not on this computer (OneDrive "online-only",
+  iCloud Drive) are listed but never read by the preview, the checks or the
+  search, so looking does not download them.
+- FIFOs and devices are never opened, so nothing hangs.
+- The content search stays on the disk it started on (no wandering onto
+  network shares or `/proc`), skips binary and very large files, and shows
+  results with controls made visible.
+  ([Searching file contents](#searching-file-contents-grep))
+
+**Settings and releases**
+
+- The config file can name a program to run, so wfiler ignores it if
+  another user could change it.
+  ([Who may change the config file](#who-may-change-the-config-file))
+- Releases come with SHA-256 checksums and, while the repository is public,
+  a signed build provenance. Dependencies are checked for known
+  vulnerabilities and licenses in CI, and the CI actions are pinned to
+  commits. ([Download](#download), [Dependency checks](#dependency-checks))
+
 ## Install
 
-### Ubuntu and Debian (.deb)
+Every way below installs the same single program, `wfiler` (`wfiler.exe` on
+Windows), built by this repository's release workflow. The packages and
+downloads are available from the first published release.
+
+| System | Easiest | Without a package manager |
+| --- | --- | --- |
+| Windows 10, 11 | [Scoop](#with-scoop) | [zip archive](#from-the-zip-archive) |
+| Ubuntu 22.04+, Debian 11+ | [.deb package](#with-the-deb-package) | [tar.gz archive](#from-the-linux-archive) |
+| Other Linux | [Homebrew](#with-homebrew) | [tar.gz archive](#from-the-linux-archive) |
+| macOS | [Homebrew](#with-homebrew) | [tar.gz archive](#from-the-macos-archive) |
+| Any, building it yourself | [cargo install](#from-source) | |
+
+After installing, run `wfiler --version` to check, then `wfiler` to start.
+To create a config file, see [Configuration](#configuration).
+
+### On Windows
+
+wfiler runs in Windows Terminal, PowerShell and the Command Prompt. Both
+x86-64 and ARM64 builds are provided.
+
+#### With Scoop
+
+[Scoop](https://scoop.sh/) installs command-line programs for your user
+only, without administrator rights. If you do not have it yet, install it
+from PowerShell as its home page describes:
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+
+Then add this repository as a bucket and install wfiler:
+
+```powershell
+scoop bucket add wfiler https://github.com/tkaw/wfiler
+scoop install wfiler/wfiler
+wfiler --version
+```
+
+Scoop downloads the zip from the Releases page and checks it against the
+SHA-256 recorded in this repository (`bucket/wfiler.json`). Because Scoop
+downloads it rather than a browser, the
+[warnings for unsigned programs](#unsigned-binaries) usually do not appear.
+The example config files are in the folder `scoop prefix wfiler` prints.
+
+#### From the zip archive
+
+1. From the [Releases](https://github.com/tkaw/wfiler/releases) page,
+   download `wfiler-VERSION-x86_64-pc-windows-msvc.zip`
+   (`aarch64` instead of `x86_64` for ARM64) and `SHA256SUMS.txt` into the
+   same folder.
+2. Check the download in PowerShell. `True` means it is exactly the file
+   the release workflow built:
+   ```powershell
+   cd $HOME\Downloads
+   $zip = "wfiler-VERSION-x86_64-pc-windows-msvc.zip"
+   $want = (Select-String -Path SHA256SUMS.txt -Pattern $zip -SimpleMatch).Line.Split(" ")[0]
+   (Get-FileHash $zip -Algorithm SHA256).Hash -eq $want
+   ```
+3. Now that you know it is the right file, remove the download mark so
+   Windows does not warn about the unsigned program (see
+   [Unsigned binaries](#unsigned-binaries)), and unpack it to a folder of
+   your own, for example `%LOCALAPPDATA%\Programs\wfiler`:
+   ```powershell
+   Unblock-File $zip
+   $dir = "$env:LOCALAPPDATA\Programs\wfiler"
+   Expand-Archive $zip -DestinationPath "$env:TEMP\wfiler-unpack" -Force
+   New-Item -ItemType Directory -Force $dir | Out-Null
+   Copy-Item "$env:TEMP\wfiler-unpack\*\*" $dir -Force
+   Remove-Item -Recurse "$env:TEMP\wfiler-unpack"
+   ```
+4. Add that folder to your `Path` (for your user only), then open a new
+   terminal and run `wfiler --version`:
+   ```powershell
+   $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+   if (($userPath -split ";") -notcontains $dir) {
+       [Environment]::SetEnvironmentVariable("Path", "$userPath;$dir", "User")
+   }
+   ```
+
+The folder also holds the README, the license and the example config files.
+
+### On Ubuntu and Debian
+
+#### With the .deb package
 
 Download the `.deb` for your machine from the
 [Releases](https://github.com/tkaw/wfiler/releases) page
 (`wfiler_VERSION_amd64.deb` for x86-64, `wfiler_VERSION_arm64.deb` for
-ARM64), check it against `SHA256SUMS.txt` (see [Download](#download)), then
-install it with apt:
+ARM64) together with `SHA256SUMS.txt`, check it, then install it with apt:
 
 ```sh
-sha256sum --ignore-missing -c SHA256SUMS.txt
+cd ~/Downloads
+sha256sum --ignore-missing -c SHA256SUMS.txt    # must say "OK"
 sudo apt install ./wfiler_VERSION_amd64.deb
+wfiler --version
 ```
 
 Keep the `./`: without it apt looks for a package named so in its
-repositories instead of the file. This puts `wfiler` in `/usr/bin`, and the
-README, license and example configs in `/usr/share/doc/wfiler/`. It works
-on Ubuntu 22.04 and newer, Debian 11 and newer, and their derivatives,
-because the program inside is the same static build as the Linux archive and
-needs no other packages.
+repositories instead of the file. This puts `wfiler` in `/usr/bin`, the
+README and license in `/usr/share/doc/wfiler/`, and the example configs in
+`/usr/share/doc/wfiler/examples/`. It works on Ubuntu 22.04 and newer,
+Debian 11 and newer, and their derivatives, because the program inside is
+the same static build as the Linux archive and needs no other packages.
 
 wfiler is not in Ubuntu's or Debian's own repositories, so `apt upgrade`
 does not update it. To update, install the `.deb` of the new release the same
 way. To remove it, run `sudo apt remove wfiler`.
 
-### Homebrew (macOS, Linux)
+#### From the Linux archive
+
+The tar.gz archive works on any Linux distribution, because the program is
+statically linked. To install it for your user only, in `~/.local/bin`:
+
+```sh
+cd ~/Downloads
+sha256sum --ignore-missing -c SHA256SUMS.txt    # must say "OK"
+tar -xzf wfiler-VERSION-x86_64-unknown-linux-musl.tar.gz
+install -D -m 755 wfiler-VERSION-x86_64-unknown-linux-musl/wfiler ~/.local/bin/wfiler
+wfiler --version
+```
+
+On Ubuntu, `~/.local/bin` is added to `PATH` at login once the folder
+exists; if `wfiler` is not found, log out and in again, or add
+`export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc`. To install for every
+user instead, use `sudo install -m 755 .../wfiler /usr/local/bin/wfiler`.
+For ARM64, use the `aarch64-unknown-linux-musl` archive.
+
+Homebrew also works on Linux, for those who already use it there
+([With Homebrew](#with-homebrew)).
+
+### On macOS
+
+wfiler runs in Terminal, iTerm2 and other terminals, on Apple silicon and
+Intel Macs. See [macOS](#macos) for how keys and the Trash work there.
+
+#### With Homebrew
 
 ```sh
 brew tap tkaw/wfiler https://github.com/tkaw/wfiler
 brew install tkaw/wfiler/wfiler
+wfiler --version
 ```
 
-### Scoop (Windows)
+This works the same with Homebrew on Linux. Homebrew downloads the archive
+from the Releases page and checks it against the SHA-256 recorded in this
+repository (`Formula/wfiler.rb`). It downloads with its own tool rather than
+a browser, so the file gets no quarantine mark and macOS does not block the
+[unsigned program](#unsigned-binaries). The example config files are in
+`$(brew --prefix)/share/doc/wfiler/`.
 
-```powershell
-scoop bucket add wfiler https://github.com/tkaw/wfiler
-scoop install wfiler/wfiler
+#### From the macOS archive
+
+Download `wfiler-VERSION-aarch64-apple-darwin.tar.gz` (Apple silicon) or
+`wfiler-VERSION-x86_64-apple-darwin.tar.gz` (Intel) and `SHA256SUMS.txt`
+from the [Releases](https://github.com/tkaw/wfiler/releases) page, then:
+
+```sh
+cd ~/Downloads
+shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # must say "OK"
+# Checked, so remove the browser's quarantine mark before unpacking
+# (see "Unsigned binaries" below).
+xattr -d com.apple.quarantine wfiler-VERSION-aarch64-apple-darwin.tar.gz
+tar -xzf wfiler-VERSION-aarch64-apple-darwin.tar.gz
+sudo install -d /usr/local/bin
+sudo install -m 755 wfiler-VERSION-aarch64-apple-darwin/wfiler /usr/local/bin/wfiler
+wfiler --version
 ```
 
-Both work from the first published release. Homebrew also runs on Linux,
-for those who already use it there; on Ubuntu and Debian the `.deb` above
-needs nothing extra. They fetch the same archives
-as the Releases page and check them against the SHA-256 recorded in this
-repository (`Formula/wfiler.rb`, `bucket/wfiler.json`). They download with
-their own tools rather than a browser, so the warnings described under
-[Unsigned binaries](#unsigned-binaries) usually do not appear.
+`xattr` says `No such xattr` if the file has no mark, which is fine.
 
 ### From source
 
@@ -69,7 +321,11 @@ their own tools rather than a browser, so the warnings described under
 cargo install --locked --git https://github.com/tkaw/wfiler wfiler
 ```
 
-Requires Rust 1.89 or newer. See also [Build and run](#build-and-run).
+This builds the latest `main` and puts `wfiler` in `~/.cargo/bin`
+(`%USERPROFILE%\.cargo\bin` on Windows), which the Rust installer adds to
+`PATH`. Add `--tag vX.Y.Z` to build a release instead. It requires Rust 1.89
+or newer: install Rust with [rustup](https://rustup.rs/), or update it with
+`rustup update`. See also [Build and run](#build-and-run).
 
 Rust also needs a C linker from the system, which is not part of Rust itself.
 Without it the build stops with an error such as ``linker `link.exe` not found``
@@ -85,16 +341,15 @@ Without it the build stops with an error such as ``linker `link.exe` not found``
 - **Linux**: install a C compiler, for example
   `sudo apt install build-essential` on Ubuntu.
 
-To skip building, use the [.deb](#ubuntu-and-debian-deb),
-[Scoop](#scoop-windows) or [Homebrew](#homebrew-macos-linux), or a prebuilt
-binary from [Download](#download).
+A program you build yourself carries no download mark, so no warning
+appears. The example config files are in [`docs/`](docs/).
 
 ### Download
 
 Prebuilt binaries are on the
 [Releases](https://github.com/tkaw/wfiler/releases) page. Pick the archive
 for your system; each holds `wfiler` (`wfiler.exe`), the README, the
-license and an example config.
+license and the example configs. The steps for each system are above.
 
 | System | Archive |
 | --- | --- |
@@ -104,7 +359,7 @@ license and an example config.
 | Windows, ARM64 | `wfiler-VERSION-aarch64-pc-windows-msvc.zip` |
 | macOS, Apple silicon | `wfiler-VERSION-aarch64-apple-darwin.tar.gz` |
 | macOS, Intel | `wfiler-VERSION-x86_64-apple-darwin.tar.gz` |
-| Ubuntu, Debian, x86-64 | `wfiler_VERSION_amd64.deb` (see [above](#ubuntu-and-debian-deb)) |
+| Ubuntu, Debian, x86-64 | `wfiler_VERSION_amd64.deb` (see [.deb package](#with-the-deb-package)) |
 | Ubuntu, Debian, ARM64 | `wfiler_VERSION_arm64.deb` |
 
 The Linux builds are static, so they run on old and new distributions alike
@@ -119,8 +374,10 @@ shasum -a 256 --ignore-missing -c SHA256SUMS.txt    # macOS
 ```
 
 ```powershell
-# Windows: compare with the line for this file in SHA256SUMS.txt
-Get-FileHash .\wfiler-VERSION-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+# Windows: True when the file matches its line in SHA256SUMS.txt
+$zip = "wfiler-VERSION-x86_64-pc-windows-msvc.zip"
+$want = (Select-String -Path SHA256SUMS.txt -Pattern $zip -SimpleMatch).Line.Split(" ")[0]
+(Get-FileHash $zip -Algorithm SHA256).Hash -eq $want
 ```
 
 Releases made while the repository is public also carry a signed build
@@ -157,6 +414,24 @@ first time you run wfiler. Check the checksum first, then:
   ```
   Or open **System Settings > Privacy & Security** and choose
   **Open Anyway** next to the message about wfiler.
+
+### Updating and removing
+
+| Installed with | Update | Remove |
+| --- | --- | --- |
+| Scoop | `scoop update; scoop update wfiler` | `scoop uninstall wfiler` |
+| .deb | install the new `.deb` the same way | `sudo apt remove wfiler` |
+| Homebrew | `brew update && brew upgrade wfiler` | `brew uninstall wfiler`, then `brew untap tkaw/wfiler` |
+| An archive | replace the `wfiler` file with the new one | delete the `wfiler` file (and the `Path` entry you added on Windows) |
+| cargo | run the same `cargo install` again | `cargo uninstall wfiler` |
+
+Removing the program leaves your settings and lists, so they are there if
+you install it again. Delete them by hand if you no longer want them:
+
+| | Linux, macOS | Windows |
+| --- | --- | --- |
+| Config file and bookmarks | `~/.config/wfiler/` | `%APPDATA%\wfiler\` |
+| Recent directories | `~/.local/share/wfiler/` | `%LOCALAPPDATA%\wfiler\` |
 
 ## Build and run
 
@@ -895,9 +1170,102 @@ differently there:
 
 ## Configuration
 
-wfiler reads a TOML file from `$WFILER_CONFIG`, or else from
-`~/.config/wfiler/config.toml` on Linux and macOS (or under
-`$XDG_CONFIG_HOME`) and `%APPDATA%\wfiler\config.toml` on Windows. Pick a preset and override any action:
+wfiler works without a config file: every setting has a default, and wfiler
+never creates the file by itself. Make one only when you want to change
+something, such as the key preset, the language or the editor.
+
+### Where the config file goes
+
+wfiler reads its settings from the first of these:
+
+1. The file named by the `WFILER_CONFIG` environment variable (any folder,
+   any file name).
+2. Otherwise `config.toml` in wfiler's config folder:
+
+| System | Config file |
+| --- | --- |
+| Windows | `%APPDATA%\wfiler\config.toml` (usually `C:\Users\NAME\AppData\Roaming\wfiler\config.toml`) |
+| Linux | `~/.config/wfiler/config.toml`, or `$XDG_CONFIG_HOME/wfiler/config.toml` when `XDG_CONFIG_HOME` is set |
+| macOS | the same as Linux (not `~/Library/Application Support`), so one set of dotfiles serves both |
+
+The settings are read when wfiler starts, so restart it after a change.
+Bookmarks (`bookmarks.toml`) are always kept in the config folder above,
+also when `WFILER_CONFIG` points elsewhere.
+
+To keep the file somewhere else, for example in a dotfiles repository, set
+`WFILER_CONFIG`:
+
+```sh
+# Linux, macOS: add to ~/.bashrc or ~/.zshrc
+export WFILER_CONFIG="$HOME/dotfiles/wfiler.toml"
+```
+
+```powershell
+# Windows: for your user, from the next terminal on
+[Environment]::SetEnvironmentVariable("WFILER_CONFIG", "D:\dotfiles\wfiler.toml", "User")
+```
+
+### Creating the config file
+
+The easiest start is a copy of the example config. It lists every setting
+with its default value and an explanation, in English
+([`config.example.toml`](docs/config.example.toml)) or Japanese
+([`config.example.ja.toml`](docs/config.example.ja.toml)); the two hold the
+same settings. Copied as it is, it changes nothing. Then remove the `#` in
+front of a setting and change its value.
+
+Use the copy that came with your wfiler. The example on `main` may already
+have settings that your version does not know, and wfiler does not use a
+file with an unknown setting (see below).
+
+| Installed with | Where the example configs are |
+| --- | --- |
+| Scoop | the folder `scoop prefix wfiler` prints |
+| zip or tar.gz archive | the folder you unpacked |
+| .deb | `/usr/share/doc/wfiler/examples/` |
+| Homebrew | `$(brew --prefix)/share/doc/wfiler/` |
+| From source | `docs/` in this repository; for a release, `https://raw.githubusercontent.com/tkaw/wfiler/vX.Y.Z/docs/config.example.toml` |
+
+**Windows (PowerShell)**. Replace the source path with yours if you did not
+use Scoop:
+
+```powershell
+$dir = "$env:APPDATA\wfiler"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item "$(scoop prefix wfiler)\config.example.toml" "$dir\config.toml"
+notepad "$dir\config.toml"
+```
+
+**Linux and macOS (bash, zsh)**:
+
+```sh
+dir="${XDG_CONFIG_HOME:-$HOME/.config}/wfiler"
+mkdir -p "$dir"
+cp /usr/share/doc/wfiler/examples/config.example.toml "$dir/config.toml"            # .deb
+# cp "$(brew --prefix)/share/doc/wfiler/config.example.toml" "$dir/config.toml"     # Homebrew
+${EDITOR:-nano} "$dir/config.toml"
+```
+
+You can also write only the lines you need; a file with a single line such
+as `preset = "vim"` is fine. A few rules of the format (TOML):
+
+- Save the file as UTF-8 (with or without a byte order mark). Notepad does
+  so by default. Do not create it with `>` or `Out-File` in Windows
+  PowerShell 5, which write UTF-16.
+- `#` starts a comment. Text values go in quotes; Windows paths are easiest
+  in single quotes, which keep backslashes as they are
+  (`editor = 'C:\Tools\editor.exe'`).
+- Settings under a `[table]` line belong to that table, so put them below
+  the right one (`[sort]`, `[keys]`, ...), as in the example.
+
+If the file has a mistake, such as a misspelt setting name or a value of the
+wrong kind, wfiler does not guess: it starts with the defaults for every
+setting and shows the first error, with its line number, in the status bar.
+Fix the file and start wfiler again.
+
+### Common settings
+
+A config file with the settings people change most often:
 
 ```toml
 preset = "fd"        # or "vim"
@@ -936,8 +1304,8 @@ copy = ["c", "F5"]
 
 See [`docs/config.example.toml`](docs/config.example.toml) for the key
 notation and every option (a Japanese version with the same content is
-[`docs/config.example.ja.toml`](docs/config.example.ja.toml)). Copy it to the
-config file's location and remove the `#` from the lines you want to use.
+[`docs/config.example.ja.toml`](docs/config.example.ja.toml)). The sections
+above about each feature show its settings too.
 
 ### Who may change the config file
 

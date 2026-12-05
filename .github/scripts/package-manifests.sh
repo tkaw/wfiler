@@ -69,7 +69,7 @@ class Wfiler < Formula
 
   def install
     bin.install "wfiler"
-    doc.install "README.md", "README.ja.md", "config.example.toml"
+    doc.install "README.md", "README.ja.md", "config.example.toml", "config.example.ja.toml"
   end
 
   test do
