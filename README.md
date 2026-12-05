@@ -995,6 +995,13 @@ If a build fails, fix it on `main`, then delete the tag
 (`git push --delete origin v0.2.0`, `git tag -d v0.2.0`) and the draft, and
 tag again.
 
+## How this project is made
+
+wfiler is developed with [Claude Code](https://claude.com/claude-code),
+Anthropic's generative AI coding tool. The maintainer makes the design
+decisions and reviews and merges every change; commits written with Claude
+say so in a `Co-Authored-By` line.
+
 ## Security
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

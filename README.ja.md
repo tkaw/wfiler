@@ -967,6 +967,13 @@ Dependabot がそれらと crate の更新 PR を作ります。
 ビルドが失敗したら `main` で直し、タグ（`git push --delete origin v0.2.0`、
 `git tag -d v0.2.0`）と下書きを消してから付け直します。
 
+## 開発について
+
+wfiler は [Claude Code](https://claude.com/claude-code)（Anthropic の生成 AI
+によるコーディングツール）を使って開発しています。設計の判断と、すべての変更の
+レビュー・マージはメンテナーが行っています。Claude と書いたコミットには
+`Co-Authored-By` 行でその旨を記しています。
+
 ## セキュリティ
 
 脆弱性の報告は [SECURITY.md](SECURITY.md#セキュリティポリシー) を参照してください。
