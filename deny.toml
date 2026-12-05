@@ -1,0 +1,53 @@
+# cargo-deny rules (https://embarkstudios.github.io/cargo-deny/).
+# Run locally with `cargo deny check`; CI runs it on every push and weekly.
+
+[graph]
+# Check the dependencies of every platform wfiler is released for, not only
+# the one cargo-deny happens to run on.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = true
+
+[advisories]
+# Vulnerable, unsound, yanked and unmaintained crates all fail the check.
+# Add an entry to `ignore` only with a reason, e.g.
+# { id = "RUSTSEC-0000-0000", reason = "..." }
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Licenses that are compatible with shipping wfiler under MIT.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Several versions of one crate (e.g. windows-sys) are common and only cost
+# size, so they are reported but do not fail the check.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io; no git dependencies or other registries.
+unknown-registry = "deny"
+unknown-git = "deny"

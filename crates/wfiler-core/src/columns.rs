@@ -10,7 +10,9 @@ use std::fmt;
 use std::str::FromStr;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Datelike, Local, NaiveDateTime};
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 
 use crate::entry::{Entry, EntryKind};
 
@@ -135,35 +137,44 @@ fn size_text(e: &Entry) -> String {
 
 /// Formats times relative to "now" in the local time zone. Make one per
 /// screen update, not per row.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Clock {
-    year: i32,
+    year: i16,
+    tz: TimeZone,
 }
 
 impl Clock {
     pub fn now() -> Self {
+        let tz = TimeZone::system();
         Clock {
-            year: Local::now().year(),
+            year: tz.to_datetime(Timestamp::now()).year(),
+            tz,
         }
     }
 
-    /// A clock whose current year is `year` (for tests).
-    pub fn with_year(year: i32) -> Self {
-        Clock { year }
+    /// A clock whose current year is `year`, in UTC (for tests).
+    pub fn with_year(year: i16) -> Self {
+        Clock {
+            year,
+            tz: TimeZone::UTC,
+        }
     }
 
     /// `12/04 21:05` in the current year, `2024/03/01` otherwise
     /// (including times in the future of another year).
     pub fn format(&self, t: SystemTime) -> String {
-        let local: DateTime<Local> = t.into();
-        self.format_naive(local.naive_local())
+        match Timestamp::try_from(t) {
+            Ok(ts) => self.format_civil(self.tz.to_datetime(ts)),
+            // Outside the range jiff can represent (years -9999..=9999).
+            Err(_) => "????/??/??".to_string(),
+        }
     }
 
-    fn format_naive(&self, t: NaiveDateTime) -> String {
+    fn format_civil(&self, t: DateTime) -> String {
         if t.year() == self.year {
-            t.format("%m/%d %H:%M").to_string()
+            t.strftime("%m/%d %H:%M").to_string()
         } else {
-            t.format("%Y/%m/%d").to_string()
+            t.strftime("%Y/%m/%d").to_string()
         }
     }
 }
@@ -171,13 +182,9 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
-    fn at(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> NaiveDateTime {
-        NaiveDate::from_ymd_opt(y, mo, d)
-            .unwrap()
-            .and_hms_opt(h, mi, 0)
-            .unwrap()
+    fn at(y: i16, mo: i8, d: i8, h: i8, mi: i8) -> DateTime {
+        jiff::civil::date(y, mo, d).at(h, mi, 0, 0)
     }
 
     #[test]
@@ -210,11 +217,15 @@ mod tests {
     #[test]
     fn times() {
         let c = Clock::with_year(2026);
-        assert_eq!(c.format_naive(at(2026, 12, 4, 21, 5)), "12/04 21:05");
-        assert_eq!(c.format_naive(at(2026, 1, 1, 0, 0)), "01/01 00:00");
-        assert_eq!(c.format_naive(at(2024, 3, 1, 9, 30)), "2024/03/01");
-        assert_eq!(c.format_naive(at(2027, 1, 2, 0, 0)), "2027/01/02");
-        assert_eq!(c.format_naive(at(1999, 12, 31, 23, 59)), "1999/12/31");
+        assert_eq!(c.format_civil(at(2026, 12, 4, 21, 5)), "12/04 21:05");
+        assert_eq!(c.format_civil(at(2026, 1, 1, 0, 0)), "01/01 00:00");
+        assert_eq!(c.format_civil(at(2024, 3, 1, 9, 30)), "2024/03/01");
+        assert_eq!(c.format_civil(at(2027, 1, 2, 0, 0)), "2027/01/02");
+        assert_eq!(c.format_civil(at(1999, 12, 31, 23, 59)), "1999/12/31");
+
+        let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_796_418_300);
+        assert_eq!(c.format(t), "12/04 21:05"); // 2026-12-04T21:05:00Z
+        assert_eq!(Clock::with_year(2025).format(t), "2026/12/04");
     }
 
     #[test]
