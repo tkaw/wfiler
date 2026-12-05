@@ -1,0 +1,214 @@
+# wfiler の設定
+#
+# 置き場所:
+#   Linux・macOS: ~/.config/wfiler/config.toml
+#                 （または $XDG_CONFIG_HOME/wfiler/config.toml）
+#   Windows:      %APPDATA%\wfiler\config.toml
+#   または環境変数 WFILER_CONFIG で指定したパス。
+#
+# 英語版: config.example.toml（内容は同じです）
+#
+# 自分以外のユーザーが書き換えられる場合、wfiler はこのファイルを使いません
+# （理由を表示します）。起動するプログラムを指定できるためです。Linux と
+# macOS では、ファイルとその上のフォルダが自分のもので、他人が書き込めない
+# 必要があります（chmod go-w）。
+
+# 組み込みのキー割り当て: "fd"（既定）または "vim"。
+preset = "fd"
+
+# 画面の説明文（ヘルプ、確認画面、ステータス表示、ソートメニュー、進捗）の
+# 言語: "en"、"ja"、または "auto"（既定）で OS に合わせる（Linux では
+# LANGUAGE / LC_ALL / LC_MESSAGES / LANG、Windows では表示言語）。
+# キー名と短いラベルは英語のままです。
+# language = "auto"
+
+# ドットファイル（Windows では隠し属性のファイルも）を表示する。
+show_hidden = false
+
+# "delete" はファイルをごみ箱（Windows ではリサイクル ビン）に送ります。
+# false にすると完全に削除します。"delete_permanently" はごみ箱を使いません。
+delete_to_trash = true
+
+# "edit"（e / F4）で使うテキストエディタ。文字列は単語に分けられます
+# （空白を含むパスは引用符で囲む）。リストはそのまま使います。末尾に
+# ファイル名が付きます。
+# 既定: $VISUAL、次に $EDITOR、次に Linux では sensible-editor / editor /
+# nano / vi、Windows では notepad。
+# editor = "vim"
+# editor = '"C:\Program Files\Notepad++\notepad++.exe" -multiInst -notabbar'
+# editor = ["code", "--wait"]
+
+# マウス: クリックで選択、ダブルクリックで開く（Enter と同じで、同じ安全確認
+# あり）、右クリックで印、ホイールで移動、確認画面の答えもクリックできます。
+# オンの間、端末の文字列選択は Shift+ドラッグで行います。false にすると
+# マウスを端末に任せます（ふつうのドラッグで選択、ホイールは端末の動作）。
+mouse = true
+
+# 最近使ったフォルダ（"recent_dirs": fd プリセットでは h、vim では H）。
+# ペインに表示したフォルダをすべて新しい順に記録します。一覧はデータフォルダの
+# recent.txt に保存されます: Linux では ~/.local/share/wfiler/（または
+# $XDG_DATA_HOME/wfiler/）、Windows では %LOCALAPPDATA%\wfiler\。
+# 一覧の中で Delete は 1 件を、Shift+Delete はすべてを消します（ファイルも
+# 削除）。save = false（または max = 0）では何も書かず、以前に保存された
+# 一覧は起動時に削除されます。
+[recent]
+# max = 50       # 保持する件数、0 から 1000。0 で一覧を無効にする
+# save = true    # false: このセッションのみ、ディスクに書かない
+
+# ブックマーク（b: 一覧、B: 今のフォルダを追加、1-9: その番号へ移動）は
+# ここでは設定しません。このファイルと同じフォルダの bookmarks.toml に保存され、
+# 変更のたびに wfiler が書き直します（ここに書いたコメントは残ります）。
+# 手で編集することもできます:
+#   [[bookmark]]
+#   name = "Projects"      # 省略可
+#   path = "~/src"         # 絶対パス、または ~（ホーム）で始まるパス
+
+# 動作ごとのキーの上書き。動作を書くと、プリセットのキーはすべて置き換わります。
+# 文字列 1 つ、または文字列のリストで書けます。[] で割り当てを外します。
+#
+# キーの書き方: "c"、"C"（= Shift+c）、"Enter"、"Backspace"、"Tab"、"Esc"、
+# "Space"、"Up"/"Down"/"Left"/"Right"、"Home"、"End"、"PageUp"、"PageDown"、
+# "Insert"、"Delete"、"F1".."F24"。前に "Ctrl+"、"Alt+"、"Shift+" を付けられます。
+[keys]
+# open = ["Enter"]          # フォルダに入る / ファイルを既定のアプリで開く
+# enter = ["Right"]         # フォルダに入るだけ
+# history_back = ["Alt+Left", "["]     # このペインの前のフォルダ
+# history_forward = ["Alt+Right", "]"]
+# recent_dirs = ["h"]       # 最近使ったフォルダの一覧
+# bookmarks = ["b"]         # ブックマークの一覧
+# add_bookmark = ["B"]      # 今のフォルダをブックマーク
+# bookmark_1 = ["1"]        # ブックマーク 1 へ移動（bookmark_1 .. bookmark_9）
+# sync_other_pane = ["o"]       # 反対のペインにこのフォルダを表示
+# sync_from_other_pane = ["O"]  # 反対のペインのフォルダへ移動
+# swap_panes = ["w"]            # 左右のペインを入れ替え
+# edit = ["e", "F4"]
+# quit = ["q", "Ctrl+q"]
+# copy = ["c", "F5"]
+# move = ["m", "F6"]
+# make_dir = ["k", "F7"]
+# delete = ["d", "Delete", "F8"]
+# delete_permanently = ["D", "Shift+Delete"]
+# rename = ["r", "F2"]
+# cancel_job = ["Esc", "Ctrl+c"]  # 実行中の処理がなければ絞り込みを解除
+# help = ["?", "F1"]
+# search = ["/", "Ctrl+s"]   # インクリメンタル検索
+# search_next = ["n"]
+# search_prev = ["N"]
+# filter = ["f"]             # 一致する名前だけ表示（*.txt など）
+# grep = ["g"]               # ファイルの内容を検索（vim プリセットでは Ctrl+g）
+# sort = ["s"]               # ソートメニュー（名前 / 拡張子 / サイズ / 日時）
+# preview = ["v", "F3"]      # 反対のペインにテキストのプレビュー（オン / オフ）
+# preview_down = ["J", "Shift+Down"]     # プレビューをスクロール
+# preview_up = ["K", "Shift+Up"]
+# preview_page_down = ["Shift+PageDown"]
+# preview_page_up = ["Shift+PageUp"]
+# preview_next_finding = ["}"]   # 次 / 前の指摘箇所へ移動
+# preview_prev_finding = ["{"]
+
+# 起動時の両ペインの並び順。実行中は "sort"（s）で変えられます。
+[sort]
+# by = "name"        # "name"、"ext"（拡張子）、"size"、"time"（更新日時）
+# order = "asc"      # "asc" または "desc"。既定: name と ext は "asc"、
+#                    # size と time は "desc"（大きい / 新しい順）。
+# dirs_first = true  # フォルダをファイルより先に並べる
+
+# ファイル一覧の見た目。
+[view]
+# 名前の後ろに並べる詳細列（画面の順）: "size" と "time"（更新日時、
+# ローカル時刻: 今年なら "12/04 21:25"、それより前は "2020/06/15"）。
+# ペインが狭いときは、名前の幅を残すため後ろに書いた列から隠します。
+# [] で名前だけを表示します。
+# columns = ["size", "time"]
+
+# "open" でファイルを既定のアプリに渡す前の確認。どれかに当てはまると、
+# wfiler は先に確認します（既定の答え: いいえ）。
+[open]
+# 開くとコードが動く、またはコードを持ち込む拡張子（ドットなし、大文字小文字
+# を区別しない）。マウントされるディスクイメージや、マクロ付きの Office
+# ファイルも含みます。ふだんの文書（.docx .xlsx .doc .xls など）はあえて
+# 外しています。設定すると組み込みの一覧を置き換えます。組み込みの一覧:
+# confirm_extensions = [
+#   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
+#   "appref-ms", "application", "vsto", "msu", "diagcab", "xll", "bat", "cmd",
+#   "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "lnk",
+#   "url", "scf", "library-ms", "searchconnector-ms", "settingcontent-ms",
+#   "chm", "wsc", "sct", "rdp", "one", "inf", "jar", "py", "pyw", "pl", "rb",
+#   "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage", "deb",
+#   "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd", "applescript",
+#   "workflow", "terminal", "fileloc", "inetloc", "webloc", "iso", "img", "vhd",
+#   "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam", "xla", "pptm", "potm",
+#   "ppsm", "ppam", "sldm",
+# ]
+# 実行権限ビットの付いたファイルも確認する（Linux、macOS）。すべてのファイルに
+# 実行権限が付くファイルシステム（一部の USB / NTFS のマウントなど）ではオフに。
+# confirm_executable_bit = true
+# ファイルの先頭 512 バイトを読み、画像・文書・テキストの名前に隠れた
+# プログラム・スクリプト・ショートカット（中身が .exe の cat.jpg など）を
+# 見つけます。一覧に赤い "!" が付き、開くときに確認します。画面に出ている
+# ファイルだけを裏で読みます。
+# check_content = true
+# フォルダを開くだけで何かが動くファイル（エクスプローラー、VS Code、
+# dev container、シェルで）を知らせます: フォルダを開くと動く VS Code の
+# タスク、他のコンピューターに接続する desktop.ini や .scf、"git status" で
+# コマンドを動かす Git の設定など。赤い "!" が付き、理由はステータスバーに
+# 表示されます。隠しフォルダ（.vscode、.git）のものはペインの下部に並びます。
+# 読むのは小さくてよく知られたファイルだけです。
+# check_autorun = true
+# 知らせない種類:
+#   autorun_inf, desktop_ini, explorer_command, remote_share, vscode_tasks,
+#   vscode_settings, devcontainer, direnv, git_hook, git_config,
+#   desktop_launcher, shell_startup
+# autorun_ignore = ["direnv", "shell_startup"]
+
+# テキストのプレビュー（"preview": fd プリセットでは v か F3、vim では P か
+# F3）は、カーソルのあるファイルの先頭を反対のペインに表示します。テキストは
+# UTF-8、UTF-16、Shift_JIS、EUC-JP、ISO-2022-JP として読みます。バイナリ
+# ファイル、FIFO やデバイス、クラウド上だけのファイルは読みません。制御文字や
+# 見えない文字は見える代わりの文字で表示し、端末には送りません。
+#
+# プレビューは AI に読ませるために隠された文章（プロンプトインジェクション）も
+# 指摘して強調し、理由を本文の上に表示します:
+#   invisible            幅ゼロなどの見えない文字
+#   bidi                 読む向きを変える文字
+#   tags                 Unicode のタグ文字（見えない文）
+#   variation_selectors  データを運ぶ異体字セレクタの並び
+#   comment              文を含む Markdown のコメント
+#   hidden_html          見えないようにした Markdown 内の HTML
+#   phrase               AI への指示によくある言い回し
+#                        （"ignore all previous instructions" など）
+#   base64               読める文章になる Base64
+# 判定はすべて手元で行い、どこにも送りません。
+[preview]
+# max_kib = 256          # ファイルを読む量（KiB）、1 から 16384
+# check_text = true      # false: 何も指摘せずに本文を表示
+# check_ignore = ["comment", "base64"]   # 指摘しない種類
+# AI コーディングアシスタントが読んで従うファイル（CLAUDE.md、AGENTS.md、
+# .cursorrules、.github/copilot-instructions.md、.claude/、MCP の設定など）
+# に一覧でマゼンタの "@" を付けます。隠しファイルのものはペインの下部に
+# 名前を表示します。
+# mark_ai_files = true
+
+# ファイル内容の検索（"grep": fd プリセットでは g、vim では Ctrl+g）は、
+# 今のフォルダの下のファイル、または印を付けた項目を裏のスレッドで調べます。
+# リンクはたどりません。バイナリファイル、FIFO やデバイス、クラウド上だけの
+# ファイル、隠しファイル（表示していなければ）は飛ばします。
+# 検索は始めたディスクの中だけで行います: フォルダの中にマウントされた他の
+# ディスク、ネットワーク共有、USB メモリは飛ばし（結果画面で F6 を押すと
+# 一度だけそれらも検索）、/proc、/sys などのシステムのファイルシステムも
+# 飛ばします。
+[grep]
+# max_file_mib = 10      # これより大きいファイルは飛ばす（MiB）、1 から 1024
+# max_hits = 10000       # 一致した行がこの数に達したら止める、1 から 1000000
+# cross_filesystems = false   # true: 他のディスクやネットワーク共有も検索
+
+# 一覧の名前の色。色は端末の標準 16 色（black、red、green、yellow、blue、
+# magenta、cyan、gray、darkgray、lightred、lightgreen、lightyellow、
+# lightblue、lightmagenta、lightcyan、white。"bright_blue" や "light-blue"
+# の書き方も可）、"default"（ふつうの文字色）、"75" のような 256 色の番号、
+# または "#rrggbb" です。標準 16 色は端末の配色に従い、それ以外は固定です。
+# トゥルーカラー非対応の端末では "#rrggbb" は近い色になります。環境変数
+# NO_COLOR ですべての色をなくします。
+[colors]
+# directory = "lightblue"  # フォルダ（太字）。"blue" は Windows のコンソールでは暗い
+# symlink = "cyan"         # リンクとジャンクション
+# hidden = "darkgray"      # 隠しファイル

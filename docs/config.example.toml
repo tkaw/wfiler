@@ -1,9 +1,12 @@
 # wfiler configuration
 #
 # Location:
-#   Linux:   ~/.config/wfiler/config.toml
-#   Windows: %APPDATA%\wfiler\config.toml
+#   Linux, macOS: ~/.config/wfiler/config.toml
+#                 (or $XDG_CONFIG_HOME/wfiler/config.toml)
+#   Windows:      %APPDATA%\wfiler\config.toml
 #   or any path given in the WFILER_CONFIG environment variable.
+#
+# A Japanese version of this file: config.example.ja.toml
 #
 # wfiler ignores this file (and says so) if other users can change it,
 # because it can name a program to run: on Linux and macOS it and the
@@ -191,6 +194,11 @@ mouse = true
 # The search stays on the disk it started on: other disks, network shares and
 # USB sticks mounted inside the folder are skipped (F6 in the results searches
 # them too, once), and so are /proc, /sys and other system file systems.
+[grep]
+# max_file_mib = 10      # larger files are skipped (MiB), 1 to 1024
+# max_hits = 10000       # stop after this many matching lines, 1 to 1000000
+# cross_filesystems = false   # true: also search other disks and network shares
+
 # Colors of names in the lists. A color is one of the 16 standard terminal
 # colors (black, red, green, yellow, blue, magenta, cyan, gray, darkgray,
 # lightred, lightgreen, lightyellow, lightblue, lightmagenta, lightcyan, white;
@@ -202,8 +210,3 @@ mouse = true
 # directory = "lightblue"  # folders (bold). "blue" is dark in the Windows console
 # symlink = "cyan"         # links and junctions
 # hidden = "darkgray"      # hidden files
-
-[grep]
-# max_file_mib = 10      # larger files are skipped (MiB), 1 to 1024
-# max_hits = 10000       # stop after this many matching lines, 1 to 1000000
-# cross_filesystems = false   # true: also search other disks and network shares

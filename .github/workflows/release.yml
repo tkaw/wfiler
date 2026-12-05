@@ -109,7 +109,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::8}"; fi
           name="wfiler-${version}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp LICENSE README.md README.ja.md docs/config.example.toml "dist/$name/"
+          cp LICENSE README.md README.ja.md docs/config.example.toml docs/config.example.ja.toml "dist/$name/"
           cd dist
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             cp "../target/${{ matrix.target }}/release/wfiler.exe" "$name/"
