@@ -2,8 +2,8 @@
 //!
 //! [`load`] reads at most [`PreviewSettings::max_bytes`] from the start of
 //! a regular file, with the same care as the other checks (never a FIFO or
-//! a device, which could block; never a cloud "online-only" file, which
-//! would be downloaded), works out the encoding (UTF-8 and UTF-16 with or
+//! a device, which could block; never a cloud file that is not on this
+//! computer, which would be downloaded), works out the encoding (UTF-8 and UTF-16 with or
 //! without a byte order mark, Shift_JIS, EUC-JP, ISO-2022-JP), and runs
 //! [`crate::textcheck`] on the text. Binary files are not shown; when the
 //! start of one is a program, the preview says so.
@@ -695,6 +695,7 @@ fn spawn() -> (Sender<Request>, Receiver<Answer>) {
     thread::Builder::new()
         .name("wfiler-preview".into())
         .spawn(move || {
+            content::never_download_on_this_thread();
             while let Ok(first) = req_rx.recv() {
                 // Only the newest request matters: the cursor moved on.
                 let (path, stamp, settings) = req_rx.try_iter().last().unwrap_or(first);

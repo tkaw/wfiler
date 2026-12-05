@@ -344,6 +344,7 @@ fn spawn() -> (Sender<Job>, Receiver<Answer>) {
     thread::Builder::new()
         .name("wfiler-scan".into())
         .spawn(move || {
+            content::never_download_on_this_thread();
             while let Ok(first) = req_rx.recv() {
                 // The newest batch is what is on screen now: do it first.
                 let mut jobs = vec![first];

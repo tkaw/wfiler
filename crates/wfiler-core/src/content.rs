@@ -9,8 +9,9 @@
 //!
 //! To stay quick and quiet it reads at most [`HEAD_LEN`] bytes, only of
 //! regular files (never a FIFO or a device, which could block), and skips
-//! Windows cloud placeholders (OneDrive "online-only" files) so that
-//! looking never downloads anything. [`crate::scan::Scanner`] does the reading on a
+//! cloud files that are not on this computer (OneDrive "online-only" files
+//! on Windows, iCloud Drive and other File Provider "dataless" files on
+//! macOS) so that looking never downloads anything. [`crate::scan::Scanner`] does the reading on a
 //! background thread, so a slow network drive never stalls the screen.
 //!
 //! Only names that promise something harmless are judged. A `.dll` or a
@@ -292,8 +293,12 @@ pub(crate) fn open_no_block(path: &Path) -> io::Result<fs::File> {
     fs::File::open(path)
 }
 
-/// OneDrive and other cloud "online-only" files: reading them would
-/// download them.
+/// Cloud files whose content is not on this computer: reading them would
+/// download them. On Windows the OneDrive (Cloud Files) "online-only"
+/// attributes; on macOS the `SF_DATALESS` flag that iCloud Drive and
+/// other File Provider apps (Dropbox, OneDrive, Google Drive) set on files
+/// and folders kept only in the cloud. Asking does not download: the
+/// attributes come with the listing (`stat`).
 #[cfg(windows)]
 pub(crate) fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -303,14 +308,121 @@ pub(crate) fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
     meta.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn is_cloud_placeholder(meta: &fs::Metadata) -> bool {
+    use std::os::macos::fs::MetadataExt;
+    is_dataless(meta.st_flags())
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) fn is_cloud_placeholder(_: &fs::Metadata) -> bool {
     false
+}
+
+/// `SF_DATALESS` from `<sys/stat.h>`: the content (or a folder's
+/// entries) is not on this computer. CI checks the value on macOS.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const SF_DATALESS: u32 = 0x4000_0000;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn is_dataless(st_flags: u32) -> bool {
+    st_flags & SF_DATALESS != 0
+}
+
+/// Make reads on the calling thread fail instead of downloading cloud
+/// files, for the threads that only look (content checks, preview,
+/// grep). [`is_cloud_placeholder`] already keeps them from opening such
+/// files; this also covers a file that the system moves to the cloud
+/// between that check and the read. Only this thread is affected:
+/// copying and opening a file still download it as usual.
+///
+/// On macOS this is the thread's "materialize dataless files" I/O policy
+/// (`setiopolicy_np(3)`); elsewhere it does nothing (Windows has no
+/// per-thread switch, and Linux has no such files). Returns whether the
+/// policy is now in place.
+#[cfg(target_os = "macos")]
+pub fn never_download_on_this_thread() -> bool {
+    // <sys/resource.h>; CI checks the values on macOS.
+    const IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES: i32 = 3;
+    const IOPOL_SCOPE_THREAD: i32 = 1;
+    const IOPOL_MATERIALIZE_DATALESS_FILES_OFF: i32 = 1;
+    extern "C" {
+        fn setiopolicy_np(iotype: i32, scope: i32, policy: i32) -> i32;
+    }
+    // SAFETY: plain integer arguments; it only changes this thread's
+    // I/O policy.
+    unsafe {
+        setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
+            IOPOL_SCOPE_THREAD,
+            IOPOL_MATERIALIZE_DATALESS_FILES_OFF,
+        ) == 0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn never_download_on_this_thread() -> bool {
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dataless_flag() {
+        assert!(is_dataless(SF_DATALESS));
+        // UF_HIDDEN and SF_RESTRICTED alone are not "in the cloud".
+        assert!(!is_dataless(0x8000 | 0x8_0000));
+        assert!(!is_dataless(0));
+    }
+
+    #[test]
+    fn local_files_are_not_cloud_placeholders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("a.txt");
+        fs::write(&f, b"hello").unwrap();
+        assert!(!is_cloud_placeholder(&fs::metadata(&f).unwrap()));
+        assert!(!is_cloud_placeholder(&fs::metadata(tmp.path()).unwrap()));
+    }
+
+    #[test]
+    fn reading_works_with_downloads_off() {
+        // A thread of its own: the policy stays with it.
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("a.txt");
+        fs::write(&f, b"hello").unwrap();
+        let read = std::thread::spawn(move || {
+            assert!(never_download_on_this_thread());
+            read_head(&f).unwrap()
+        })
+        .join()
+        .unwrap();
+        assert_eq!(read, b"hello");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn downloads_off_is_per_thread() {
+        extern "C" {
+            fn getiopolicy_np(iotype: i32, scope: i32) -> i32;
+        }
+        const TYPE: i32 = 3;
+        const THREAD: i32 = 1;
+        // SAFETY: plain integer arguments.
+        let get = || unsafe { getiopolicy_np(TYPE, THREAD) };
+        let (before, after) = std::thread::spawn(move || {
+            let before = get();
+            assert!(never_download_on_this_thread());
+            (before, get())
+        })
+        .join()
+        .unwrap();
+        assert_eq!(after, 1, "the thread's policy is OFF");
+        // Other threads (copying, opening) keep the usual policy.
+        assert_eq!(std::thread::spawn(get).join().unwrap(), before);
+        assert_eq!(get(), before);
+    }
 
     fn pe() -> Vec<u8> {
         let mut b = vec![0u8; 0x100];

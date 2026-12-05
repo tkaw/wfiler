@@ -372,7 +372,9 @@ The search is careful in the same ways as the rest of wfiler:
   drive through a mount folder or junction, which is a link and is not
   followed.
 - FIFOs, devices and other special files are never opened (they could
-  hang), nor are online-only cloud files (reading would download them).
+  hang), nor are cloud files and folders that are not on this computer
+  (OneDrive "online-only", iCloud Drive files not downloaded): reading
+  them would download them.
 - Binary files are skipped, and so are files over 10 MiB; hidden files
   and folders (such as `.git`) are skipped unless the pane shows them.
 - Text is read as UTF-8, UTF-16, Shift_JIS, EUC-JP or ISO-2022-JP, like
@@ -523,8 +525,9 @@ honest name is never flagged: `setup.exe`, `tool.dll`, `run.sh`, an old
 Checking stays out of the way: only the files on screen are read, only
 their first 512 bytes, on a background thread (a slow network drive never
 freezes the screen), once per file version. Directories, FIFOs and devices
-are never opened, and Windows "online-only" cloud files (OneDrive) are
-skipped so that looking never downloads them. Turn it off with
+are never opened, and cloud files that are not on this computer (OneDrive
+"online-only" on Windows, iCloud Drive on macOS) are skipped so that
+looking never downloads them. Turn it off with
 `[open] check_content = false`.
 
 ### Files that run when a folder is opened
@@ -581,7 +584,8 @@ the mouse wheel over it) while the cursor stays in the list.
 
 - At most the first 256 KiB are read (`[preview] max_kib`), in the
   background. Like the other checks, the preview never reads a FIFO or a
-  device, nor an online-only OneDrive file (which would download it).
+  device, nor a cloud file that is not on this computer (which would
+  download it); the preview says so instead.
 - UTF-8 and UTF-16 (with or without a byte order mark), Shift_JIS, EUC-JP
   and ISO-2022-JP are recognized; the encoding is shown at the bottom.
   Binary files are not shown; if one is a program, the preview says what
@@ -810,6 +814,12 @@ differently there:
   `~/Library`) are hidden like dotfiles; `.` shows them.
 - **Names**: macOS often stores names decomposed (`が` as `か` + `゙`);
   wfiler shows them composed, so they look the same as names typed in.
+- **iCloud Drive**: with "Optimize Mac Storage" on, files that are only in
+  iCloud (a cloud icon in Finder) are listed as usual, but the preview,
+  the content search and the safety checks do not read them, so just
+  looking never downloads anything. This also covers Dropbox, OneDrive and
+  Google Drive when they use Apple's File Provider. Opening (`Enter`) or
+  copying such a file downloads it as usual, because you asked for it.
 - **Config and data** live in `~/.config/wfiler/` and
   `~/.local/share/wfiler/`, as on Linux.
 
