@@ -17,7 +17,12 @@
 //! - binary files are skipped, and so are files over
 //!   [`GrepSettings::max_file_bytes`];
 //! - hidden files and folders are skipped unless the pane shows them;
-//! - the search stops after [`GrepSettings::max_hits`] matching lines.
+//! - the search stops after [`GrepSettings::max_hits`] matching lines;
+//! - it stays on the disk it started on: another disk, a network share or
+//!   a USB stick mounted inside the folder is skipped (and counted) unless
+//!   [`GrepSettings::cross_filesystems`] is set or the user asks for it
+//!   ([`GrepCommand::Wider`]); kernel and system file systems (`/proc`,
+//!   `/sys`, automount points, ...) are always skipped.
 //!
 //! Text is decoded like the preview does (UTF-8, UTF-16, Shift_JIS,
 //! EUC-JP, ISO-2022-JP). Lines and paths are kept as found: front ends
@@ -42,6 +47,7 @@ use crate::lang::{Lang, Text};
 use crate::preview;
 use crate::search::Matcher;
 use crate::sort::natural_cmp;
+use crate::volume::{self, Disks};
 
 /// Files larger than this are skipped by default (MiB).
 pub const DEFAULT_MAX_FILE_MIB: u64 = 10;
@@ -60,6 +66,9 @@ pub struct GrepSettings {
     pub max_file_bytes: u64,
     /// The search stops after this many matching lines.
     pub max_hits: usize,
+    /// Also search other disks and network shares mounted inside the
+    /// folder (kernel and system file systems are never searched).
+    pub cross_filesystems: bool,
 }
 
 impl Default for GrepSettings {
@@ -67,6 +76,7 @@ impl Default for GrepSettings {
         GrepSettings {
             max_file_bytes: DEFAULT_MAX_FILE_MIB * 1024 * 1024,
             max_hits: DEFAULT_MAX_HITS,
+            cross_filesystems: false,
         }
     }
 }
@@ -98,6 +108,11 @@ pub struct GrepStats {
     pub skipped: u64,
     /// Files and folders that could not be read.
     pub errors: u64,
+    /// Folders (and files) on another disk or network share, not searched.
+    pub other_disks: u64,
+    /// Folders on kernel and system file systems (`/proc`, ...), not
+    /// searched.
+    pub system: u64,
     /// The search stopped at the hit limit.
     pub truncated: bool,
 }
@@ -127,15 +142,19 @@ pub enum GrepCommand {
     Edit,
     /// Run the same search again.
     Again,
+    /// Search again, this time also on the other disks the search
+    /// skipped (offered only then: [`Grep::commands`]).
+    Wider,
     /// Stop the search while it runs, otherwise close the list.
     Close,
 }
 
 impl GrepCommand {
-    pub const ALL: [GrepCommand; 4] = [
+    pub const ALL: [GrepCommand; 5] = [
         GrepCommand::Open,
         GrepCommand::Edit,
         GrepCommand::Again,
+        GrepCommand::Wider,
         GrepCommand::Close,
     ];
 
@@ -145,6 +164,7 @@ impl GrepCommand {
             GrepCommand::Open => "Enter",
             GrepCommand::Edit => "F4",
             GrepCommand::Again => "F5",
+            GrepCommand::Wider => "F6",
             GrepCommand::Close => "Esc",
         }
     }
@@ -156,6 +176,7 @@ impl GrepCommand {
             GrepCommand::Open => Text::new("go to file", "ファイルへ移動"),
             GrepCommand::Edit => Text::new("edit", "編集"),
             GrepCommand::Again => Text::new("search again", "再検索"),
+            GrepCommand::Wider => Text::new("include other disks", "他のディスクも検索"),
             GrepCommand::Close if running => Text::new("stop", "中止"),
             GrepCommand::Close => Text::new("close", "閉じる"),
         };
@@ -236,20 +257,14 @@ impl Grep {
     fn spawn(&mut self, matcher: Matcher) {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let job = Walk {
+        let job = Walk::new(
             matcher,
-            base: self.base.clone(),
-            show_hidden: self.show_hidden,
-            settings: self.settings,
-            cancel: cancel.clone(),
+            self.base.clone(),
+            self.show_hidden,
+            self.settings,
+            cancel.clone(),
             tx,
-            stats: GrepStats::default(),
-            batch: Vec::new(),
-            found: 0,
-            last_send: Instant::now(),
-            buf: Vec::new(),
-            lower: String::new(),
-        };
+        );
         let roots = self.roots.clone();
         let spawned = thread::Builder::new()
             .name("wfiler-grep".into())
@@ -277,6 +292,27 @@ impl Grep {
         if let Some(m) = line_matcher(&self.query) {
             self.spawn(m);
         }
+    }
+
+    /// Search again, also on other disks and network shares mounted
+    /// inside the folders (for this search only).
+    pub fn widen(&mut self) {
+        self.settings.cross_filesystems = true;
+        self.restart();
+    }
+
+    /// Whether [`GrepCommand::Wider`] would search anything more: the
+    /// search skipped other disks.
+    pub fn can_widen(&self) -> bool {
+        !self.settings.cross_filesystems && self.stats.other_disks > 0
+    }
+
+    /// The commands that apply now, in the order of their hints.
+    pub fn commands(&self) -> Vec<GrepCommand> {
+        GrepCommand::ALL
+            .into_iter()
+            .filter(|c| *c != GrepCommand::Wider || self.can_widen())
+            .collect()
     }
 
     /// Whether this search looks for `query` in `roots` the same way.
@@ -526,6 +562,18 @@ impl Grep {
             let mib = self.settings.max_file_bytes / (1024 * 1024);
             skipped.push(crate::tr!(lang, "{n} over {mib} MiB", "{mib} MiB 超 {n}"));
         }
+        if s.other_disks > 0 {
+            let n = s.other_disks;
+            skipped.push(crate::tr!(lang, "{n} on other disks", "別のディスク {n}"));
+        }
+        if s.system > 0 {
+            let n = s.system;
+            skipped.push(crate::tr!(
+                lang,
+                "{n} system (/proc etc.)",
+                "システム領域 {n}（/proc など）"
+            ));
+        }
         if s.skipped > 0 {
             let n = s.skipped;
             skipped.push(crate::tr!(lang, "{n} links / special", "リンク・特殊 {n}"));
@@ -579,35 +627,66 @@ struct Walk {
     /// static Linux build, which maps and unmaps large blocks each time).
     buf: Vec<u8>,
     lower: String,
+    disks: Disks,
 }
+
+/// A file or folder to look at, with the disk of the folder it was found
+/// in (`None` for the places the search started from).
+type Item = (PathBuf, fs::Metadata, Option<u64>);
 
 /// How often found lines are sent to the screen.
 const SEND_EVERY: Duration = Duration::from_millis(50);
 
 impl Walk {
+    fn new(
+        matcher: Matcher,
+        base: PathBuf,
+        show_hidden: bool,
+        settings: GrepSettings,
+        cancel: Arc<AtomicBool>,
+        tx: Sender<Msg>,
+    ) -> Self {
+        Walk {
+            matcher,
+            base,
+            show_hidden,
+            settings,
+            cancel,
+            tx,
+            stats: GrepStats::default(),
+            batch: Vec::new(),
+            found: 0,
+            last_send: Instant::now(),
+            buf: Vec::new(),
+            lower: String::new(),
+            disks: Disks::new(),
+        }
+    }
+
     fn run(mut self, roots: Vec<PathBuf>) {
         // Depth first, in name order: the stack holds the next items on
         // top.
-        let mut stack: Vec<(PathBuf, fs::Metadata)> = Vec::new();
+        let mut stack: Vec<Item> = Vec::new();
         for root in roots.into_iter().rev() {
             match fs::symlink_metadata(&root) {
-                Ok(meta) => stack.push((root, meta)),
+                Ok(meta) => stack.push((root, meta, None)),
                 Err(_) => self.stats.errors += 1,
             }
         }
-        while let Some((path, meta)) = stack.pop() {
+        while let Some((path, meta, parent)) = stack.pop() {
             if self.stopping() {
                 break;
             }
             let ft = meta.file_type();
-            if ft.is_symlink() {
+            // Links, FIFOs, devices, sockets.
+            if ft.is_symlink() || !(ft.is_dir() || ft.is_file()) {
                 self.stats.skipped += 1;
-            } else if ft.is_dir() {
-                self.list(&path, &mut stack);
-            } else if ft.is_file() {
-                self.file(&path, &meta);
-            } else {
-                self.stats.skipped += 1;
+            } else if let Some(disk) = self.disk(&path, &meta, parent) {
+                if ft.is_dir() {
+                    self.list(&path, disk, &mut stack);
+                } else {
+                    self.file(&path, &meta);
+                }
             }
             self.maybe_send(false);
         }
@@ -619,19 +698,41 @@ impl Walk {
         self.cancel.load(Ordering::Relaxed) || self.stats.truncated
     }
 
-    /// Push the entries of `dir` on the stack, first name on top.
-    fn list(&mut self, dir: &Path, stack: &mut Vec<(PathBuf, fs::Metadata)>) {
+    /// The disk `path` is on, or `None` (counted) when it is not to be
+    /// searched: on another disk than the folder it is in (unless that is
+    /// allowed), or on a system file system. The file system is only
+    /// asked about where the disk changes, and for the starting places.
+    fn disk(&mut self, path: &Path, meta: &fs::Metadata, parent: Option<u64>) -> Option<u64> {
+        let here = self.disks.id(meta);
+        if parent.is_some_and(|p| self.disks.same(p, here, path)) {
+            return Some(here);
+        }
+        if volume::is_system(path) {
+            self.stats.system += 1;
+            return None;
+        }
+        if parent.is_some() && !self.settings.cross_filesystems {
+            self.stats.other_disks += 1;
+            return None;
+        }
+        Some(here)
+    }
+
+    /// Push the entries of `dir` (on disk `disk`) on the stack, first
+    /// name on top.
+    fn list(&mut self, dir: &Path, disk: u64, stack: &mut Vec<Item>) {
         let Ok(rd) = fs::read_dir(dir) else {
             self.stats.errors += 1;
             return;
         };
         let mut items: Vec<(String, PathBuf, fs::Metadata)> = Vec::new();
+        // Not following links; on Linux and macOS this has the disk
+        // (st_dev) too.
         for de in rd {
             let Ok(de) = de else {
                 self.stats.errors += 1;
                 continue;
             };
-            // Does not follow links.
             let Ok(meta) = de.metadata() else {
                 self.stats.errors += 1;
                 continue;
@@ -643,7 +744,7 @@ impl Walk {
             items.push((name, de.path(), meta));
         }
         items.sort_by(|a, b| natural_cmp(&b.0, &a.0));
-        stack.extend(items.into_iter().map(|(_, p, m)| (p, m)));
+        stack.extend(items.into_iter().map(|(_, p, m)| (p, m, Some(disk))));
     }
 
     fn file(&mut self, path: &Path, meta: &fs::Metadata) {
@@ -868,6 +969,103 @@ mod tests {
         assert_eq!(found(&g), [("b.txt".into(), 2)]);
     }
 
+    fn walk(cross: bool) -> Walk {
+        let settings = GrepSettings {
+            cross_filesystems: cross,
+            ..GrepSettings::default()
+        };
+        let (tx, _) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        Walk::new(
+            Matcher::new("x").unwrap(),
+            PathBuf::new(),
+            false,
+            settings,
+            cancel,
+            tx,
+        )
+    }
+
+    #[test]
+    fn stays_on_the_disk_it_started_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let meta = fs::symlink_metadata(d).unwrap();
+        let mut w = walk(false);
+        let disk = w.disks.id(&meta);
+        // A starting place, and a folder on the same disk.
+        assert_eq!(w.disk(d, &meta, None), Some(disk));
+        assert_eq!(w.disk(d, &meta, Some(disk)), Some(disk));
+        // Found in a folder on another disk (a mount point inside it).
+        let other = disk.wrapping_add(1);
+        if cfg!(unix) {
+            assert_eq!(w.disk(d, &meta, Some(other)), None);
+            assert_eq!(w.stats.other_disks, 1);
+            // Allowed by the setting (or F6).
+            let mut w = walk(true);
+            assert_eq!(w.disk(d, &meta, Some(other)), Some(disk));
+            assert_eq!(w.stats.other_disks, 0);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn never_searches_proc_and_sys() {
+        let Ok(meta) = fs::symlink_metadata("/proc") else {
+            return;
+        };
+        for cross in [false, true] {
+            let mut w = walk(cross);
+            let other = w.disks.id(&meta).wrapping_add(1);
+            assert_eq!(w.disk(Path::new("/proc"), &meta, Some(other)), None);
+            // Not even when the search starts there.
+            assert_eq!(w.disk(Path::new("/proc"), &meta, None), None);
+            assert_eq!(w.stats.system, 2);
+            assert_eq!(w.stats.other_disks, 0);
+        }
+        // The whole search.
+        let g = run(Path::new("/proc"), "x", false, GrepSettings::default());
+        assert_eq!(g.stats().system, 1);
+        assert_eq!(g.stats().files, 0);
+        assert!(g.summary(Lang::En).contains("1 system (/proc etc.)"));
+        assert!(!g.can_widen());
+    }
+
+    /// /dev usually has /dev/shm (tmpfs, another disk) and /dev/pts
+    /// (devpts, a system file system) mounted in it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn skips_mounts_inside_the_folder() {
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &str| fs::symlink_metadata(p).map(|m| m.dev()).ok();
+        let Some(top) = dev("/dev") else {
+            return;
+        };
+        let shm = dev("/dev/shm").is_some_and(|d| d != top);
+        let pts = dev("/dev/pts").is_some_and(|d| d != top);
+        let mut g = run(
+            Path::new("/dev"),
+            "wfiler-no-such-text",
+            true,
+            GrepSettings::default(),
+        );
+        if shm {
+            assert!(g.stats().other_disks >= 1);
+            assert!(g.can_widen());
+            assert!(g.commands().contains(&GrepCommand::Wider));
+            assert!(g.summary(Lang::Ja).contains("別のディスク"));
+            g.widen();
+            g.wait();
+            assert_eq!(g.stats().other_disks, 0);
+            assert!(!g.can_widen());
+        } else {
+            assert!(!g.commands().contains(&GrepCommand::Wider));
+        }
+        if pts {
+            assert!(g.stats().system >= 1);
+        }
+    }
+
     #[test]
     fn japanese_text_and_encodings() {
         let tmp = tempfile::tempdir().unwrap();
@@ -948,6 +1146,33 @@ mod tests {
         let g = run(d, "key", false, GrepSettings::default());
         assert_eq!(found(&g), [("ok".into(), 1)]);
         assert_eq!(g.stats().skipped, 3 + u64::from(fifo));
+    }
+
+    /// A junction is how a folder leads to another volume on Windows (a
+    /// mount folder is one too): never followed, so the search stays on
+    /// its drive.
+    #[cfg(windows)]
+    #[test]
+    fn junctions_are_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("secret"), "key").unwrap();
+        let d = tmp.path();
+        let made = std::process::Command::new("cmd")
+            .arg("/C")
+            .arg("mklink")
+            .arg("/J")
+            .arg(d.join("junction"))
+            .arg(outside.path())
+            .output()
+            .is_ok_and(|o| o.status.success());
+        assert!(made);
+        assert!(d.join("junction").join("secret").exists());
+        fs::write(d.join("ok"), "key").unwrap();
+        let g = run(d, "key", false, GrepSettings::default());
+        assert_eq!(found(&g), [("ok".into(), 1)]);
+        assert_eq!(g.stats().skipped, 1);
+        assert_eq!(g.stats().other_disks, 0);
     }
 
     #[test]

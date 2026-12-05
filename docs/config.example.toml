@@ -188,6 +188,10 @@ mouse = true
 # through the files under the current directory, or the marked items, on a
 # background thread. Links are not followed; binary files, FIFOs and devices,
 # online-only cloud files and hidden files (unless shown) are skipped.
+# The search stays on the disk it started on: other disks, network shares and
+# USB sticks mounted inside the folder are skipped (F6 in the results searches
+# them too, once), and so are /proc, /sys and other system file systems.
 [grep]
 # max_file_mib = 10      # larger files are skipped (MiB), 1 to 1024
 # max_hits = 10000       # stop after this many matching lines, 1 to 1000000
+# cross_filesystems = false   # true: also search other disks and network shares

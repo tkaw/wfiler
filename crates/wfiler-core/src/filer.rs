@@ -630,6 +630,11 @@ impl Filer {
                 }
             }
             GrepCommand::Again => g.restart(),
+            GrepCommand::Wider => {
+                if g.can_widen() {
+                    g.widen();
+                }
+            }
             GrepCommand::Edit => {
                 if let Some(hit) = hit {
                     return Outcome::Edit(hit.path);

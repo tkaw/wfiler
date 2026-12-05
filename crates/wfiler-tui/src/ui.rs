@@ -415,9 +415,10 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
 fn draw_grep(frame: &mut Frame, grep: &mut Grep, area: Rect, lang: Lang) -> GrepHits {
     let accent = Style::new().fg(Color::Cyan);
     let running = grep.is_running();
-    let commands: Vec<(String, GrepCommand)> = GrepCommand::ALL
-        .iter()
-        .map(|c| (format!("{}:{}", c.key(), c.label(lang, running)), *c))
+    let commands: Vec<(String, GrepCommand)> = grep
+        .commands()
+        .into_iter()
+        .map(|c| (format!("{}:{}", c.key(), c.label(lang, running)), c))
         .collect();
     let w = (area.width as usize * 19 / 20)
         .max(20)
