@@ -7,6 +7,7 @@ use crate::action::Action;
 use crate::aifiles::{self, AiFile};
 use crate::autorun::Finding;
 use crate::bookmark::Bookmarks;
+use crate::colors::Colors;
 use crate::columns::Column;
 use crate::content::Disguise;
 use crate::dialog::{Choice, Dialog, LineInput};
@@ -158,6 +159,8 @@ pub struct Filer {
     /// Whether files that AI assistants obey (`CLAUDE.md`, ...) are
     /// marked in the list.
     mark_ai_files: bool,
+    /// Colors of names in the lists.
+    colors: Colors,
     /// The last content search (it may still run while its list is
     /// closed).
     grep: Option<Grep>,
@@ -214,6 +217,7 @@ impl Filer {
             bookmarks: Bookmarks::in_memory(),
             preview: PreviewPanel::default(),
             mark_ai_files: true,
+            colors: Colors::default(),
             grep: None,
             grep_shown: false,
             grep_settings: GrepSettings::default(),
@@ -870,6 +874,16 @@ impl Filer {
     /// How much the preview reads and which hidden-text checks it runs.
     pub fn set_preview_settings(&mut self, settings: PreviewSettings) {
         self.preview.set_settings(settings);
+    }
+
+    /// Colors of names in the lists (`[colors]` in the config file).
+    pub fn set_colors(&mut self, colors: Colors) {
+        self.colors = colors;
+    }
+
+    /// Colors of names in the lists.
+    pub fn colors(&self) -> Colors {
+        self.colors
     }
 
     /// Whether files that AI assistants read and obey (`CLAUDE.md`,

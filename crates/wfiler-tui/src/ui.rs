@@ -7,12 +7,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Gauge, Paragraph};
 use ratatui::Frame;
 use unicode_width::UnicodeWidthChar;
+use wfiler_core::colors::{self, Named};
 use wfiler_core::columns::{self, human_size};
 use wfiler_core::preview::{Body, PreviewPanel, Segment, TextBody};
 use wfiler_core::sanitize::{self, sanitize};
 use wfiler_core::textcheck;
 use wfiler_core::{
-    tr, Action, Choice, Clock, Column, Dialog, Entry, EntryKind, Filer, Grep, GrepCommand,
+    tr, Action, Choice, Clock, Colors, Column, Dialog, Entry, EntryKind, Filer, Grep, GrepCommand,
     HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress, Prompt,
     PromptKind, Side, Text,
 };
@@ -111,6 +112,7 @@ pub fn draw(
     help: Option<&mut HelpView>,
 ) -> HitMap {
     let lang = filer.lang();
+    let colors = filer.colors();
     let progress = filer.job_progress();
     let progress_h = if progress.is_some() { 2 } else { 0 };
     let [main, progress_area, status] = Layout::vertical([
@@ -149,10 +151,10 @@ pub fn draw(
         hits.help = Some(draw_help(frame, help, main, lang));
     }
     if let Some(picker) = filer.picker_mut() {
-        hits.picker = Some(draw_picker(frame, picker, main, lang));
+        hits.picker = Some(draw_picker(frame, picker, main, lang, colors));
     }
     if let Some(grep) = filer.grep_mut() {
-        hits.grep = Some(draw_grep(frame, grep, main, lang));
+        hits.grep = Some(draw_grep(frame, grep, main, lang, colors));
     }
     if let Some(dialog) = filer.dialog() {
         let (rect, buttons) = draw_dialog(frame, dialog, frame.area(), lang);
@@ -237,7 +239,13 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) -> 
 
 /// The directory list in a centered box over the panes: the text that
 /// narrows it, the directories (missing ones dimmed), and the commands.
-fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -> PickerHits {
+fn draw_picker(
+    frame: &mut Frame,
+    picker: &mut Picker,
+    area: Rect,
+    lang: Lang,
+    colors: Colors,
+) -> PickerHits {
     let accent = Style::new().fg(Color::Cyan);
     let missing_note = lang.pick("  (not found)", "  （見つかりません）");
     let commands: Vec<(String, PickerCommand)> = picker
@@ -356,10 +364,7 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
                     let s = Style::new().fg(Color::DarkGray);
                     (s, s)
                 } else {
-                    (
-                        Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
-                        Style::new().fg(Color::Gray),
-                    )
+                    (dir_style(colors), Style::new().fg(Color::Gray))
                 };
                 let text = format!(" {number}{name}{path}{note}");
                 let pad = width.saturating_sub(display_width(&text));
@@ -412,7 +417,13 @@ fn draw_picker(frame: &mut Frame, picker: &mut Picker, area: Rect, lang: Lang) -
 /// The content search results in a large box over the panes: the text
 /// that narrows them, a summary line, the hits as `path:line: text`, and
 /// the key hints. Paths and lines are drawn through [`sanitize`].
-fn draw_grep(frame: &mut Frame, grep: &mut Grep, area: Rect, lang: Lang) -> GrepHits {
+fn draw_grep(
+    frame: &mut Frame,
+    grep: &mut Grep,
+    area: Rect,
+    lang: Lang,
+    colors: Colors,
+) -> GrepHits {
     let accent = Style::new().fg(Color::Cyan);
     let running = grep.is_running();
     let commands: Vec<(String, GrepCommand)> = grep
@@ -515,10 +526,7 @@ fn draw_grep(frame: &mut Frame, grep: &mut Grep, area: Rect, lang: Lang) -> Grep
                 let pad = width.saturating_sub(used + display_width(&text));
                 let mut spans = vec![
                     Span::raw(" "),
-                    Span::styled(
-                        path,
-                        Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD),
-                    ),
+                    Span::styled(path, dir_style(colors)),
                     Span::styled(number, Style::new().fg(Color::DarkGray)),
                     Span::raw(format!("{text}{}", " ".repeat(pad))),
                 ];
@@ -790,7 +798,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         .skip(pane.offset())
         .take(inner.height as usize)
         .map(|(i, e)| {
-            let mut style = entry_style(e);
+            let mut style = entry_style(e, filer.colors());
             if pane.is_marked(e) {
                 style = style.fg(Color::Yellow).add_modifier(Modifier::BOLD);
             }
@@ -1067,14 +1075,50 @@ fn wrap_segments(
     rows
 }
 
-fn entry_style(e: &Entry) -> Style {
+fn entry_style(e: &Entry, colors: Colors) -> Style {
     let s = Style::new();
     match e.kind {
-        EntryKind::Parent | EntryKind::Dir => s.fg(Color::Blue).add_modifier(Modifier::BOLD),
-        EntryKind::Symlink => s.fg(Color::Cyan),
+        EntryKind::Parent | EntryKind::Dir => dir_style(colors),
+        EntryKind::Symlink => s.fg(to_color(colors.symlink)),
         EntryKind::Other => s.fg(Color::Magenta),
-        EntryKind::File if e.hidden => s.fg(Color::DarkGray),
+        EntryKind::File if e.hidden => s.fg(to_color(colors.hidden)),
         EntryKind::File => s,
+    }
+}
+
+/// Folders: the configured color, bold.
+fn dir_style(colors: Colors) -> Style {
+    Style::new()
+        .fg(to_color(colors.directory))
+        .add_modifier(Modifier::BOLD)
+}
+
+/// A configured color as a terminal color. The 16 standard colors stay
+/// names, so the terminal's own scheme draws them (and `NO_COLOR` still
+/// turns them off: crossterm leaves out every color then).
+fn to_color(c: colors::Color) -> Color {
+    match c {
+        colors::Color::Default => Color::Reset,
+        colors::Color::Indexed(i) => Color::Indexed(i),
+        colors::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
+        colors::Color::Named(n) => match n {
+            Named::Black => Color::Black,
+            Named::Red => Color::Red,
+            Named::Green => Color::Green,
+            Named::Yellow => Color::Yellow,
+            Named::Blue => Color::Blue,
+            Named::Magenta => Color::Magenta,
+            Named::Cyan => Color::Cyan,
+            Named::Gray => Color::Gray,
+            Named::DarkGray => Color::DarkGray,
+            Named::LightRed => Color::LightRed,
+            Named::LightGreen => Color::LightGreen,
+            Named::LightYellow => Color::LightYellow,
+            Named::LightBlue => Color::LightBlue,
+            Named::LightMagenta => Color::LightMagenta,
+            Named::LightCyan => Color::LightCyan,
+            Named::White => Color::White,
+        },
     }
 }
 
@@ -1720,6 +1764,36 @@ mod help_tests {
         })
         .unwrap();
         assert!(screen(&term).contains("Insert で現在のフォルダを追加"));
+    }
+
+    #[test]
+    fn folders_are_bright_blue_unless_configured() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(tmp.path().join("folder_x")).unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let km = Config::default().keymap;
+        let fg = |filer: &mut Filer| {
+            let mut term = Terminal::new(TestBackend::new(80, 8)).unwrap();
+            term.draw(|f| {
+                draw(f, filer, &km, None);
+            })
+            .unwrap();
+            let buf = term.backend().buffer().clone();
+            let y = (0..buf.area.height)
+                .find(|&y| row_text(&buf, y).contains("folder_x"))
+                .unwrap();
+            let x = (0..buf.area.width)
+                .find(|&x| buf[(x, y)].symbol() == "f")
+                .unwrap();
+            (buf[(x, y)].fg, buf[(x, y)].modifier)
+        };
+        // Plain blue is too dark in the Windows console (#0037DA).
+        let (color, modifier) = fg(&mut filer);
+        assert_eq!(color, Color::LightBlue);
+        assert!(modifier.contains(Modifier::BOLD));
+        let cfg = Config::from_toml("[colors]\ndirectory = \"#5fafff\"").unwrap();
+        filer.set_colors(cfg.colors);
+        assert_eq!(fg(&mut filer).0, Color::Rgb(0x5f, 0xaf, 0xff));
     }
 
     #[test]
