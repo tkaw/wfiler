@@ -161,11 +161,22 @@ impl Filer {
         right: impl Into<PathBuf>,
         show_hidden: bool,
     ) -> io::Result<Self> {
+        Self::with_sort(left, right, show_hidden, SortOrder::default())
+    }
+
+    /// Like [`Filer::new`], listing both panes in `sort` order from the
+    /// start. When both panes show the same directory (as when started
+    /// with one or no argument) it is read only once.
+    pub fn with_sort(
+        left: impl Into<PathBuf>,
+        right: impl Into<PathBuf>,
+        show_hidden: bool,
+        sort: SortOrder,
+    ) -> io::Result<Self> {
+        let left = Pane::with_sort(left, show_hidden, sort)?;
+        let right = Pane::beside(&left, right)?;
         Ok(Filer {
-            panes: [
-                Pane::new(left, show_hidden)?,
-                Pane::new(right, show_hidden)?,
-            ],
+            panes: [left, right],
             active: Side::Left,
             status: None,
             status_is_error: false,
@@ -608,9 +619,8 @@ impl Filer {
 
     /// Set the sort order of both panes (the configured default).
     pub fn set_sort(&mut self, order: SortOrder) {
-        for p in &mut self.panes {
-            p.set_sort(order);
-        }
+        let [a, b] = &mut self.panes;
+        crate::pane::sort_pair(a, b, order);
     }
 
     /// The language of status messages and dialogs (English by default).
@@ -763,7 +773,22 @@ impl Filer {
             ));
             return Ok(());
         }
-        self.pane_mut(to).chdir(dir, name.as_deref())
+        let [a, b] = &mut self.panes;
+        let (src, dst) = match from {
+            Side::Left => (&*a, b),
+            Side::Right => (&*b, a),
+        };
+        dst.chdir_like(src, name.as_deref())
+    }
+
+    /// Refresh the inactive pane after the active one was reloaded,
+    /// reusing its listing when both show the same directory.
+    fn refresh_other(&mut self) -> io::Result<()> {
+        let [a, b] = &mut self.panes;
+        match self.active {
+            Side::Left => b.refresh_like(a),
+            Side::Right => a.refresh_like(b),
+        }
     }
 
     pub fn active(&self) -> Side {
@@ -1271,11 +1296,11 @@ impl Filer {
             }
             Action::ToggleHidden => {
                 let show = !self.active_pane().show_hidden();
-                self.panes
-                    .iter_mut()
-                    .try_for_each(|p| p.set_show_hidden(show))
+                let [a, b] = &mut self.panes;
+                a.set_show_hidden(show)
+                    .and_then(|()| b.set_show_hidden_like(show, a))
             }
-            Action::Refresh => self.panes.iter_mut().try_for_each(Pane::refresh),
+            Action::Refresh => self.refresh_all(),
             Action::Sort => {
                 let now = pane.sort().describe(lang);
                 self.dialog = Some(Dialog::sort_menu(
@@ -1562,9 +1587,14 @@ impl Filer {
     }
 
     fn refresh_all(&mut self) -> io::Result<()> {
-        let a = self.panes[0].refresh();
-        let b = self.panes[1].refresh();
-        a.and(b)
+        let [a, b] = &mut self.panes;
+        match a.refresh() {
+            Ok(()) => b.refresh_like(a),
+            Err(e) => {
+                let _ = b.refresh();
+                Err(e)
+            }
+        }
     }
 
     fn ask_delete(&mut self, to_trash: bool) {
@@ -1695,7 +1725,7 @@ impl Filer {
         match ops::rename(path, name) {
             Ok(_) => {
                 let r = self.active_pane_mut().reload(Some(name));
-                let other = self.pane_mut(self.active.other()).refresh();
+                let other = self.refresh_other();
                 match r.and(other) {
                     Ok(()) => self.info(tr!(
                         self.lang,
@@ -1715,7 +1745,7 @@ impl Filer {
             Ok(made) => {
                 let select = made.file_name().map(|n| n.to_string_lossy().into_owned());
                 let r = self.active_pane_mut().reload(select.as_deref());
-                let other = self.pane_mut(self.active.other()).refresh();
+                let other = self.refresh_other();
                 match r.and(other) {
                     Ok(()) => self.info(tr!(self.lang, "Created {name}", "{name} を作成しました")),
                     Err(e) => self.set_status(format!("refresh: {e}")),

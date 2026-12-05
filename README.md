@@ -706,6 +706,16 @@ decides where the recent list and the bookmarks are saved
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
 escaped pieces that say which finding they belong to.
 
+### Measuring speed
+
+`crates/wfiler-core/examples/bench.rs` times what gets slow in very large
+directories: opening one in both panes, typing a filter, sorting and
+refreshing.
+
+```sh
+cargo run --release -p wfiler-core --example bench -- /path/to/big/dir
+```
+
 ## License
 
 MIT

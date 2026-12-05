@@ -25,6 +25,8 @@ use crate::dialog::LineInput;
 pub struct Matcher {
     query: String,
     pattern: Vec<char>,
+    /// `pattern` as bytes when it is all ASCII, for the fast path.
+    ascii: Option<Vec<u8>>,
     case_sensitive: bool,
     wildcard: bool,
 }
@@ -39,9 +41,14 @@ impl Matcher {
         let case_sensitive = nfkc.chars().any(char::is_uppercase);
         let pattern = fold(&nfkc, case_sensitive);
         let wildcard = pattern.iter().any(|c| matches!(c, '*' | '?'));
+        let ascii = pattern
+            .iter()
+            .all(char::is_ascii)
+            .then(|| pattern.iter().map(|&c| c as u8).collect());
         Some(Matcher {
             query: query.to_string(),
             pattern,
+            ascii,
             case_sensitive,
             wildcard,
         })
@@ -57,13 +64,55 @@ impl Matcher {
     }
 
     pub fn is_match(&self, name: &str) -> bool {
+        if name.is_ascii() {
+            return self.is_match_ascii(name.as_bytes());
+        }
+        self.is_match_any(name)
+    }
+
+    /// `is_match` for any name: normalize and fold it, then compare.
+    fn is_match_any(&self, name: &str) -> bool {
         let nfkc: String = name.nfkc().collect();
         let name = fold(&nfkc, self.case_sensitive);
         if self.wildcard {
-            wildcard_match(&self.pattern, &name)
+            wildcard_match(&self.pattern, &name, |p, c| p == c)
         } else {
-            contains(&name, &self.pattern)
+            contains(&name, &self.pattern, |p, c| p == c)
         }
+    }
+
+    /// `is_match` for an ASCII name, without allocating: NFKC leaves
+    /// ASCII alone and folding is plain ASCII lower-casing, so only an
+    /// ASCII pattern can match, byte by byte. Most names in very large
+    /// directories are ASCII, and the filter runs this for each of them
+    /// on every keystroke.
+    fn is_match_ascii(&self, name: &[u8]) -> bool {
+        let Some(pat) = &self.ascii else {
+            return false;
+        };
+        let eq = |p: u8, c: u8| {
+            if self.case_sensitive {
+                p == c
+            } else {
+                p == c.to_ascii_lowercase()
+            }
+        };
+        if self.wildcard {
+            wildcard_match(pat, name, eq)
+        } else {
+            contains(name, pat, eq)
+        }
+    }
+
+    /// True when every name `self` matches is also matched by `prev`, so
+    /// the filter can narrow the names `prev` left instead of looking at
+    /// all of them again: typing one more character into a plain (not
+    /// wildcard) query with the same case rule.
+    pub fn narrows(&self, prev: &Matcher) -> bool {
+        !self.wildcard
+            && !prev.wildcard
+            && self.case_sensitive == prev.case_sensitive
+            && contains(&self.pattern, &prev.pattern, |p, c| p == c)
     }
 }
 
@@ -119,20 +168,42 @@ fn large_kana(c: char) -> char {
     }
 }
 
-fn contains(hay: &[char], needle: &[char]) -> bool {
-    needle.is_empty() || hay.windows(needle.len()).any(|w| w == needle)
+/// A pattern element: a character, or an ASCII byte on the fast path.
+trait Symbol: Copy + PartialEq {
+    fn is(self, c: char) -> bool;
+}
+
+impl Symbol for char {
+    fn is(self, c: char) -> bool {
+        self == c
+    }
+}
+
+impl Symbol for u8 {
+    fn is(self, c: char) -> bool {
+        self as char == c
+    }
+}
+
+/// Whether `needle` occurs in `hay`, comparing pattern and name symbols
+/// with `eq`.
+fn contains<T: Symbol>(hay: &[T], needle: &[T], eq: impl Fn(T, T) -> bool) -> bool {
+    needle.is_empty()
+        || hay
+            .windows(needle.len())
+            .any(|w| w.iter().zip(needle).all(|(&c, &p)| eq(p, c)))
 }
 
 /// `*` matches any run of characters, `?` exactly one.
-fn wildcard_match(pat: &[char], s: &[char]) -> bool {
+fn wildcard_match<T: Symbol>(pat: &[T], s: &[T], eq: impl Fn(T, T) -> bool) -> bool {
     let (mut p, mut i) = (0, 0);
     // Position after the last `*` and the input index it was tried at.
     let mut star: Option<(usize, usize)> = None;
     while i < s.len() {
-        if p < pat.len() && (pat[p] == '?' || (pat[p] != '*' && pat[p] == s[i])) {
+        if p < pat.len() && (pat[p].is('?') || (!pat[p].is('*') && eq(pat[p], s[i]))) {
             p += 1;
             i += 1;
-        } else if p < pat.len() && pat[p] == '*' {
+        } else if p < pat.len() && pat[p].is('*') {
             p += 1;
             star = Some((p, i));
         } else if let Some((sp, si)) = star {
@@ -143,7 +214,7 @@ fn wildcard_match(pat: &[char], s: &[char]) -> bool {
             return false;
         }
     }
-    pat[p..].iter().all(|&c| c == '*')
+    pat[p..].iter().all(|&c| c.is('*'))
 }
 
 /// Which kind of prompt is open.
@@ -210,6 +281,69 @@ mod tests {
         assert!(m("README", "README.md"));
         assert!(!m("xyz", "report.txt"));
         assert!(Matcher::new("").is_none());
+    }
+
+    #[test]
+    fn ascii_fast_path_agrees() {
+        let names = [
+            "Report.txt",
+            "README.md",
+            "a.txt.bak",
+            "IMG_0001.jpg",
+            "x",
+            "",
+            "aXXbYYc",
+            "file10",
+            "FILE1",
+            "*?",
+            "a b",
+            "AbC",
+        ];
+        let queries = [
+            "rep",
+            "README",
+            "readme",
+            "*.txt",
+            "*.TXT",
+            "img_????.jpg",
+            "a*b*c",
+            "*",
+            "?",
+            "ab",
+            "Ab",
+            "x",
+            "ＡＢＣ",
+            "abc",
+            "ｂ",
+            "報告",
+            "*報告*",
+            "1",
+            "e1",
+            "?b*",
+        ];
+        for q in queries {
+            let matcher = Matcher::new(q).unwrap();
+            for n in names {
+                assert_eq!(matcher.is_match(n), matcher.is_match_any(n), "{q:?} {n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn narrowing() {
+        let n = |new: &str, old: &str| {
+            Matcher::new(new)
+                .unwrap()
+                .narrows(&Matcher::new(old).unwrap())
+        };
+        assert!(n("ab", "a"));
+        assert!(n("xab", "ab"));
+        assert!(n("ふぁ", "ふ"));
+        assert!(n("ファイ", "ふぁい"));
+        assert!(!n("a", "ab"), "deleting a character widens");
+        assert!(!n("aB", "a"), "upper case switches to exact case");
+        assert!(!n("a*", "a"));
+        assert!(!n("ab", "a*"));
     }
 
     #[test]

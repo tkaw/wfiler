@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::io;
+use std::ops::{Index, Range};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::entry::{self, Entry, EntryKind};
 use crate::search::Matcher;
@@ -10,12 +12,17 @@ use crate::sort::SortOrder;
 #[derive(Debug)]
 pub struct Pane {
     cwd: PathBuf,
-    /// Everything in the directory (after the hidden-file setting).
-    all: Vec<Entry>,
-    /// What is shown: `all` narrowed by `filter`. The cursor indexes this.
-    entries: Vec<Entry>,
+    /// Everything in the directory (after the hidden-file setting), in
+    /// `sort` order. When both panes show the same directory they share
+    /// one listing, read once.
+    all: Arc<Vec<Entry>>,
+    /// What is shown: positions in `all` of the entries matching `filter`,
+    /// ascending; `None` when everything is shown. Indices rather than
+    /// copies, so a filter over a huge directory costs little memory.
+    shown: Option<Vec<u32>>,
     /// Show only names matching this. Cleared when the directory changes.
     filter: Option<Matcher>,
+    /// Index into [`Pane::entries`].
     cursor: usize,
     /// Index of the first visible row. Kept here so every front end scrolls
     /// the same way; call [`Pane::scroll_into_view`] before drawing.
@@ -33,6 +40,105 @@ pub struct Pane {
     /// Counts directory reads, so watchers can tell the listing changed.
     generation: u64,
 }
+
+/// The entries a pane shows, in order: a cheap view that indexes and
+/// iterates like a slice.
+#[derive(Debug, Clone, Copy)]
+pub struct Entries<'a> {
+    all: &'a [Entry],
+    shown: Option<&'a [u32]>,
+}
+
+impl<'a> Entries<'a> {
+    pub fn len(&self) -> usize {
+        self.shown.map_or(self.all.len(), <[u32]>::len)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn get(&self, i: usize) -> Option<&'a Entry> {
+        match self.shown {
+            Some(s) => s.get(i).map(|&k| &self.all[k as usize]),
+            None => self.all.get(i),
+        }
+    }
+
+    pub fn iter(&self) -> Iter<'a> {
+        Iter {
+            entries: *self,
+            range: 0..self.len(),
+        }
+    }
+
+    /// The entries in `range` (clamped).
+    fn slice(&self, range: Range<usize>) -> Entries<'a> {
+        let end = range.end.min(self.len());
+        let start = range.start.min(end);
+        match self.shown {
+            Some(s) => Entries {
+                all: self.all,
+                shown: Some(&s[start..end]),
+            },
+            None => Entries {
+                all: &self.all[start..end],
+                shown: None,
+            },
+        }
+    }
+}
+
+impl Index<usize> for Entries<'_> {
+    type Output = Entry;
+
+    fn index(&self, i: usize) -> &Entry {
+        match self.get(i) {
+            Some(e) => e,
+            None => panic!("entry {i} out of range ({} shown)", self.len()),
+        }
+    }
+}
+
+impl<'a> IntoIterator for Entries<'a> {
+    type Item = &'a Entry;
+    type IntoIter = Iter<'a>;
+
+    fn into_iter(self) -> Iter<'a> {
+        self.iter()
+    }
+}
+
+/// Iterator over [`Entries`].
+#[derive(Debug, Clone)]
+pub struct Iter<'a> {
+    entries: Entries<'a>,
+    range: Range<usize>,
+}
+
+impl<'a> Iterator for Iter<'a> {
+    type Item = &'a Entry;
+
+    fn next(&mut self) -> Option<&'a Entry> {
+        self.range.next().and_then(|i| self.entries.get(i))
+    }
+
+    fn nth(&mut self, n: usize) -> Option<&'a Entry> {
+        self.range.nth(n).and_then(|i| self.entries.get(i))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.range.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for Iter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.range.next_back().and_then(|i| self.entries.get(i))
+    }
+}
+
+impl ExactSizeIterator for Iter<'_> {}
 
 /// A directory in the history and the name the cursor was on there.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,13 +159,45 @@ fn push_capped(stack: &mut Vec<Visit>, v: Visit) {
 
 impl Pane {
     pub fn new(dir: impl Into<PathBuf>, show_hidden: bool) -> io::Result<Self> {
+        Self::with_sort(dir, show_hidden, SortOrder::default())
+    }
+
+    /// A pane on `dir` listed in `sort` order from the start.
+    pub fn with_sort(
+        dir: impl Into<PathBuf>,
+        show_hidden: bool,
+        sort: SortOrder,
+    ) -> io::Result<Self> {
         let cwd = normalize(dir.into())?;
-        let sort = SortOrder::default();
-        let entries = entry::read_dir(&cwd, show_hidden, &sort)?;
-        Ok(Pane {
+        let all = Arc::new(entry::read_dir(&cwd, show_hidden, &sort)?);
+        Ok(Self::from_listing(cwd, all, show_hidden, sort))
+    }
+
+    /// A pane on `dir` next to `other`: when it is the same directory,
+    /// `other`'s listing is used instead of reading it a second time.
+    pub fn beside(other: &Pane, dir: impl Into<PathBuf>) -> io::Result<Self> {
+        let cwd = normalize(dir.into())?;
+        if cwd != other.cwd {
+            return Self::with_sort(cwd, other.show_hidden, other.sort);
+        }
+        Ok(Self::from_listing(
             cwd,
-            all: entries.clone(),
-            entries,
+            other.all.clone(),
+            other.show_hidden,
+            other.sort,
+        ))
+    }
+
+    fn from_listing(
+        cwd: PathBuf,
+        all: Arc<Vec<Entry>>,
+        show_hidden: bool,
+        sort: SortOrder,
+    ) -> Self {
+        Pane {
+            cwd,
+            all,
+            shown: None,
             filter: None,
             cursor: 0,
             offset: 0,
@@ -70,15 +208,19 @@ impl Pane {
             back: Vec::new(),
             forward: Vec::new(),
             generation: 0,
-        })
+        }
     }
 
     pub fn cwd(&self) -> &Path {
         &self.cwd
     }
 
-    pub fn entries(&self) -> &[Entry] {
-        &self.entries
+    /// The entries shown, in order. The cursor indexes this.
+    pub fn entries(&self) -> Entries<'_> {
+        Entries {
+            all: &self.all,
+            shown: self.shown.as_deref(),
+        }
     }
 
     pub fn cursor(&self) -> usize {
@@ -91,22 +233,37 @@ impl Pane {
 
     /// The entries on screen: from the scroll offset, as many as the last
     /// [`Pane::scroll_into_view`] showed (only the cursor's before that).
-    pub fn visible(&self) -> &[Entry] {
+    pub fn visible(&self) -> Entries<'_> {
+        let entries = self.entries();
         if self.height == 0 {
-            let c = self.cursor.min(self.entries.len());
-            return &self.entries[c..(c + 1).min(self.entries.len())];
+            let c = self.cursor;
+            return entries.slice(c..c + 1);
         }
-        let start = self.offset.min(self.entries.len());
-        let end = (start + self.height).min(self.entries.len());
-        &self.entries[start..end]
+        entries.slice(self.offset..self.offset + self.height)
     }
 
     pub fn current(&self) -> Option<&Entry> {
-        self.entries.get(self.cursor)
+        self.entries().get(self.cursor)
+    }
+
+    /// Position in `all` of the entry under the cursor.
+    fn current_index(&self) -> Option<usize> {
+        match &self.shown {
+            Some(s) => s.get(self.cursor).map(|&k| k as usize),
+            None => (self.cursor < self.all.len()).then_some(self.cursor),
+        }
+    }
+
+    /// Where the entry at `all[index]` is in the shown list, if shown.
+    fn shown_position(&self, index: usize) -> Option<usize> {
+        match &self.shown {
+            Some(s) => s.binary_search(&(index as u32)).ok(),
+            None => (index < self.all.len()).then_some(index),
+        }
     }
 
     pub fn is_marked(&self, entry: &Entry) -> bool {
-        self.marked.contains(&entry.path)
+        !self.marked.is_empty() && self.marked.contains(&entry.path)
     }
 
     pub fn marked_count(&self) -> usize {
@@ -136,10 +293,26 @@ impl Pane {
             return;
         }
         self.sort = order;
-        let keep = self.current().map(|e| e.path.clone());
-        order.sort(&mut self.all);
-        order.sort(&mut self.entries);
-        if let Some(i) = keep.and_then(|p| self.entries.iter().position(|e| e.path == p)) {
+        let keep = self.current_index();
+        // Sort positions rather than the entries themselves, so the shown
+        // list and the cursor can follow each entry to its new place.
+        // A listing shared with the other pane is copied first.
+        let all = Arc::make_mut(&mut self.all);
+        let mut order_of: Vec<u32> = (0..all.len() as u32).collect();
+        order_of.sort_by(|&i, &j| order.compare(&all[i as usize], &all[j as usize]));
+        // new_place[old position] = new position.
+        let mut new_place = vec![0u32; order_of.len()];
+        for (new, &old) in order_of.iter().enumerate() {
+            new_place[old as usize] = new as u32;
+        }
+        permute(all, &new_place);
+        if let Some(shown) = &mut self.shown {
+            for k in shown.iter_mut() {
+                *k = new_place[*k as usize];
+            }
+            shown.sort_unstable();
+        }
+        if let Some(i) = keep.and_then(|k| self.shown_position(new_place[k] as usize)) {
             self.cursor = i;
         }
     }
@@ -151,12 +324,13 @@ impl Pane {
 
     /// Number of entries in the directory, shown or not (without `..`).
     pub fn total_count(&self) -> usize {
-        count_real(&self.all)
+        count_real(self.all.len(), self.all.first())
     }
 
     /// Number of entries shown (without `..`).
     pub fn shown_count(&self) -> usize {
-        count_real(&self.entries)
+        let e = self.entries();
+        count_real(e.len(), e.get(0))
     }
 
     /// Show only entries whose name matches `query` (`..` always stays);
@@ -165,43 +339,62 @@ impl Pane {
     /// on entries that get hidden are dropped, so an operation never acts
     /// on files you cannot see.
     pub fn set_filter(&mut self, query: Option<&str>) {
-        self.filter = query.and_then(Matcher::new);
+        let new = query.and_then(Matcher::new);
         // Off `..` when filtering, so the cursor lands on the first match.
         let keep = self
-            .current()
-            .filter(|e| self.filter.is_none() || e.kind != EntryKind::Parent)
-            .map(|e| e.name.clone());
-        self.apply_filter();
-        let pos = keep
-            .and_then(|n| self.entries.iter().position(|e| e.name == n))
-            .or_else(|| {
-                self.entries
-                    .iter()
-                    .position(|e| e.kind != EntryKind::Parent)
-            });
+            .current_index()
+            .filter(|&k| new.is_none() || self.all[k].kind != EntryKind::Parent);
+        let prev = std::mem::replace(&mut self.filter, new);
+        self.apply_filter(prev.as_ref());
+        let pos = keep.and_then(|k| self.shown_position(k)).or_else(|| {
+            self.entries()
+                .iter()
+                .position(|e| e.kind != EntryKind::Parent)
+        });
         self.cursor = pos.unwrap_or(0);
         self.offset = 0;
     }
 
-    fn apply_filter(&mut self) {
-        self.entries = match &self.filter {
-            None => self.all.clone(),
-            Some(m) => self
-                .all
-                .iter()
-                .filter(|e| e.kind == EntryKind::Parent || m.is_match(&e.name))
-                .cloned()
-                .collect(),
-        };
-        let shown: HashSet<&PathBuf> = self.entries.iter().map(|e| &e.path).collect();
-        self.marked.retain(|p| shown.contains(p));
+    /// Work out `shown` from `filter`. `prev` is the filter `shown` was
+    /// made with, if it is still valid for `all`: when the new filter only
+    /// narrows it (one more character typed), only the entries already
+    /// shown are looked at again.
+    fn apply_filter(&mut self, prev: Option<&Matcher>) {
+        let old = self.shown.take();
+        self.shown = self.filter.as_ref().map(|m| {
+            let all = &self.all;
+            let keep = |&i: &u32| {
+                let e = &all[i as usize];
+                e.kind == EntryKind::Parent || m.is_match(&e.name)
+            };
+            match (prev, old) {
+                (Some(p), Some(old)) if m.narrows(p) => old.into_iter().filter(keep).collect(),
+                _ => (0..all.len() as u32).filter(keep).collect(),
+            }
+        });
+        self.retain_shown_marks();
+    }
+
+    /// Drop marks on entries that are not shown.
+    fn retain_shown_marks(&mut self) {
+        if self.marked.is_empty() {
+            return;
+        }
+        let marked = std::mem::take(&mut self.marked);
+        self.marked = self
+            .entries()
+            .iter()
+            .filter(|e| marked.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
     }
 
     /// Index of the next entry (not `..`) matching `m`, searching from
     /// `from` in the given direction and wrapping around. `from` itself is
     /// checked first only when `inclusive`.
     pub fn find(&self, m: &Matcher, from: usize, forward: bool, inclusive: bool) -> Option<usize> {
-        let n = self.entries.len();
+        let entries = self.entries();
+        let n = entries.len();
         if n == 0 {
             return None;
         }
@@ -216,7 +409,7 @@ impl Pane {
                 }
             })
             .find(|&i| {
-                let e = &self.entries[i];
+                let e = &entries[i];
                 e.kind != EntryKind::Parent && m.is_match(&e.name)
             })
     }
@@ -226,7 +419,7 @@ impl Pane {
     pub fn match_stats(&self, m: &Matcher) -> (usize, usize) {
         let mut count = 0;
         let mut position = 0;
-        for (i, e) in self.entries.iter().enumerate() {
+        for (i, e) in self.entries().iter().enumerate() {
             if e.kind != EntryKind::Parent && m.is_match(&e.name) {
                 count += 1;
                 if i == self.cursor {
@@ -239,12 +432,17 @@ impl Pane {
 
     /// Put the cursor on entry `index` (clamped).
     pub fn set_cursor(&mut self, index: usize) {
-        self.cursor = index.min(self.entries.len().saturating_sub(1));
+        self.cursor = index.min(self.entries().len().saturating_sub(1));
+    }
+
+    /// Position of the shown entry called `name`.
+    fn position_of(&self, name: &str) -> Option<usize> {
+        self.entries().iter().position(|e| e.name == name)
     }
 
     /// Put the cursor on the entry called `name`, if shown.
     pub fn select(&mut self, name: &str) -> bool {
-        match self.entries.iter().position(|e| e.name == name) {
+        match self.position_of(name) {
             Some(i) => {
                 self.cursor = i;
                 true
@@ -262,7 +460,7 @@ impl Pane {
                 .map(|e| vec![e.path.clone()])
                 .unwrap_or_default()
         } else {
-            self.entries
+            self.entries()
                 .iter()
                 .filter(|e| self.marked.contains(&e.path))
                 .map(|e| e.path.clone())
@@ -271,12 +469,12 @@ impl Pane {
     }
 
     pub fn move_cursor(&mut self, delta: isize) {
-        if self.entries.is_empty() {
+        let len = self.entries().len();
+        if len == 0 {
             self.cursor = 0;
             return;
         }
-        let last = self.entries.len() - 1;
-        self.cursor = self.cursor.saturating_add_signed(delta).min(last);
+        self.cursor = self.cursor.saturating_add_signed(delta).min(len - 1);
     }
 
     pub fn cursor_top(&mut self) {
@@ -284,7 +482,7 @@ impl Pane {
     }
 
     pub fn cursor_bottom(&mut self) {
-        self.cursor = self.entries.len().saturating_sub(1);
+        self.cursor = self.entries().len().saturating_sub(1);
     }
 
     /// Adjust the scroll offset so the cursor is visible in `height` rows.
@@ -296,7 +494,7 @@ impl Pane {
         } else if self.cursor >= self.offset + height {
             self.offset = self.cursor + 1 - height;
         }
-        let max_offset = self.entries.len().saturating_sub(height);
+        let max_offset = self.entries().len().saturating_sub(height);
         self.offset = self.offset.min(max_offset);
     }
 
@@ -309,9 +507,42 @@ impl Pane {
         self.change_dir(dir.into(), select, true)
     }
 
+    /// Like [`Pane::chdir`] to the directory `other` shows, using its
+    /// listing instead of reading the directory again.
+    pub fn chdir_like(&mut self, other: &Pane, select: Option<&str>) -> io::Result<()> {
+        match self.listing_from(other) {
+            Some(all) => {
+                self.install(other.cwd.clone(), all, select, true);
+                Ok(())
+            }
+            None => self.chdir(other.cwd.clone(), select),
+        }
+    }
+
+    /// `other`'s listing, for showing the same directory here: shared when
+    /// sorted the same way, else a sorted copy. `None` when the
+    /// hidden-file settings differ, so the directory must be read.
+    fn listing_from(&self, other: &Pane) -> Option<Arc<Vec<Entry>>> {
+        if other.show_hidden != self.show_hidden {
+            return None;
+        }
+        if other.sort == self.sort {
+            return Some(other.all.clone());
+        }
+        let mut all = (*other.all).clone();
+        self.sort.sort(&mut all);
+        Some(Arc::new(all))
+    }
+
     fn change_dir(&mut self, dir: PathBuf, select: Option<&str>, record: bool) -> io::Result<()> {
         let dir = normalize(dir)?;
-        let entries = entry::read_dir(&dir, self.show_hidden, &self.sort)?;
+        let all = Arc::new(entry::read_dir(&dir, self.show_hidden, &self.sort)?);
+        self.install(dir, all, select, record);
+        Ok(())
+    }
+
+    /// Show `all` as the listing of `dir`.
+    fn install(&mut self, dir: PathBuf, all: Arc<Vec<Entry>>, select: Option<&str>, record: bool) {
         if dir != self.cwd {
             self.filter = None;
             if record {
@@ -321,15 +552,13 @@ impl Pane {
             }
         }
         self.cwd = dir;
-        self.all = entries;
+        self.all = all;
         self.generation += 1;
         self.marked.clear();
-        self.apply_filter();
+        self.shown = None;
+        self.apply_filter(None);
         self.offset = 0;
-        self.cursor = select
-            .and_then(|name| self.entries.iter().position(|e| e.name == name))
-            .unwrap_or(0);
-        Ok(())
+        self.cursor = select.and_then(|n| self.position_of(n)).unwrap_or(0);
     }
 
     fn visit(&self) -> Visit {
@@ -420,20 +649,48 @@ impl Pane {
         self.reload(keep.as_deref())
     }
 
+    /// Like [`Pane::refresh`], taking the listing from `other` when it
+    /// shows the same directory (and has just been refreshed), instead of
+    /// reading the directory a second time.
+    pub fn refresh_like(&mut self, other: &Pane) -> io::Result<()> {
+        if other.cwd != self.cwd {
+            return self.refresh();
+        }
+        let Some(all) = self.listing_from(other) else {
+            return self.refresh();
+        };
+        let keep = self.current().map(|e| e.name.clone());
+        self.keeping_place(keep.as_deref(), |p, select| {
+            p.install(other.cwd.clone(), all, select, true);
+            Ok(())
+        })
+    }
+
     /// Re-read the current directory and put the cursor on `select` if it is
     /// listed, otherwise keep the cursor position.
     pub fn reload(&mut self, select: Option<&str>) -> io::Result<()> {
+        self.keeping_place(select, |p, select| {
+            let cwd = p.cwd.clone();
+            p.chdir(cwd, select)
+        })
+    }
+
+    /// Run `load` (which installs a new listing of the same directory),
+    /// then restore the scroll position, the cursor position unless
+    /// `select` was found, and the marks on entries still shown.
+    fn keeping_place(
+        &mut self,
+        select: Option<&str>,
+        load: impl FnOnce(&mut Self, Option<&str>) -> io::Result<()>,
+    ) -> io::Result<()> {
         let marked = std::mem::take(&mut self.marked);
         let (offset, cursor) = (self.offset, self.cursor);
-        let cwd = self.cwd.clone();
-        self.chdir(cwd, select)?;
-        if !select.is_some_and(|n| self.entries.iter().any(|e| e.name == n)) {
-            self.cursor = cursor.min(self.entries.len().saturating_sub(1));
+        load(self, select)?;
+        if !select.is_some_and(|n| self.position_of(n).is_some()) {
+            self.cursor = cursor.min(self.entries().len().saturating_sub(1));
         }
-        self.marked = marked
-            .into_iter()
-            .filter(|p| self.entries.iter().any(|e| &e.path == p))
-            .collect();
+        self.marked = marked;
+        self.retain_shown_marks();
         self.offset = offset;
         Ok(())
     }
@@ -457,7 +714,7 @@ impl Pane {
     /// Mark every entry, or clear all marks if everything is already marked.
     pub fn mark_all(&mut self) {
         let all: HashSet<PathBuf> = self
-            .entries
+            .entries()
             .iter()
             .filter(|e| e.kind != EntryKind::Parent)
             .map(|e| e.path.clone())
@@ -473,13 +730,57 @@ impl Pane {
         self.show_hidden = show;
         self.refresh()
     }
+
+    /// [`Pane::set_show_hidden`] after `other` did the same, taking its
+    /// listing when both show the same directory.
+    pub fn set_show_hidden_like(&mut self, show: bool, other: &Pane) -> io::Result<()> {
+        self.show_hidden = show;
+        self.refresh_like(other)
+    }
 }
 
-fn count_real(entries: &[Entry]) -> usize {
-    entries
-        .iter()
-        .filter(|e| e.kind != EntryKind::Parent)
-        .count()
+/// Set both panes' sort order. When they share a listing it is sorted
+/// once, in place, and shared again.
+pub(crate) fn sort_pair(a: &mut Pane, b: &mut Pane, order: SortOrder) {
+    let shared = Arc::ptr_eq(&a.all, &b.all) && a.sort == b.sort;
+    if !shared || order == a.sort {
+        a.set_sort(order);
+        b.set_sort(order);
+        return;
+    }
+    // Let go of `b`'s reference so `a` can sort without copying, then
+    // give `b` the result; `b` keeps its cursor, filter and marks.
+    let keep = b.current().map(|e| e.name.clone());
+    let marked = std::mem::take(&mut b.marked);
+    b.all = Arc::default();
+    b.shown = None;
+    a.set_sort(order);
+    b.sort = order;
+    b.all = a.all.clone();
+    b.apply_filter(None);
+    b.marked = marked;
+    b.retain_shown_marks();
+    let pos = keep.and_then(|n| b.position_of(&n)).unwrap_or(0);
+    b.set_cursor(pos);
+}
+
+/// Move each `items[i]` to `items[new_place[i]]`.
+fn permute<T>(items: &mut [T], new_place: &[u32]) {
+    let mut place = new_place.to_vec();
+    for i in 0..items.len() {
+        // Swap the item at `i` to where it belongs until the one that
+        // belongs at `i` arrives.
+        while place[i] as usize != i {
+            let j = place[i] as usize;
+            items.swap(i, j);
+            place.swap(i, j);
+        }
+    }
+}
+
+/// Entries not counting `..`, which is always first when present.
+fn count_real(len: usize, first: Option<&Entry>) -> usize {
+    len - usize::from(first.is_some_and(|e| e.kind == EntryKind::Parent))
 }
 
 /// Make `dir` absolute and canonical without the `\\?\` prefix on Windows.
@@ -699,6 +1000,111 @@ mod tests {
         pane.go_parent().unwrap();
         assert_eq!(pane.sort().key, SortKey::Size);
         assert_eq!(names(&pane)[2], "big.log");
+    }
+
+    #[test]
+    fn filter_narrows_and_widens_while_typing() {
+        let tmp = tempfile::tempdir().unwrap();
+        for n in ["abc", "abd", "xab", "b", "ABx"] {
+            fs::write(tmp.path().join(n), "").unwrap();
+        }
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        let mut typed = |q: &str| {
+            pane.set_filter(Some(q));
+            names(&pane)
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(typed("a"), ["..", "abc", "abd", "ABx", "xab"]);
+        assert_eq!(typed("ab"), ["..", "abc", "abd", "ABx", "xab"]);
+        assert_eq!(typed("abc"), ["..", "abc"]);
+        // Deleting a character widens again.
+        assert_eq!(typed("ab"), ["..", "abc", "abd", "ABx", "xab"]);
+        // Upper case switches to exact case: not a narrowing.
+        assert_eq!(typed("AB"), ["..", "ABx"]);
+        assert_eq!(typed("A"), ["..", "ABx"]);
+        assert_eq!(typed("*b"), ["..", "b", "xab"]);
+    }
+
+    #[test]
+    fn sort_with_filter_keeps_the_same_entries_shown() {
+        use crate::sort::SortKey;
+        let tmp = tempfile::tempdir().unwrap();
+        for (i, n) in ["c.txt", "a.md", "b.txt", "d.txt", "e.md"]
+            .iter()
+            .enumerate()
+        {
+            fs::write(tmp.path().join(n), vec![0u8; 10 * (5 - i)]).unwrap();
+        }
+        let mut pane = Pane::new(tmp.path(), false).unwrap();
+        pane.set_filter(Some("txt"));
+        pane.select("d.txt");
+        let mut order = pane.sort();
+        order.pick(SortKey::Size);
+        pane.set_sort(order);
+        assert_eq!(names(&pane), ["..", "c.txt", "b.txt", "d.txt"]);
+        assert_eq!(pane.current().unwrap().name, "d.txt");
+        pane.set_filter(None);
+        assert_eq!(
+            names(&pane),
+            ["..", "c.txt", "a.md", "b.txt", "d.txt", "e.md"]
+        );
+        assert_eq!(pane.current().unwrap().name, "d.txt");
+    }
+
+    #[test]
+    fn panes_on_one_directory_share_the_listing() {
+        use crate::sort::SortKey;
+        let tmp = setup();
+        fs::write(tmp.path().join("big"), vec![0u8; 100]).unwrap();
+        let mut a = Pane::new(tmp.path(), false).unwrap();
+        let mut b = Pane::beside(&a, tmp.path()).unwrap();
+        assert!(Arc::ptr_eq(&a.all, &b.all));
+        b.select("file.txt");
+        b.toggle_mark();
+
+        // Sorting both keeps them shared and keeps b's place and marks.
+        let mut order = a.sort();
+        order.pick(SortKey::Size);
+        sort_pair(&mut a, &mut b, order);
+        assert!(Arc::ptr_eq(&a.all, &b.all));
+        assert_eq!(names(&b), ["..", "sub", "big", "file.txt"]);
+        assert_eq!(b.marked_count(), 1);
+        assert_eq!(b.current().unwrap().name, "file.txt");
+
+        // Sorting one pane copies the listing; the other is untouched.
+        a.set_sort(SortOrder::default());
+        assert!(!Arc::ptr_eq(&a.all, &b.all));
+        assert_eq!(names(&a), ["..", "sub", "big", "file.txt"]);
+        assert_eq!(b.sort().key, SortKey::Size);
+
+        // A refresh takes the other's listing, sorted the pane's own way.
+        fs::write(tmp.path().join("new"), "").unwrap();
+        a.refresh().unwrap();
+        b.refresh_like(&a).unwrap();
+        assert_eq!(names(&b), ["..", "sub", "big", "file.txt", "new"]);
+        assert_eq!(b.current().unwrap().name, "file.txt");
+        assert_eq!(b.marked_count(), 1);
+        b.set_sort(a.sort());
+        b.refresh_like(&a).unwrap();
+        assert!(Arc::ptr_eq(&a.all, &b.all));
+
+        // Another directory is read on its own.
+        let c = Pane::beside(&a, tmp.path().join("sub")).unwrap();
+        assert_eq!(names(&c), ["..", "inner.txt"]);
+        let mut d = Pane::new(tmp.path().join("sub"), false).unwrap();
+        d.chdir_like(&a, Some("file.txt")).unwrap();
+        assert!(Arc::ptr_eq(&a.all, &d.all));
+        assert_eq!(d.current().unwrap().name, "file.txt");
+        assert!(d.can_go_back());
+    }
+
+    #[test]
+    fn permute_moves_items() {
+        let mut v = vec!['a', 'b', 'c', 'd'];
+        permute(&mut v, &[2, 0, 3, 1]);
+        assert_eq!(v, ['b', 'd', 'a', 'c']);
     }
 
     #[test]

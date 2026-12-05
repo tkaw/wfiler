@@ -52,7 +52,7 @@ fn main() -> Result<()> {
     let cwd = std::env::current_dir().context("cannot read current directory")?;
     let left = dirs.first().cloned().unwrap_or_else(|| cwd.clone());
     let right = dirs.get(1).cloned().unwrap_or_else(|| left.clone());
-    let mut filer = Filer::new(&left, &right, config.show_hidden)
+    let mut filer = Filer::with_sort(&left, &right, config.show_hidden, config.sort)
         .with_context(|| format!("cannot open {} / {}", left.display(), right.display()))?;
     filer.set_lang(config.lang());
     filer.set_delete_to_trash(config.delete_to_trash);
