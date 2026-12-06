@@ -1,0 +1,264 @@
+# wfiler design
+
+**English** | [日本語](DESIGN.ja.md)
+
+This document explains how wfiler is put together and, above all, *why*.
+It is for anyone who changes the code: the maintainer later on, a
+contributor, or an AI assistant working in the repository. What each
+feature does for the user is in the [README](../README.md); how it is
+tested is in [TESTING.md](TESTING.md).
+
+## Contents
+
+- [Goals](#goals)
+- [Structure: core and front end](#structure-core-and-front-end)
+- [Main mechanisms](#main-mechanisms)
+- [Safety policy](#safety-policy)
+- [Decision record](#decision-record)
+- [Keeping this document current](#keeping-this-document-current)
+
+## Goals
+
+wfiler is a two-pane file manager for the terminal that runs on Windows,
+Linux (Ubuntu first) and macOS.
+
+1. **Keep the PC as safe as possible without making file management less
+   convenient.** This is the concept that decides most trade-offs below.
+   Ordinary files must never be slowed down or nagged about; what is unusual
+   is pointed out, and a step that could run something is asked about first.
+2. **Light and fast.** A single small binary (about 2 MiB), quick start, and
+   large folders (200,000 entries) that stay usable.
+3. **Keyboard first.** One-key commands in the style of the FD file manager,
+   with every key replaceable in a config file.
+4. **Cross-platform behaviour that matches each OS**: the Recycle Bin and
+   the Mark of the Web on Windows, the Trash and quarantine on macOS, the
+   XDG folders on Linux.
+
+## Structure: core and front end
+
+```
+crates/
+  wfiler-core/   everything that is not drawing or reading the terminal
+  wfiler-tui/    the terminal front end (ratatui + crossterm), the `wfiler` binary
+```
+
+**Why split it.** A GUI front end may come later. Anything a GUI would also
+need (the panes, the file operations, every safety check, the dialogs and
+their texts in both languages) lives in `wfiler-core`, which does not depend
+on any terminal library. `wfiler-tui` only turns key and mouse events into
+core calls and draws the core's state.
+
+**Rules for the split**
+
+- The core never prints, never reads stdin and never knows the screen size.
+  It gets a page height as an argument where it needs one.
+- A question to the user is a [`Dialog`](../crates/wfiler-core/src/dialog.rs)
+  value, not a call into the UI. The front end shows it and answers with
+  `Filer::choose`.
+- Text for the user comes from the core in the chosen language
+  ([`lang.rs`](../crates/wfiler-core/src/lang.rs)); the core has no global
+  state, so every function that makes text takes the `Lang`.
+- A color is a name or a number in the core
+  ([`colors.rs`](../crates/wfiler-core/src/colors.rs)); the front end turns it
+  into its own color type.
+- Where files live (config, recent list, bookmarks) is decided by the front
+  end; the core reads and writes the paths it is given.
+- `ui.rs` draws as a pure function of the core state, and records where
+  things were drawn (`HitMap`) so a mouse click can be mapped back.
+
+**Flow of one key press**
+
+```
+crossterm event ─► input.rs ─► KeyChord ─► Keymap ─► Action ─► Filer::apply ─► Outcome
+                                                                     │
+                     ui::draw(frame, &Filer) ◄── state changed ◄─────┘
+```
+
+`main.rs` runs one loop: `Filer::tick` collects results from background
+threads, the screen is drawn, and the next event is read with a timeout
+(100 ms while something runs in the background, 500 ms otherwise). An
+`Outcome` asks the front end for things only it can do: quit, show help,
+or hand the terminal to the editor.
+
+## Main mechanisms
+
+### Panes and listings ([`pane.rs`](../crates/wfiler-core/src/pane.rs), [`entry.rs`](../crates/wfiler-core/src/entry.rs))
+
+[`Filer`](../crates/wfiler-core/src/filer.rs) owns two `Pane`s, the active
+side, the status line, the open dialog and the background workers. A pane
+holds its directory, the listing, cursor, marks, filter, sort order and
+history.
+
+- The listing is an `Arc<Vec<Entry>>`. Two panes on the same folder share
+  one listing, and every change of the listing bumps a `generation` number
+  so background checks know when their results are stale.
+- On Linux a folder is read with large `getdents64` calls into one buffer,
+  and the threads that `stat` the entries allocate nothing. The release
+  build uses musl, whose allocator is slow under contention, so this keeps
+  200,000 entries at about 0.4 s. Other systems use `std::fs::read_dir`.
+- Filtering and sorting keep the cursor, the marks and the filter where the
+  user expects them; a change of directory clears the filter.
+
+### Keys and settings ([`keymap.rs`](../crates/wfiler-core/src/keymap.rs), [`config.rs`](../crates/wfiler-core/src/config.rs), [`action.rs`](../crates/wfiler-core/src/action.rs))
+
+- Every user command is an `Action`. Keys are written as text (`"Ctrl+q"`,
+  `"F5"`, `"C"` for Shift+c) and map to actions through a `Keymap`.
+- Two presets, `fd` (default) and `vim`. The config file picks a preset and
+  overrides single keys; binding a key to a new action removes it from the
+  old one. Tests check that each preset binds every action and no key twice.
+- The help screen is built from the live keymap, so it always shows the
+  keys in effect.
+- The config is TOML. `docs/config.example.toml` and its Japanese version are
+  parsed by the tests, so the examples cannot drift from the code.
+- The config can name the editor and turn checks off, so it is only read if
+  no other user can change it ([`trust.rs`](../crates/wfiler-core/src/trust.rs),
+  see [Safety policy](#safety-policy)).
+
+### Background work
+
+Anything that can be slow runs on its own thread, so a slow network drive
+or a big copy never freezes the screen. The UI thread only polls.
+
+| Worker | Module | What it does |
+|---|---|---|
+| Job | [`job.rs`](../crates/wfiler-core/src/job.rs), [`ops.rs`](../crates/wfiler-core/src/ops.rs) | copy, move, delete; publishes `Progress`, can be cancelled, sends "overwrite?" questions back and waits for the answer |
+| Scanner | [`scan.rs`](../crates/wfiler-core/src/scan.rs) | reads the first bytes of files on screen for the disguise and auto-run checks |
+| Preview | [`preview.rs`](../crates/wfiler-core/src/preview.rs) | reads the start of the file under the cursor and runs the hidden-text check |
+| Grep | [`grep.rs`](../crates/wfiler-core/src/grep.rs) | searches file contents and streams matching lines back |
+
+Only one job (copy, move or delete) runs at a time; the panes stay usable
+while it runs. `ops.rs` does not ask questions: `job.rs` decides with the
+user beforehand, and `ops.rs` reports progress and stops when asked.
+`panic = "unwind"` is kept in release builds so that a bug in one of these
+threads ends only that thread.
+
+### Search, filter and grep ([`search.rs`](../crates/wfiler-core/src/search.rs), [`grep.rs`](../crates/wfiler-core/src/grep.rs))
+
+One `Matcher` serves the incremental search, the filter, the directory lists
+and grep: substring or wildcards, smart case, full / half width, composed /
+decomposed, hiragana = katakana. An ASCII fast path is tested to agree with
+the full matcher. Grep decodes text like the preview (UTF-8, UTF-16,
+Shift_JIS, EUC-JP, ISO-2022-JP), reuses one buffer, skips binary and large
+files, and stays on the disk it started on.
+
+### Preview ([`preview.rs`](../crates/wfiler-core/src/preview.rs), [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs))
+
+The preview reads at most `max_kib` from the start of a regular file and
+turns each line into segments: control and invisible characters become
+visible stand-ins, and each segment says which finding it belongs to so the
+front end can highlight it. Nothing from a file reaches the terminal
+unescaped.
+
+### Directory lists ([`picker.rs`](../crates/wfiler-core/src/picker.rs), [`recent.rs`](../crates/wfiler-core/src/recent.rs), [`bookmark.rs`](../crates/wfiler-core/src/bookmark.rs))
+
+The recent folders and the bookmarks share one list screen (`Picker`). Both
+files are private (0600 in a 0700 folder on Unix), replaced atomically and
+read with a size cap. The bookmarks file can be edited by hand: it is read
+again when it changed on disk, and never written while it has an error, so
+a hand edit is never lost.
+
+### Opening and editing ([`launch.rs`](../crates/wfiler-core/src/launch.rs))
+
+A file opens in its default app detached from the terminal. The editor runs
+in the foreground while the front end suspends the TUI. Program and file
+name are passed as separate arguments; no shell ever sees a file name.
+
+## Safety policy
+
+### Principles
+
+1. **Do not get in the way of ordinary files.** A check that warns about
+   everyday files trains people to click "yes". Checks look only at
+   well-known names in meaningful places, judge by content where they can,
+   and stay silent otherwise.
+2. **Point out, ask, or refuse, in that order.** Most findings are only
+   shown (a red `!`, a magenta `@`, a highlighted line). A step that could
+   run code asks first, with "No" as the default. Only names that cannot be
+   created safely are refused.
+3. **What you see is what is there.** No file name or file content may
+   control the terminal or hide what it really is.
+4. **Looking never costs anything.** Browsing must not run, download, block
+   or wander: no FIFOs or devices opened, no cloud-only files read, no links
+   followed by the checks, no network.
+5. **Operations do exactly what they say.** Copy, move and delete act on what
+   the user chose, not on what a link points to, and do not drop the
+   system's own protections (download marks) or add new risks (setuid).
+6. **Every check is local and explains itself** in the user's language.
+   Where a check could be noisy for some people, it can be turned off in the
+   config, one kind at a time.
+
+### Threats and measures
+
+| Threat | Measure | Where |
+|---|---|---|
+| Escape sequences, controls, right-to-left overrides or invisible characters in a name take over the terminal or disguise the name (`fdp.exe` shown as `exe.pdf`) | Shown with visible stand-ins and a red `!` wherever a name is drawn; disk names are untouched | [`sanitize.rs`](../crates/wfiler-core/src/sanitize.rs), `ui.rs` |
+| Opening a program by accident ("open" runs it) | Programs, scripts, shortcuts, installers, disk images, macro documents, execute bit, double extensions, download marks: ask first, default No | [`safety.rs`](../crates/wfiler-core/src/safety.rs) |
+| A program disguised as a picture or document (`cat.jpg` that is an `.exe`) | First bytes are compared with what the name promises; mismatch gets a red `!` and the open check asks | [`content.rs`](../crates/wfiler-core/src/content.rs) |
+| Files that run something when their folder is opened (`autorun.inf`, `desktop.ini`/`.scf` to a remote host, `.vscode/tasks.json` on folder open, `.envrc`, Git hooks and config) | Pointed out with a one-line reason; judged by content to avoid false alarms | [`autorun.rs`](../crates/wfiler-core/src/autorun.rs) |
+| Instructions hidden in text for an AI assistant (prompt injection) | Preview highlights invisible and tag characters, Markdown comments, hidden HTML, typical phrases (English and Japanese), Base64 text | [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs) |
+| Files that AI assistants obey (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, ...) | Marked with `@` and a reason, by name only | [`aifiles.rs`](../crates/wfiler-core/src/aifiles.rs) |
+| A folder swapped for a symlink or junction while copy / move / delete walks it | Directory handles: `openat`/`O_NOFOLLOW` on Unix; no `FILE_SHARE_DELETE` and `FILE_FLAG_OPEN_REPARSE_POINT` on Windows. Links are copied and removed as links | [`fsat.rs`](../crates/wfiler-core/src/fsat.rs), [`ops.rs`](../crates/wfiler-core/src/ops.rs) |
+| A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes and devices are skipped | `ops.rs` |
+| A copy "launders" a download (wfiler copies the bytes itself) | Mark of the Web, macOS quarantine and XDG origin attributes are copied; a lost mark is reported | [`origin.rs`](../crates/wfiler-core/src/origin.rs), `job.rs` |
+| A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
+| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks or grep; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs` |
+| Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
+| Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check) | [`trust.rs`](../crates/wfiler-core/src/trust.rs) |
+| A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
+| A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
+
+### Deliberate limits
+
+- Checks inform; they are not an antivirus. A file that passes is not
+  proven safe.
+- `.dll`, `.dat` and extensionless programs are not "disguised": nothing
+  promises they are harmless. On Linux the execute-bit check covers them.
+- Build files (`Makefile`, `package.json`) are not reported as auto-run:
+  they run only when asked.
+- `.cab`, `.doc`, `.xls` are deliberately not in the default confirm list
+  (see the decision record); the list can be replaced in the config.
+- Release binaries are not code-signed (cost); checksums and provenance are
+  offered instead, and the README explains the OS warnings.
+
+## Decision record
+
+Newest last. "PR" numbers are pull requests in this repository.
+
+| When | Decision | Why |
+|---|---|---|
+| Start | Rust, TUI with ratatui + crossterm | One small native binary for Windows, Linux and macOS; memory safety; no runtime |
+| Start | Split into `wfiler-core` and `wfiler-tui` | A GUI may follow; keeps every rule testable without a terminal |
+| Start | Two panes, FD-style keys, keys replaceable in TOML | Familiar to FD users and quick by keyboard; a `vim` preset for others |
+| Start | Delete goes to the trash by default | Mistakes can be undone; `D` and a setting for permanent delete |
+| PR #16 | Show names safely instead of refusing to list them | The user must still be able to see and fix such files |
+| PR #18 | README in English and Japanese as separate files | Each reader gets one language; the two are kept in step |
+| PR #20 | Never follow links in copy / move / delete, also against races | A folder swapped for a link must not redirect a delete |
+| PR #22 | Prompt-injection check in the preview, informative only | AI assistants read files people do not; blocking would be wrong |
+| PR #23 | Keep download marks when copying | Copying must not remove the OS's own warning |
+| PR #24 | Support macOS too, tested in CI | Same code with small OS backends (quarantine, Trash, dataless files) |
+| PR #25, #32 | Fast reading of large folders, also with musl | 200,000 entries must open in under a second on the static Linux build; no extra allocator, so no C toolchain is needed |
+| PR #26 | Refuse names that Windows treats differently than they look | Such names hide data (streams), open devices or become impossible to delete |
+| PR #27 | Extend the confirm list, but not to `.cab`, `.doc`, `.xls` | Common, rarely dangerous today; asking about them would be noise |
+| PR #28 | cargo-deny, Actions pinned to SHAs, releases from tags as drafts | Supply-chain safety; the maintainer publishes each release by hand |
+| PR #29 | Config trust check; `opt-level = "s"`; keep `panic = "unwind"` | Config can run programs; size −20 % at no speed cost; a thread panic must not close wfiler |
+| PR #31 | No paid code signing for now; checksums and provenance instead | Cost versus benefit for a small project |
+| PR #33 | Grep stays on its starting disk | Avoid slow or surprising network and system file systems |
+| PR #34 | Never read cloud-only files when only looking | Looking must not download |
+| PR #37 | Folders in bright blue by default, colors configurable | Plain blue is unreadable on the default Windows console |
+| PR #39 | `.deb` packages for Ubuntu and Debian | The usual way to install on the main Linux target |
+
+When a new decision changes one of these, add a row rather than editing the
+old one, and say what it replaces.
+
+## Keeping this document current
+
+Update this file in the same pull request when you:
+
+- add a module to `wfiler-core` or move responsibility between core and
+  front end;
+- add, change or remove a safety measure (also update the table in
+  [TESTING.md](TESTING.md));
+- make a decision that a later change could easily undo by accident.
+
+Keep the English and Japanese versions in step: the same sections in the
+same order.
