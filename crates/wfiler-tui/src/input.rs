@@ -1,7 +1,9 @@
 //! crossterm key events → front-end independent [`KeyChord`]s.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use wfiler_core::{Choice, Filer, GrepCommand, Key, KeyChord, LineInput, Outcome, PickerCommand};
+use wfiler_core::{
+    Choice, Filer, GrepCommand, Key, KeyChord, LineInput, Outcome, PickerCommand, SyncCommand,
+};
 
 pub fn to_chord(ev: KeyEvent) -> Option<KeyChord> {
     let key = match ev.code {
@@ -154,6 +156,48 @@ pub fn grep_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
         KeyCode::Home if ctrl => grep.cursor_top(),
         KeyCode::End if ctrl => grep.cursor_bottom(),
         _ => grep.edit(|input| edit_line(input, ev)),
+    }
+    Outcome::Continue
+}
+
+/// Handle a key while the sub-folder comparison list is open. Its keys
+/// are fixed, like those of the other lists.
+pub fn sync_key(filer: &mut Filer, ev: KeyEvent) -> Outcome {
+    let ctrl = ev.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = ev.modifiers.contains(KeyModifiers::ALT);
+    let cmd = match ev.code {
+        KeyCode::Esc => Some(SyncCommand::Close),
+        KeyCode::Char('c' | 'g') if ctrl => Some(SyncCommand::Close),
+        KeyCode::Char('r') if ctrl => Some(SyncCommand::Again),
+        KeyCode::F(5) => Some(SyncCommand::Again),
+        KeyCode::Enter => Some(SyncCommand::Open),
+        KeyCode::Tab | KeyCode::BackTab => Some(SyncCommand::Direction),
+        _ if ctrl || alt => None,
+        KeyCode::Char(' ') => Some(SyncCommand::Toggle),
+        KeyCode::Char('a') => Some(SyncCommand::ToggleAll),
+        KeyCode::Char('c') => Some(SyncCommand::Copy),
+        _ => None,
+    };
+    if let Some(cmd) = cmd {
+        return filer.sync_command(cmd);
+    }
+    let Some(sync) = filer.folder_sync_mut() else {
+        return Outcome::Continue;
+    };
+    match ev.code {
+        KeyCode::Up => sync.move_cursor(-1),
+        KeyCode::Down => sync.move_cursor(1),
+        KeyCode::Char('p') if ctrl => sync.move_cursor(-1),
+        KeyCode::Char('n') if ctrl => sync.move_cursor(1),
+        KeyCode::Char('k') if !ctrl => sync.move_cursor(-1),
+        KeyCode::Char('j') if !ctrl => sync.move_cursor(1),
+        KeyCode::PageUp => sync.page(false),
+        KeyCode::PageDown => sync.page(true),
+        KeyCode::Home => sync.cursor_top(),
+        KeyCode::End => sync.cursor_bottom(),
+        KeyCode::Char('g') if !ctrl => sync.cursor_top(),
+        KeyCode::Char('G') => sync.cursor_bottom(),
+        _ => {}
     }
     Outcome::Continue
 }
@@ -399,5 +443,40 @@ mod tests {
         f.apply(wfiler_core::Action::DeletePermanently, 10);
         press(&mut f, KeyCode::Char('y'));
         assert!(!tmp.path().join("f").exists());
+    }
+
+    #[test]
+    fn sync_list_keys() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::create_dir(a.path().join("sub")).unwrap();
+        std::fs::write(a.path().join("sub/x.txt"), "x").unwrap();
+        std::fs::write(b.path().join("y.txt"), "y").unwrap();
+        let mut f = Filer::new(a.path(), b.path(), false).unwrap();
+        f.apply(wfiler_core::Action::Compare, 10);
+        // Shift+t picks the sub-folder comparison.
+        dialog_key(
+            &mut f,
+            KeyEvent::new(KeyCode::Char('T'), KeyModifiers::SHIFT),
+        );
+        f.wait_for_folder_sync();
+        let key = |f: &mut Filer, code| sync_key(f, KeyEvent::new(code, KeyModifiers::NONE));
+        let selected = |f: &Filer| f.folder_sync().unwrap().selection().files;
+        assert_eq!(selected(&f), 1);
+        key(&mut f, KeyCode::Char('a'));
+        assert_eq!(selected(&f), 0);
+        key(&mut f, KeyCode::Tab);
+        assert_eq!(f.folder_sync().unwrap().from(), 1);
+        assert_eq!(selected(&f), 1);
+        key(&mut f, KeyCode::Char('G'));
+        key(&mut f, KeyCode::Char(' ')); // sub/x.txt is not on the right: stays
+        assert_eq!(selected(&f), 1);
+        key(&mut f, KeyCode::Char('g'));
+        key(&mut f, KeyCode::Char(' '));
+        assert_eq!(selected(&f), 0);
+        key(&mut f, KeyCode::Char('c'));
+        assert!(f.dialog().is_none(), "nothing selected: no question");
+        key(&mut f, KeyCode::Esc);
+        assert!(f.folder_sync().is_none());
     }
 }

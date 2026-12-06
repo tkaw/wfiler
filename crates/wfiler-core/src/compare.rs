@@ -527,12 +527,13 @@ impl Comparison {
     }
 }
 
-fn later(a: SystemTime, b: SystemTime) -> bool {
+/// Whether `a` is later than `b` by more than [`TIME_SLACK`].
+pub(crate) fn later(a: SystemTime, b: SystemTime) -> bool {
     a.duration_since(b).is_ok_and(|d| d > TIME_SLACK)
 }
 
 /// Bytes read from each file at a time.
-const CHUNK: usize = 64 * 1024;
+pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// Whether the two files of `pair` hold the same bytes. `None` when one
 /// could not be read: it is only in the cloud, it is not a regular file
@@ -544,31 +545,54 @@ fn same_contents(
     tx: &mpsc::Sender<Message>,
     buf: &mut [u8],
 ) -> Option<bool> {
-    let open = |side: usize| -> io::Result<File> {
-        let path = &pair.paths[side];
-        // Ask before opening: opening a cloud placeholder may download it.
-        let meta = std::fs::symlink_metadata(path)?;
-        if !meta.is_file() || content::is_cloud_placeholder(&meta) {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let name = path.file_name().unwrap_or(OsStr::new(""));
-        let f = dirs[side].open_file(name)?;
-        let meta = f.metadata()?;
-        if content::is_cloud_placeholder(&meta) {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        Ok(f)
-    };
-    let mut a = open(0).ok()?;
-    let mut b = open(1).ok()?;
+    let mut a = open_to_compare(dirs[0], &pair.paths[0]).ok()?;
+    let mut b = open_to_compare(dirs[1], &pair.paths[1]).ok()?;
+    same_streams(
+        &mut a,
+        &mut b,
+        stop,
+        &mut |n| {
+            let _ = tx.send(Message::Progress(n));
+        },
+        buf,
+    )
+}
+
+/// Open the file `path`, which is in `dir`, to read its contents: never
+/// through a link, and never a file that is only in the cloud (asked
+/// before opening, since opening may download it, and again after).
+pub(crate) fn open_to_compare(dir: &Dir, path: &Path) -> io::Result<File> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() || content::is_cloud_placeholder(&meta) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let name = path.file_name().unwrap_or(OsStr::new(""));
+    let f = dir.open_file(name)?;
+    let meta = f.metadata()?;
+    if content::is_cloud_placeholder(&meta) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(f)
+}
+
+/// Whether `a` and `b` hold the same bytes, reading both in chunks of
+/// [`CHUNK`] (`buf` holds two). `on_bytes` hears how far it got. `None`
+/// when reading failed or `stop` was set.
+pub(crate) fn same_streams(
+    a: &mut File,
+    b: &mut File,
+    stop: &AtomicBool,
+    on_bytes: &mut dyn FnMut(u64),
+    buf: &mut [u8],
+) -> Option<bool> {
     let (x, y) = buf.split_at_mut(CHUNK);
     loop {
         if stop.load(Ordering::Relaxed) {
             return None;
         }
-        let n = read_full(&mut a, x).ok()?;
-        let m = read_full(&mut b, &mut y[..CHUNK]).ok()?;
-        let _ = tx.send(Message::Progress(n.min(m) as u64));
+        let n = read_full(a, x).ok()?;
+        let m = read_full(b, &mut y[..CHUNK]).ok()?;
+        on_bytes(n.min(m) as u64);
         if n != m || x[..n] != y[..m] {
             return Some(false);
         }

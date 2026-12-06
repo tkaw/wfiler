@@ -116,6 +116,7 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
             || filer.is_checking_content()
             || filer.preview().is_loading()
             || filer.is_grepping()
+            || filer.is_syncing()
         {
             100
         } else {
@@ -133,6 +134,8 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                     input::picker_key(filer, key)
                 } else if filer.grep().is_some() {
                     input::grep_key(filer, key)
+                } else if filer.folder_sync().is_some() {
+                    input::sync_key(filer, key)
                 } else if filer.prompt().is_some() {
                     input::prompt_key(filer, key);
                     Outcome::Continue

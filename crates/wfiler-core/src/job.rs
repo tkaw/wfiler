@@ -237,6 +237,17 @@ pub(crate) fn items(n: usize, lang: Lang) -> String {
     }
 }
 
+/// One file of a folder sync: copy `src` to `dst`, a path below the
+/// job's destination folder (folders on the way are made).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SyncCopy {
+    pub src: PathBuf,
+    pub dst: PathBuf,
+    /// `dst` was there and older when compared, and the user agreed to
+    /// replace it: no question, unless it is newer than `src` by now.
+    pub replace: bool,
+}
+
 /// A message from the worker thread.
 #[derive(Debug)]
 pub(crate) enum Event {
@@ -270,6 +281,22 @@ pub(crate) struct Job {
 impl Job {
     /// Start processing `items`. `dest_dir` is required for copy and move.
     pub fn start(kind: JobKind, items: Vec<PathBuf>, dest_dir: Option<PathBuf>) -> Job {
+        Self::spawn(kind, items, dest_dir, None)
+    }
+
+    /// Copy single files into the same places below `dest_root` (see
+    /// [`SyncCopy`]).
+    pub fn start_sync(copies: Vec<SyncCopy>, dest_root: PathBuf) -> Job {
+        let items = copies.iter().map(|c| c.src.clone()).collect();
+        Self::spawn(JobKind::Copy, items, Some(dest_root), Some(copies))
+    }
+
+    fn spawn(
+        kind: JobKind,
+        items: Vec<PathBuf>,
+        dest_dir: Option<PathBuf>,
+        sync: Option<Vec<SyncCopy>>,
+    ) -> Job {
         let progress = Arc::new(Mutex::new(Progress::new(kind)));
         let cancel = Arc::new(AtomicBool::new(false));
         let (event_tx, events) = mpsc::channel();
@@ -286,6 +313,7 @@ impl Job {
             events: event_tx,
             answers: answer_rx,
             policy: None,
+            sync,
         };
         let thread = thread::Builder::new()
             .name("wfiler-job".into())
@@ -417,6 +445,8 @@ struct Worker {
     answers: Receiver<Choice>,
     /// `Some(true)`: overwrite all, `Some(false)`: skip all.
     policy: Option<bool>,
+    /// A folder sync: where each item goes.
+    sync: Option<Vec<SyncCopy>>,
 }
 
 impl Worker {
@@ -464,9 +494,11 @@ impl Worker {
                 s.skipped += items.len() - i;
                 break;
             }
-            let result = match (self.kind, self.kind.transfer()) {
-                (_, Some(t)) => self.transfer(t, src),
-                (JobKind::Trash, _) => {
+            let sync = self.sync.as_ref().and_then(|c| c.get(i)).cloned();
+            let result = match (self.kind, self.kind.transfer(), sync) {
+                (_, _, Some(c)) => self.sync_copy(&c),
+                (_, Some(t), None) => self.transfer(t, src),
+                (JobKind::Trash, _, _) => {
                     self.mon.begin(src);
                     to_result(ops::move_to_trash(std::slice::from_ref(src)))
                 }
@@ -506,32 +538,72 @@ impl Worker {
         };
         let mut overwrite = false;
         if ops::exists(&dst) {
-            let yes = match self.policy {
-                Some(p) => p,
-                None => match self.ask(src, &dst) {
-                    Choice::Yes => true,
-                    // Not asked here; treat like the safe answer.
-                    Choice::No | Choice::Pick(_) => false,
-                    Choice::YesToAll => {
-                        self.policy = Some(true);
-                        true
-                    }
-                    Choice::NoToAll => {
-                        self.policy = Some(false);
-                        false
-                    }
-                    Choice::Cancel => {
-                        self.mon.cancel.store(true, Ordering::Relaxed);
-                        return ItemResult::Cancelled;
-                    }
-                },
-            };
-            if !yes {
-                return ItemResult::Skipped;
+            match self.may_overwrite(src, &dst) {
+                Ok(true) => overwrite = true,
+                Ok(false) => return ItemResult::Skipped,
+                Err(r) => return r,
             }
-            overwrite = true;
         }
         match ops::transfer(kind, src, &dst, overwrite, &mut self.mon) {
+            Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
+            r => to_result(r),
+        }
+    }
+
+    /// Whether `dst`, which exists, may be replaced by `src`: the answer
+    /// to all, or the user's answer now.
+    fn may_overwrite(&mut self, src: &Path, dst: &Path) -> Result<bool, ItemResult> {
+        if let Some(p) = self.policy {
+            return Ok(p);
+        }
+        match self.ask(src, dst) {
+            Choice::Yes => Ok(true),
+            // Not asked here; treat like the safe answer.
+            Choice::No | Choice::Pick(_) => Ok(false),
+            Choice::YesToAll => {
+                self.policy = Some(true);
+                Ok(true)
+            }
+            Choice::NoToAll => {
+                self.policy = Some(false);
+                Ok(false)
+            }
+            Choice::Cancel => {
+                self.mon.cancel.store(true, Ordering::Relaxed);
+                Err(ItemResult::Cancelled)
+            }
+        }
+    }
+
+    /// Copy one file of a folder sync. A file that is in the way asks
+    /// first, unless the user already agreed to replace it and it did not
+    /// become newer than the source since.
+    fn sync_copy(&mut self, c: &SyncCopy) -> ItemResult {
+        let root = self.dest_dir.as_deref().unwrap_or(Path::new("."));
+        let (dir, name) = match ops::prepare_dest(root, &c.dst, &c.src) {
+            Ok(x) => x,
+            Err(e) => return ItemResult::Failed(e.to_string()),
+        };
+        let mut overwrite = false;
+        if dir.stat(&name).is_ok() {
+            let newer = |p: &Path| std::fs::symlink_metadata(p).and_then(|m| m.modified()).ok();
+            let dst_newer = match (newer(&c.dst), newer(&c.src)) {
+                (Some(d), Some(s)) => crate::compare::later(d, s),
+                _ => true,
+            };
+            overwrite = if c.replace && !dst_newer {
+                true
+            } else {
+                match self.may_overwrite(&c.src, &c.dst) {
+                    Ok(yes) => yes,
+                    Err(r) => return r,
+                }
+            };
+            if !overwrite {
+                return ItemResult::Skipped;
+            }
+        }
+        match ops::copy_file_into(&c.src, &dir, &name, overwrite, &mut self.mon) {
             Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
             r => to_result(r),
         }

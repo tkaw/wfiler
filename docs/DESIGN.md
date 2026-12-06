@@ -126,6 +126,7 @@ or a big copy never freezes the screen. The UI thread only polls.
 | Preview | [`preview.rs`](../crates/wfiler-core/src/preview.rs) | reads the start of the file under the cursor and runs the hidden-text check |
 | Grep | [`grep.rs`](../crates/wfiler-core/src/grep.rs) | searches file contents and streams matching lines back |
 | Compare | [`compare.rs`](../crates/wfiler-core/src/compare.rs) | reads same-size files on both sides to compare their contents, streams the differences back, can be stopped |
+| Folder sync | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs) | walks both folder trees side by side, reads same-size files when comparing contents, streams the files that differ back, can be stopped |
 
 Only one job (copy, move or delete) runs at a time; the panes stay usable
 while it runs. `ops.rs` does not ask questions: `job.rs` decides with the
@@ -154,6 +155,30 @@ memory, so this is instant even for large folders; only the contents mode
 reads files, in the background, through the directory handles of
 `fsat.rs` (no link followed) and never reading cloud-only files. The result
 belongs to the two listings: when either is read again it is dropped.
+
+### Folder comparison with sub-folders ([`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs))
+
+`T`, `S` and `C` in the compare menu walk both folder trees side by side on
+a background thread, folder by folder, matching names as above. The result
+is a list of files with their path below the two folders, not marks, since
+a mark can only be on an entry of the open folder, and marking a sub-folder
+would copy it whole and overwrite newer files on the other side. The list
+is the selection: files only on the source side or newer there start
+selected, files newer on the other side do not, and files only on the
+other side cannot be selected (nothing is deleted).
+
+Copying hands the selected (source, destination) pairs to the same job as
+any copy (`Job::start_sync`). For each file it opens the folders on the way
+from the destination root with the `fsat.rs` handles, making the missing
+ones and refusing a link or a file where a folder should be
+(`ops::prepare_dest`), then copies with the usual routine (download mark,
+times, no setuid). A destination that was older when compared is replaced
+without another question only if it is still not newer than the source;
+anything else goes through the usual "overwrite?" question.
+
+The walk never follows links, keeps each side on its disk, skips system
+file systems and cloud-only folders, and leaves such a folder out on both
+sides, so its files never look missing. It stops at 100,000 files.
 
 ### Preview ([`preview.rs`](../crates/wfiler-core/src/preview.rs), [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs))
 
@@ -215,8 +240,9 @@ name are passed as separate arguments; no shell ever sees a file name.
 | A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes and devices are skipped | `ops.rs` |
 | A copy "launders" a download (wfiler copies the bytes itself) | Mark of the Web, macOS quarantine and XDG origin attributes are copied; a lost mark is reported | [`origin.rs`](../crates/wfiler-core/src/origin.rs), `job.rs` |
 | A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
-| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep or folder comparison; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs` |
+| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep or folder comparison; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
+| A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
 | Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check) | [`trust.rs`](../crates/wfiler-core/src/trust.rs) |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
 | A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
@@ -261,6 +287,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #37 | Folders in bright blue by default, colors configurable | Plain blue is unreadable on the default Windows console |
 | PR #39 | `.deb` packages for Ubuntu and Debian | The usual way to install on the main Linux target |
 | PR #43 | Folder comparison marks what to copy, one level only, `C` in both presets | Compare then copy is the common sync; a recursive compare would be slow and harder to read, so it is left for later |
+| PR #44 | Comparison with sub-folders as a list of files to pick and copy (`T` / `S` / `C` in the compare menu), one way, no deletion | Marking a sub-folder would copy it whole over newer files; a list shows each file and its direction before anything is written |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.

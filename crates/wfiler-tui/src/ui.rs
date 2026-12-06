@@ -15,8 +15,9 @@ use wfiler_core::textcheck;
 use wfiler_core::{
     tr, Action, Choice, Clock, Colors, Column, Dialog, Diff, Entry, EntryKind, Filer, Grep,
     GrepCommand, HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress,
-    Prompt, PromptKind, Side, Text,
+    Prompt, PromptKind, Side, SyncCommand, SyncItem, SyncState, Text,
 };
+use wfiler_core::{FileInfo, FolderSync};
 
 /// Where things were drawn, so mouse clicks can be matched to them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,6 +38,15 @@ pub struct HitMap {
     pub picker: Option<PickerHits>,
     /// The content search results while they are open.
     pub grep: Option<GrepHits>,
+    /// The sub-folder comparison list while it is open.
+    pub sync: Option<SyncHits>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SyncHits {
+    pub area: Rect,
+    pub list: Rect,
+    pub commands: Vec<(Rect, SyncCommand)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -90,6 +100,21 @@ impl HitMap {
     pub fn grep_command_at(&self, pos: Position) -> Option<GrepCommand> {
         let g = self.grep.as_ref()?;
         g.commands
+            .iter()
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, c)| *c)
+    }
+
+    /// The row of the sub-folder comparison list at `pos` (0 = top
+    /// visible row).
+    pub fn sync_row_at(&self, pos: Position) -> Option<usize> {
+        let s = self.sync.as_ref()?;
+        s.list.contains(pos).then(|| (pos.y - s.list.y) as usize)
+    }
+
+    pub fn sync_command_at(&self, pos: Position) -> Option<SyncCommand> {
+        let s = self.sync.as_ref()?;
+        s.commands
             .iter()
             .find(|(r, _)| r.contains(pos))
             .map(|(_, c)| *c)
@@ -155,6 +180,9 @@ pub fn draw(
     }
     if let Some(grep) = filer.grep_mut() {
         hits.grep = Some(draw_grep(frame, grep, main, lang, colors));
+    }
+    if let Some(sync) = filer.folder_sync_mut() {
+        hits.sync = Some(draw_sync(frame, sync, main, lang));
     }
     if let Some(dialog) = filer.dialog() {
         let (rect, buttons) = draw_dialog(frame, dialog, frame.area(), lang);
@@ -569,6 +597,237 @@ fn draw_grep(
     }
 }
 
+/// The sub-folder comparison in a large box over the panes: which way
+/// files are copied, a summary line, the files that differ, and the key
+/// hints. Paths are drawn through [`sanitize`].
+fn draw_sync(frame: &mut Frame, sync: &mut FolderSync, area: Rect, lang: Lang) -> SyncHits {
+    let accent = Style::new().fg(Color::Cyan);
+    let dim = Style::new().fg(Color::DarkGray);
+    let running = sync.is_running();
+    let commands: Vec<(String, SyncCommand)> = SyncCommand::ALL
+        .into_iter()
+        .map(|c| (format!("{}:{}", c.key(), c.label(lang, running)), c))
+        .collect();
+    let w = (area.width as usize * 19 / 20)
+        .max(20)
+        .min(area.width as usize) as u16;
+    let inner_w = (w as usize).saturating_sub(4).max(1);
+    let hint_rows = hint_layout(&commands, inner_w)
+        .iter()
+        .map(|(_, row)| *row)
+        .max()
+        .unwrap_or(0) as u16
+        + 1;
+    let h = area.height.saturating_sub(2).max(6).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let how = sync.mode().describe(lang);
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(accent)
+        .title(Span::styled(
+            tr!(
+                lang,
+                " Compare with sub-folders by {how} ",
+                " サブフォルダも比較（{how}） "
+            ),
+            accent.add_modifier(Modifier::BOLD),
+        ))
+        .title(Line::styled(format!(" {} ", sync.shown_count()), accent).right_aligned());
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    let [way_row, summary_row, head_row, list, hint_area] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Min(0),
+        Constraint::Length(hint_rows),
+    ])
+    .areas(inner);
+    let width = inner.width as usize;
+
+    // Which way: "Copy left → right: /a → /b".
+    let from = sync.from();
+    let side_name = |s: usize| match s {
+        0 => lang.pick("left", "左"),
+        _ => lang.pick("right", "右"),
+    };
+    let (src, dst) = (side_name(from), side_name(1 - from));
+    let label = tr!(lang, "Copy {src} → {dst}: ", "コピー {src} → {dst}: ");
+    let roots = sync.roots();
+    let paths = format!(
+        "{}  →  {}",
+        sanitize::path(&roots[from]),
+        sanitize::path(&roots[1 - from])
+    );
+    let paths = truncate_start(&paths, width.saturating_sub(display_width(&label)));
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled(label, accent.add_modifier(Modifier::BOLD)),
+            Span::raw(paths),
+        ])),
+        way_row,
+    );
+    let summary_style = if running {
+        Style::new().fg(Color::Yellow)
+    } else {
+        dim
+    };
+    frame.render_widget(
+        Paragraph::new(Line::styled(
+            truncate(&sync.summary(lang), width),
+            summary_style,
+        )),
+        summary_row,
+    );
+
+    // Columns: "[x] > path ... size time │ size time" (left, right).
+    const CELL: usize = 5 + 1 + 11;
+    let cells = width >= 6 + 20 + 2 * CELL + 3;
+    let cells_w = if cells { 2 * CELL + 5 } else { 0 };
+    let path_w = width.saturating_sub(6 + cells_w);
+    if cells {
+        let head = format!(
+            "{:<pw$}  {:<CELL$} │ {:<CELL$}",
+            "",
+            lang.pick("left", "左"),
+            lang.pick("right", "右"),
+            pw = 6 + path_w,
+        );
+        frame.render_widget(Paragraph::new(Line::styled(head, dim)), head_row);
+    }
+
+    sync.set_height(list.height as usize);
+    let clock = Clock::now();
+    let lines: Vec<Line> = if sync.shown_count() == 0 {
+        let msg = if running {
+            lang.pick("(comparing…)", "（比較中…）")
+        } else {
+            lang.pick("(no differences)", "（違いはありません）")
+        };
+        vec![Line::styled(msg, dim)]
+    } else {
+        let (offset, cursor) = (sync.offset(), sync.cursor());
+        sync.shown()
+            .enumerate()
+            .skip(offset)
+            .take(list.height as usize)
+            .map(|(i, item)| {
+                let mut spans = sync_row(item, from, path_w, cells, &clock);
+                if i == cursor {
+                    for s in &mut spans {
+                        s.style = s.style.add_modifier(Modifier::REVERSED);
+                    }
+                }
+                Line::from(spans)
+            })
+            .collect()
+    };
+    frame.render_widget(Paragraph::new(lines), list);
+
+    let mut rows: Vec<Vec<Span>> = vec![Vec::new(); hint_rows as usize];
+    let mut buttons = Vec::new();
+    let placed = hint_layout(&commands, hint_area.width as usize);
+    for ((text, cmd), (x, row)) in commands.iter().zip(placed) {
+        let Some(line) = rows.get_mut(row) else {
+            continue;
+        };
+        let w = display_width(text) as u16;
+        let r = Rect::new(hint_area.x + x as u16, hint_area.y + row as u16, w, 1)
+            .intersection(hint_area);
+        if !r.is_empty() {
+            buttons.push((r, *cmd));
+        }
+        if !line.is_empty() {
+            line.push(Span::raw("  "));
+        }
+        line.push(Span::styled(text.clone(), dim));
+    }
+    let rows: Vec<Line> = rows.into_iter().map(Line::from).collect();
+    frame.render_widget(Paragraph::new(rows), hint_area);
+    SyncHits {
+        area: rect,
+        list,
+        commands: buttons,
+    }
+}
+
+/// One row of the sub-folder comparison: selection box, symbol, path
+/// (keeping its end), and with `cells` the size and time on each side.
+fn sync_row(
+    item: &SyncItem,
+    from: usize,
+    path_w: usize,
+    cells: bool,
+    clock: &Clock,
+) -> Vec<Span<'static>> {
+    let check = if !item.can_copy(from) {
+        "   "
+    } else if item.selected {
+        "[x]"
+    } else {
+        "[ ]"
+    };
+    let symbol = item.symbol(from);
+    let color = match item.state {
+        SyncState::Only(s) | SyncState::Newer(s) if s == from => Color::Green,
+        SyncState::Only(_) | SyncState::Checking | SyncState::Same => Color::DarkGray,
+        SyncState::Newer(_) | SyncState::Differs => Color::Yellow,
+        SyncState::KindDiffers => Color::Red,
+        SyncState::Unchecked => Color::Magenta,
+    };
+    let path = sanitize(&item.rel);
+    let path = truncate_start(&path, path_w);
+    let pad = path_w.saturating_sub(display_width(&path));
+    let path_style = if item.selected {
+        Style::new().add_modifier(Modifier::BOLD)
+    } else if item.can_copy(from) {
+        Style::new()
+    } else {
+        Style::new().fg(Color::DarkGray)
+    };
+    let mut spans = vec![
+        Span::raw(format!("{check} ")),
+        Span::styled(format!("{symbol} "), Style::new().fg(color)),
+        Span::styled(format!("{path}{}", " ".repeat(pad)), path_style),
+    ];
+    if cells {
+        let cell = |i: &Option<FileInfo>| -> String {
+            match i {
+                None => format!("{:>5} {:11}", "-", ""),
+                Some(i) => {
+                    let size = match i.kind {
+                        EntryKind::File => columns::human_size(i.size),
+                        EntryKind::Dir => "<DIR>".into(),
+                        EntryKind::Symlink => "<LNK>".into(),
+                        _ => "<DEV>".into(),
+                    };
+                    let time = i.modified.map(|t| clock.format(t)).unwrap_or_default();
+                    format!("{size:>5} {time:11}")
+                }
+            }
+        };
+        let newer = |s: usize| matches!(item.state, SyncState::Newer(n) if n == s);
+        let style = |s: usize| {
+            if newer(s) {
+                Style::new().fg(Color::Green)
+            } else {
+                Style::new().fg(Color::DarkGray)
+            }
+        };
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(cell(&item.info[0]), style(0)));
+        spans.push(Span::styled(" │ ", Style::new().fg(Color::DarkGray)));
+        spans.push(Span::styled(cell(&item.info[1]), style(1)));
+    }
+    spans
+}
+
 /// Where each key hint goes in rows `width` wide: (column, row). A hint
 /// that does not fit on the row starts the next one.
 fn hint_layout<T>(commands: &[(String, T)], width: usize) -> Vec<(usize, usize)> {
@@ -608,17 +867,20 @@ fn draw_dialog(
         .map(|l| Line::raw(sanitize(l).into_owned()))
         .collect();
     let input = dialog.input();
-    // The last line holds the answers: (text, choice) pairs, two spaces apart.
-    let mut answers: Vec<(Span, Choice)> = Vec::new();
+    // The last lines hold the answers: (text, choice) pairs, two spaces
+    // apart; an option may start a new row, and rows wrap to fit.
+    let mut answers: Vec<(Span, Choice, bool)> = Vec::new();
     if input.is_some() {
         let hint = Style::new().fg(Color::DarkGray);
         answers.push((
             Span::styled(lang.pick("Enter: OK", "Enter: 決定"), hint),
             Choice::Yes,
+            false,
         ));
         answers.push((
             Span::styled(lang.pick(" Esc: cancel", " Esc: キャンセル"), hint),
             Choice::Cancel,
+            false,
         ));
     } else {
         let default = dialog.default_choice();
@@ -630,15 +892,34 @@ fn draw_dialog(
             answers.push((
                 Span::styled(format!("[{}] {}", o.key, o.label(lang)), style),
                 o.choice,
+                o.new_row,
             ));
         }
     }
-    let spans: Vec<Span> = answers
-        .iter()
-        .flat_map(|(s, _)| [s.clone(), Span::raw("  ")])
-        .collect();
+    // Rows of answers no wider than the screen allows: (index, x) each.
+    let max_w = (area.width as usize).saturating_sub(4).max(10);
+    let mut placed: Vec<(usize, usize)> = Vec::new();
+    let (mut x, mut row) = (0usize, 0usize);
+    for (span, _, new_row) in &answers {
+        let w = display_width(&span.content);
+        if x > 0 && (*new_row || x + w > max_w) {
+            x = 0;
+            row += 1;
+        }
+        placed.push((row, x));
+        x += w + 2;
+    }
+    let answer_rows = row + 1;
     lines.push(Line::raw(""));
-    lines.push(Line::from(spans));
+    for r in 0..answer_rows {
+        let spans: Vec<Span> = answers
+            .iter()
+            .zip(&placed)
+            .filter(|(_, (row, _))| *row == r)
+            .flat_map(|((s, _, _), _)| [s.clone(), Span::raw("  ")])
+            .collect();
+        lines.push(Line::from(spans));
+    }
 
     let content_w = lines
         .iter()
@@ -678,19 +959,17 @@ fn draw_dialog(
         body.y += 1;
         body.height = body.height.saturating_sub(1);
     }
-    let answers_y = body.y + lines.len() as u16 - 1;
+    let answers_y = body.y + (lines.len() - answer_rows) as u16;
     frame.render_widget(Paragraph::new(lines), body);
 
     // Clickable areas of the answers, clipped to what is visible.
     let mut buttons = Vec::new();
-    let mut x = body.x;
-    for (span, choice) in &answers {
+    for ((span, choice, _), (row, x)) in answers.iter().zip(&placed) {
         let w = display_width(&span.content) as u16;
-        let r = Rect::new(x, answers_y, w, 1).intersection(body);
+        let r = Rect::new(body.x + *x as u16, answers_y + *row as u16, w, 1).intersection(body);
         if !r.is_empty() {
             buttons.push((r, *choice));
         }
-        x = x.saturating_add(w + 2);
     }
     (rect, buttons)
 }
@@ -1803,6 +2082,72 @@ mod help_tests {
             assert!(s.contains("メモ.txt:1: これは検索の例"), "{s}");
             // The escape is shown, not sent.
             assert!(s.contains("evil ␛[2J here"), "{s}");
+            assert!(!s.contains('\x1b'));
+        }
+    }
+
+    #[test]
+    fn folder_sync_screen_and_compare_menu() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(a.path().join("写真/2026")).unwrap();
+        std::fs::write(a.path().join("写真/2026/a.jpg"), "a").unwrap();
+        std::fs::write(a.path().join("evil\x1b[2J.txt"), "e").unwrap();
+        std::fs::write(b.path().join("right.txt"), "r").unwrap();
+        let mut filer = Filer::new(a.path(), b.path(), false).unwrap();
+        let km = Config::default().keymap;
+        filer.apply(Action::Compare, 10);
+        // The menu puts the sub-folder choices on a row of their own.
+        for (lang, row1, row2) in [
+            (Lang::En, "[c] Content", "[T] Time, sub-folders too"),
+            (Lang::Ja, "[c] 内容", "[T] 日時・サブフォルダも"),
+        ] {
+            filer.set_lang(lang);
+            let mut term = Terminal::new(TestBackend::new(100, 20)).unwrap();
+            let mut hits = HitMap::default();
+            term.draw(|f| hits = draw(f, &mut filer, &km, None))
+                .unwrap();
+            let s = screen(&term);
+            let line = |t: &str| s.lines().position(|l| l.contains(t));
+            assert!(line(row1).is_some() && line(row1) < line(row2), "{s}");
+            // Each answer can be clicked.
+            assert_eq!(hits.buttons.len(), 7);
+            let (r, c) = hits.buttons[4];
+            assert_eq!(c, Choice::Pick('T'));
+            assert_eq!(hits.buttons[0].0.y + 1, r.y);
+        }
+        filer.choose(Choice::Pick('T'));
+        filer.wait_for_folder_sync();
+        for (lang, title, way, hint) in [
+            (
+                Lang::En,
+                " Compare with sub-folders by time ",
+                "Copy left → right: ",
+                "c:copy selected",
+            ),
+            (
+                Lang::Ja,
+                " サブフォルダも比較（日時） ",
+                "コピー 左 → 右: ",
+                "c:選んだファイルをコピー",
+            ),
+        ] {
+            filer.set_lang(lang);
+            let mut term = Terminal::new(TestBackend::new(110, 20)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &km, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            if std::env::var_os("WFILER_PRINT_HELP").is_some() {
+                println!("{s}");
+            }
+            assert!(s.contains(title), "{s}");
+            assert!(s.contains(way), "{s}");
+            assert!(s.contains(hint), "{s}");
+            assert!(s.contains("[x] + 写真/2026/a.jpg"), "{s}");
+            assert!(s.contains("    - right.txt"), "{s}");
+            assert!(s.contains("[x] + evil␛[2J.txt"), "{s}");
             assert!(!s.contains('\x1b'));
         }
     }

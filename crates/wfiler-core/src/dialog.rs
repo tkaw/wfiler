@@ -26,6 +26,8 @@ pub struct DialogOption {
     pub key: char,
     label: Text,
     pub choice: Choice,
+    /// Start a new row of answers with this one.
+    pub new_row: bool,
 }
 
 impl DialogOption {
@@ -39,6 +41,15 @@ const fn opt(key: char, en: &'static str, ja: &'static str, choice: Choice) -> D
         key,
         label: Text::new(en, ja),
         choice,
+        new_row: false,
+    }
+}
+
+/// [`opt`] at the start of a new row.
+const fn row(key: char, en: &'static str, ja: &'static str, choice: Choice) -> DialogOption {
+    DialogOption {
+        new_row: true,
+        ..opt(key, en, ja, choice)
     }
 }
 
@@ -69,6 +80,55 @@ const COMPARE: &[DialogOption] = &[
     opt('t', "Time", "日時", Choice::Pick('t')),
     opt('s', "Size", "サイズ", Choice::Pick('s')),
     opt('c', "Content", "内容", Choice::Pick('c')),
+    row(
+        'T',
+        "Time, sub-folders too",
+        "日時・サブフォルダも",
+        Choice::Pick('T'),
+    ),
+    opt(
+        'S',
+        "Size, sub-folders too",
+        "サイズ・サブフォルダも",
+        Choice::Pick('S'),
+    ),
+    opt(
+        'C',
+        "Content, sub-folders too",
+        "内容・サブフォルダも",
+        Choice::Pick('C'),
+    ),
+];
+
+const COMPARE_WITH_LAST: &[DialogOption] = &[
+    opt('n', "Name", "名前", Choice::Pick('n')),
+    opt('t', "Time", "日時", Choice::Pick('t')),
+    opt('s', "Size", "サイズ", Choice::Pick('s')),
+    opt('c', "Content", "内容", Choice::Pick('c')),
+    row(
+        'T',
+        "Time, sub-folders too",
+        "日時・サブフォルダも",
+        Choice::Pick('T'),
+    ),
+    opt(
+        'S',
+        "Size, sub-folders too",
+        "サイズ・サブフォルダも",
+        Choice::Pick('S'),
+    ),
+    opt(
+        'C',
+        "Content, sub-folders too",
+        "内容・サブフォルダも",
+        Choice::Pick('C'),
+    ),
+    row(
+        'r',
+        "Last sub-folder list",
+        "前回のサブフォルダ比較の一覧",
+        Choice::Pick('r'),
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,8 +141,10 @@ pub enum DialogKind {
     Input(LineInput),
     /// The sort menu: pick a key, reverse, or toggle directories first.
     Sort,
-    /// The folder compare menu: pick what to compare.
-    Compare,
+    /// The folder compare menu: pick what to compare (and whether to
+    /// look into sub-folders). `last`: the list of the last sub-folder
+    /// comparison can be shown again.
+    Compare { last: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,11 +195,11 @@ impl Dialog {
         }
     }
 
-    pub fn compare_menu(title: impl Into<String>, lines: Vec<String>) -> Self {
+    pub fn compare_menu(title: impl Into<String>, lines: Vec<String>, last: bool) -> Self {
         Dialog {
             title: clean(title.into()),
             lines: lines.into_iter().map(clean).collect(),
-            kind: DialogKind::Compare,
+            kind: DialogKind::Compare { last },
             danger: false,
         }
     }
@@ -164,7 +226,8 @@ impl Dialog {
             DialogKind::Confirm => CONFIRM,
             DialogKind::Conflict => CONFLICT,
             DialogKind::Sort => SORT,
-            DialogKind::Compare => COMPARE,
+            DialogKind::Compare { last: false } => COMPARE,
+            DialogKind::Compare { last: true } => COMPARE_WITH_LAST,
             DialogKind::Input(_) => &[],
         }
     }
@@ -179,17 +242,22 @@ impl Dialog {
             // Enter just closes the menu.
             DialogKind::Sort => Choice::Cancel,
             // Enter compares by time, the usual way to sync folders.
-            DialogKind::Compare => Choice::Pick('t'),
+            DialogKind::Compare { .. } => Choice::Pick('t'),
             DialogKind::Input(_) => Choice::Yes,
         }
     }
 
-    /// The choice bound to `key`, if any (case-insensitive).
+    /// The choice bound to `key`, if any: the option with exactly that
+    /// key, else (case-insensitive) the one with its lower case.
     pub fn choice_for_key(&self, key: char) -> Option<Choice> {
-        let key = key.to_ascii_lowercase();
-        self.options()
+        let options = self.options();
+        options
             .iter()
             .find(|o| o.key == key)
+            .or_else(|| {
+                let lower = key.to_ascii_lowercase();
+                options.iter().find(|o| o.key == lower)
+            })
             .map(|o| o.choice)
     }
 
@@ -323,5 +391,17 @@ mod tests {
         assert_eq!(d.choice_for_key('x'), None);
         let c = Dialog::conflict("Exists", vec![]);
         assert_eq!(c.choice_for_key('a'), Some(Choice::YesToAll));
+    }
+
+    #[test]
+    fn compare_menu_tells_cases_apart() {
+        let d = Dialog::compare_menu("Compare", vec![], false);
+        assert_eq!(d.choice_for_key('t'), Some(Choice::Pick('t')));
+        assert_eq!(d.choice_for_key('T'), Some(Choice::Pick('T')));
+        assert_eq!(d.choice_for_key('N'), Some(Choice::Pick('n')));
+        assert_eq!(d.choice_for_key('r'), None);
+        let d = Dialog::compare_menu("Compare", vec![], true);
+        assert_eq!(d.choice_for_key('r'), Some(Choice::Pick('r')));
+        assert!(d.options().iter().filter(|o| o.new_row).count() == 2);
     }
 }
