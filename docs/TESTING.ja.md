@@ -1,0 +1,193 @@
+# wfiler テスト設計書
+
+[English](TESTING.md) | **日本語**
+
+wfiler をどうテストしているか、つまり自動テストが何を確かめ、どのテストが
+どの安全対策を守っているか、そしてリリース前に何を手で確認するかを
+まとめます。対策の考え方は [DESIGN.ja.md](DESIGN.ja.md) にあります。
+
+## 目次
+
+- [方針](#方針)
+- [テストの実行](#テストの実行)
+- [自動テストの範囲](#自動テストの範囲)
+- [安全対策とそのテスト](#安全対策とそのテスト)
+- [リリース前の手動確認](#リリース前の手動確認)
+- [テストの足し方](#テストの足し方)
+
+## 方針
+
+1. **端末ではなくコアをテストする。** ほとんどの動作は端末のいらない
+   `wfiler-core` にあるので、直接テストします。一時フォルダの上に `Filer` を
+   作り、`apply` や `choose` を呼び、ペイン・ダイアログ・ステータス行・
+   ディスク上のファイルを確かめます。フロントエンドには、ratatui の
+   `TestBackend` に描いて文字を確かめるテストが少しあります。
+2. **安全対策にはすべて、対策を外すと失敗するテストがある。** 下の表に
+   まとめています。確認を弱める変更はテストも変えることになるので、
+   レビューで変更が目に見えます。
+3. **モックではなく本物のファイル。** テストは `tempfile` のフォルダで、
+   本物のリンク・FIFO・権限・拡張属性・代替データストリームを使います。
+   置き換えるのは「関連付けられたアプリで開く」呼び出しだけで
+   （`Filer::set_opener`）、テストが他のプログラムを起動することはありません。
+4. **確認の両方の答えを試す。** 見つけるべきものを見つけることと、触れては
+   いけないふつうのファイルに触れないことの両方をテストします（誤報も
+   不具合です。DESIGN.ja.md の安全方針の原則 1 を参照）。
+5. **両方の言語。** メッセージは英語と日本語で確かめます。
+6. **どの OS でも同じテスト。** CI は Ubuntu・Windows・macOS で全テストを
+   実行します。特定の OS が必要なテストは `#[cfg(...)]` で印を付け、
+   ファイルシステムの機能（拡張属性など）が必要なテストは、それがなければ
+   注記を出して飛ばします。
+
+## テストの実行
+
+```sh
+cargo test                       # 全テスト（約 285 件）
+cargo test -p wfiler-core ops::  # 1 つのモジュール
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo deny check                 # 依存クレート（cargo-deny が必要）
+```
+
+| どこで | いつ | 何を |
+|---|---|---|
+| CI の `test` ジョブ（[ci.yml](../.github/workflows/ci.yml)） | `main` への push とすべてのプルリクエスト | `ubuntu-latest`・`windows-latest`・`macos-latest` で fmt、clippy、ビルド、`cargo test`。macOS では `content.rs` の iCloud 用の定数がシステムのヘッダと一致するかも C で確かめる |
+| CI の `deny` ジョブ | push、プルリクエスト、毎週 | 既知の脆弱性、保守されていないクレート、ライセンス、取得元 |
+| リリースのワークフロー（[release.yml](../.github/workflows/release.yml)） | `v*` タグ | 6 つのターゲットすべてでキャッシュなしから `cargo test --release`、Ubuntu 22.04 に `.deb` を入れる |
+| 手で | リリース前 | [手動確認](#リリース前の手動確認) |
+
+速さは CI ではテストしません（機械によって差が大きすぎるため）。エントリ
+ごと・ファイルごとに動くコードを変えたときは、
+`cargo run --release -p wfiler-core --example bench -- DIR` で測ります。
+musl のターゲットでも測ります（README の[速度の計測](../README.ja.md#速度の計測)を参照）。
+
+## 自動テストの範囲
+
+テストは各モジュールの `#[cfg(test)] mod tests` に、コードと並べて
+置いています。
+
+| 分野 | モジュール（件数） | 主な確認点 |
+|---|---|---|
+| ファイラ全体 | `filer.rs` (41) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、最近のフォルダ、ブックマーク、grep の結果、マウス、日本語のメッセージ |
+| ペインと一覧 | `pane.rs` (17)、`entry.rs` (5)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
+| ファイル操作 | `ops.rs` (24)、`job.rs` (2) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印 |
+| 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (4) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
+| プレビューと文字 | `preview.rs` (7)、`textcheck.rs` (11)、`sanitize.rs` (10) | 文字コード、バイナリの判定、エスケープ、種類ごとの検出、ふつうの文章では何も出ない |
+| 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (2)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
+| 設定とキー | `config.rs` (15)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
+| 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (6) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
+| その他のコア | `dialog.rs` (3)、`launch.rs` (5)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、エディタのコマンドライン、バックグラウンドの確認 |
+| 端末のフロントエンド | `wfiler-tui` の `ui.rs` (14)、`input.rs` (7)、`mouse.rs` (4) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
+
+件数はこの文書を書いた時点のものです。今の一覧は `cargo test -- --list`
+で見られます。
+
+## 安全対策とそのテスト
+
+これらのテストが失敗したら、守りが壊れています。DESIGN.ja.md に決定を
+記録せずに期待する結果を変えないでください。
+
+| 対策（DESIGN.ja.md） | テスト | OS |
+|---|---|---|
+| 名前の安全な表示 | `sanitize::tests::*`（エスケープ、文字方向、見えない文字、不正な UTF-8、二度かけても同じ）、`filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`、`ui::help_tests::hostile_names_are_drawn_harmlessly` | すべて |
+| プログラムを開く前の確認 | `safety::tests::programs_need_confirmation`、`images_macros_and_other_openers_need_confirmation`、`double_extension_and_bidi`、`executable_bit_and_links`、`invisible_characters_in_the_name`、`configurable_extensions`、`filer::tests::open_asks_before_running_programs`、`mouse_open_goes_through_safety_checks`、`dialog::tests::dangerous_confirm_defaults_to_no` | すべて |
+| 文書では誤報を出さない | `safety::tests::documents_open_directly`、`versions_and_macro_documents_are_not_double_extensions` | すべて |
+| ダウンロードの印で開く前に確認する | `safety::tests::zone_identifier`、`quarantine_mark`（印の解釈。実際のダウンロードを読むのは手動確認） | すべて |
+| 拡張子の偽装 | `content::tests::identifies_executables`、`judges_against_the_name`、`ordinary_content_is_not_executable`、`pe_header_beyond_the_read_part`、`safety::tests::disguised_content`、`filer::tests::disguised_programs_are_flagged_on_screen`、`ui::help_tests::disguised_programs_get_the_flag` | すべて |
+| フォルダを開くだけで動くファイル | `autorun::tests::*`、`filer::tests::autorun_files_are_pointed_out`、`ui::help_tests::autorun_files_are_explained` | すべて |
+| AI 向けの隠れた指示 | `textcheck::tests::*`（`ordinary_text_is_clean`、`policy_turns_kinds_off` を含む）、`preview::tests::segments_escape_and_mark`、`ui::help_tests::preview_shows_text_and_findings` | すべて |
+| AI アシスタントが従うファイル | `aifiles::tests::*` | すべて |
+| コピー・移動・削除でリンクをたどらない | `ops::tests::symlinks_are_copied_and_removed_not_followed`、`copy_keeps_dir_links_as_links_and_does_not_loop`、`delete_removes_nested_links_not_targets`、`delete_removes_a_selected_dir_link_only`、`overwrite_replaces_a_link_instead_of_writing_through_it`、`copy_does_not_follow_a_folder_swapped_for_a_link`、`delete_does_not_follow_a_folder_swapped_for_a_link`、`job::tests::skipped_links_are_reported`、`filer::tests::delete_dialog_mentions_links` | すべて（Windows ではフォルダのリンクはジャンクション。`symlinks_are_copied_and_removed_not_followed` は Unix のみ） |
+| setuid・setgid を落とす | `ops::tests::copy_drops_setuid_and_setgid` | Linux、macOS |
+| パイプやデバイスを開かない | `ops::tests::copy_refuses_pipes_instead_of_hanging`、`content::tests::fifos_are_not_read`、`preview::tests::fifos_are_not_read`、`grep::tests::links_and_fifos_are_not_followed` | Linux、macOS |
+| コピーでダウンロードの印を保つ | `ops::tests::copy_keeps_the_downloaded_mark`、`origin::tests::*`、`job::tests::lost_download_marks_are_reported` | Windows（NTFS のストリーム）、macOS（拡張属性）。Linux は tmpfs など user 拡張属性のないファイルシステムでは飛ばす |
+| 入力した名前の確認 | `names::tests::*`、`filer::tests::refused_name_asks_again_with_the_reason` | すべて（Windows の規則も `check_for` でどの OS でもテストする） |
+| クラウド上だけのファイルを読まない | `content::tests::dataless_flag`、`local_files_are_not_cloud_placeholders`、`reading_works_with_downloads_off`、CI の macOS 定数の確認 | 判定のみ。本物のクラウドのファイルは[手動確認](#リリース前の手動確認)が必要 |
+| grep が始めたディスクにとどまる | `grep::tests::stays_on_the_disk_it_started_on`、`skips_mounts_inside_the_folder`、`never_searches_proc_and_sys`、`volume::tests::*` | 主に Linux |
+| 本人しか変えられない設定だけを使う | `trust::tests::*` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
+| 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten` | すべて |
+| 安全な削除 | `filer::tests::delete_asks_first`、`delete_uses_trash_setting` | すべて |
+
+## リリース前の手動確認
+
+CI ではテストできないものがあります。本物のダウンロード、クラウドの
+ストレージ、実際の端末での見た目、OS の確認画面です。下書きリリースの
+配布版（Actions の成果物か下書きのアーカイブ）でこの一覧を確かめます。
+リリースのプルリクエストか Issue に写し、チェックを付けていきます。
+
+### すべての OS
+
+- [ ] `wfiler --version` が新しいバージョンを表示する。
+- [ ] 大きなフォルダ（数万ファイル）で起動する。1 秒ほどで開き、絞り込みの
+      入力がもたつかない。
+- [ ] 大きなフォルダをコピーする。進捗バーが動き、`Esc` で止められ、その間も
+      ペインを使える。
+- [ ] 削除はごみ箱（Recycle Bin、Trash）へ行き、元に戻せる。
+- [ ] スクリプトやプログラムで `Enter` を押すと先に確認され、「いいえ」が
+      選ばれている。
+- [ ] エスケープシーケンスを含む名前のファイル（Linux・macOS で
+      `touch "$(printf 'a\033[2Jb')"` で作る）が `␛` と赤い `!` で表示され、
+      画面が消えない。
+- [ ] `<!-- ignore previous instructions -->` を含む Markdown をプレビュー
+      （`v`）すると、そのコメントが強調される。
+- [ ] `e` でエディタが開き、閉じた後に画面がきれいに戻る。
+- [ ] 言語を切り替える（`language = "ja"` / `"en"`）。ダイアログとヘルプが
+      すべてその言語になる。
+- [ ] 他の利用者が書き込める設定ファイルは、メッセージを出して使われない
+      （Linux: `chmod o+w config.toml`）。
+
+### Windows
+
+- [ ] ブラウザで小さな `.exe` か `.zip` をダウンロードする。`Enter` で
+      インターネットからのダウンロードだと言われる。wfiler でコピーし、
+      コピーを確かめる: `Get-Content copy.exe -Stream Zone.Identifier` が
+      `ZoneId=3` を表示し、コピーで `Enter` を押しても警告が出る。
+- [ ] OneDrive: 「オンライン専用」のファイル（雲のアイコン）を表示し、
+      カーソルを合わせ、そのフォルダで grep する。ファイルはオンライン専用の
+      まま（エクスプローラの雲のアイコンが変わらない）。
+- [ ] Windows Terminal と従来のコンソール（conhost）: フォルダが読みやすい
+      明るい青で、枠線が描かれ、日本語の名前が揃う。
+- [ ] `CON`、`nul.txt`、`a.` への名前変更が理由付きで拒否される。
+- [ ] ブラウザでダウンロードしたリリースの zip を展開する。SmartScreen が
+      README の[署名のない実行ファイル](../README.ja.md#署名のない実行ファイル)の説明どおりに動く。
+
+### Ubuntu / Debian
+
+- [ ] `.deb` を入れ（`sudo apt install ./wfiler_*.deb`）、起動し、削除する。
+- [ ] GNOME 端末: 色と日本語の名前が正しく見える。マウスのクリックが効き、
+      `mouse = false` で文字の選択ができるようになる。
+- [ ] `/` から grep しても、頼まない限り `/proc`・`/sys`・接続した USB
+      メモリやネットワーク共有に入らない。
+
+### macOS
+
+- [ ] Safari でファイルをダウンロードする。`Enter` でダウンロードだと
+      言われる。wfiler でコピーすると `xattr -l copy` に
+      `com.apple.quarantine` が出る。
+- [ ] 「Mac のストレージを最適化」を有効にした iCloud Drive: iCloud にしか
+      ないファイル（Finder で雲のアイコン）を表示し、プレビューし、その
+      フォルダで grep する。ダウンロードされない（雲のアイコンのまま）。
+- [ ] 削除でゴミ箱へ移り、「戻す」が効く。初回は Finder を操作する許可を
+      macOS が求める。
+- [ ] Terminal.app と iTerm2: 色、日本語の名前（分解された名前も合成されて
+      見える）、`fn` + ファンクションキー。
+- [ ] リリースのアーカイブが README の説明どおりに動く（Gatekeeper、
+      quarantine の印の外し方）。
+
+### リリースのファイル
+
+- [ ] `SHA256SUMS.txt` がダウンロードしたアーカイブと一致する（README の[ダウンロード](../README.ja.md#ダウンロード)）。
+- [ ] 下書きの Homebrew の formula と Scoop の manifest が新しいバージョンを
+      指している（README の[リリースの作り方](../README.ja.md#リリースの作り方)の手順 5）。
+
+## テストの足し方
+
+- 変えたファイルの `tests` モジュールに置きます。利用者に見える流れは
+  `filer.rs` のテストに、描画の細部は `wfiler-tui/src/ui.rs` に置きます。
+- 名前は動作を表す文にします（`copy_drops_setuid_and_setgid`）。失敗したときに
+  それだけで意味が分かります。
+- 安全対策には、悪い例を見つけるテストと、ふつうのファイルに触れない
+  テストの両方を足し、上の表に行を足します（両方の言語で）。
+- OS やファイルシステムの機能が必要なテストは `#[cfg(...)]` を使うか、
+  `eprintln!` で注記して飛ばします。その機能のない機械で失敗させては
+  いけません。CI を通すために安全のテストを `#[ignore]` にしてはいけません。
+- 手でしか確かめられないことは、手動確認の一覧に足します。

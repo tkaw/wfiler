@@ -29,6 +29,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
   [creating it](#creating-the-config-file), [common settings](#common-settings),
   [who may change it](#who-may-change-the-config-file)
 - [Project layout](#project-layout), [Security](#security), [License](#license)
+- For contributors: [design](docs/DESIGN.md) (structure, safety policy, decisions)
+  and [test design](docs/TESTING.md) (what the tests guard, manual checks before a release)
 
 ## Speed and size
 
@@ -1360,6 +1362,11 @@ the same way: `Filer::grep`, `Filer::grep_mut` and `Filer::grep_command`;
 poll `Filer::is_grepping` to redraw while it runs. The preview's state is
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
 escaped pieces that say which finding they belong to.
+
+Why the code is split this way, the safety policy behind each check and
+the main decisions are in [docs/DESIGN.md](docs/DESIGN.md). Which test
+guards which safety measure, and what to check by hand before a release,
+is in [docs/TESTING.md](docs/TESTING.md). Update them with the code.
 
 ### Measuring speed
 

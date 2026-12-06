@@ -1,0 +1,198 @@
+# wfiler test design
+
+**English** | [日本語](TESTING.ja.md)
+
+How wfiler is tested: what the automated tests cover, which test guards
+which safety measure, and what has to be checked by hand before a release.
+The design behind the measures is in [DESIGN.md](DESIGN.md).
+
+## Contents
+
+- [Policy](#policy)
+- [Running the tests](#running-the-tests)
+- [What the automated tests cover](#what-the-automated-tests-cover)
+- [Safety measures and their tests](#safety-measures-and-their-tests)
+- [Manual checks before a release](#manual-checks-before-a-release)
+- [Adding a test](#adding-a-test)
+
+## Policy
+
+1. **Test the core, not the terminal.** Nearly all behaviour lives in
+   `wfiler-core`, which needs no terminal, so it is tested directly: build a
+   `Filer` on a temporary folder, call `apply` / `choose`, and check the
+   panes, dialogs, status line and files on disk. The front end has a few
+   tests that draw into ratatui's `TestBackend` and check the text.
+2. **Every safety measure has a test that fails if the measure is removed.**
+   The table below lists them. A change that weakens a check must change
+   its test too, which makes the change visible in review.
+3. **Real files, no mocks.** Tests work in `tempfile` folders with real
+   links, FIFOs, permissions, extended attributes and alternate data
+   streams. Only the "open with the default app" call is replaced
+   (`Filer::set_opener`), so tests never start other programs.
+4. **Both answers of every check.** A check is tested on what it must find
+   *and* on ordinary files it must leave alone (false alarms are a bug too:
+   see the first safety principle in DESIGN.md).
+5. **Both languages.** Messages are checked in English and Japanese.
+6. **Same tests on every OS.** CI runs the whole suite on Ubuntu, Windows
+   and macOS. Tests that need one system are marked with `#[cfg(...)]`;
+   tests that need a file system feature (extended attributes, say) skip
+   with a note when it is missing.
+
+## Running the tests
+
+```sh
+cargo test                       # all tests (about 285)
+cargo test -p wfiler-core ops::  # one module
+cargo fmt --all --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo deny check                 # dependencies (needs cargo-deny)
+```
+
+| Where | When | What |
+|---|---|---|
+| CI `test` job ([ci.yml](../.github/workflows/ci.yml)) | every push to `main` and every pull request | fmt, clippy, build and `cargo test` on `ubuntu-latest`, `windows-latest`, `macos-latest`; on macOS also a C check that the iCloud constants in `content.rs` match the system headers |
+| CI `deny` job | every push, pull request and weekly | known vulnerabilities, unmaintained crates, licenses, sources |
+| Release workflow ([release.yml](../.github/workflows/release.yml)) | a `v*` tag | `cargo test --release` for all six targets from a clean state, installing the `.deb` on Ubuntu 22.04 |
+| By hand | before a release | [Manual checks](#manual-checks-before-a-release) |
+
+Speed is not tested in CI (machines vary too much). Measure it with
+`cargo run --release -p wfiler-core --example bench -- DIR` when changing
+code that runs per entry or per file, also with the musl target (see
+[Measuring speed](../README.md#measuring-speed) in the README).
+
+## What the automated tests cover
+
+Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
+
+| Area | Modules (tests) | Main points |
+|---|---|---|
+| Whole filer | `filer.rs` (41) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, recent folders, bookmarks, grep results, mouse, messages in Japanese |
+| Panes and listings | `pane.rs` (17), `entry.rs` (5), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
+| File operations | `ops.rs` (24), `job.rs` (2) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks |
+| Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (4) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
+| Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
+| Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (2), `trust.rs` (5), `volume.rs` (3) | see the next table |
+| Settings and keys | `config.rs` (15), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
+| Saved lists | `recent.rs` (6), `bookmark.rs` (6) | private files, size caps, junk skipped, hand edits never overwritten |
+| Other core | `dialog.rs` (3), `launch.rs` (5), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; editor command lines; background scanning |
+| Terminal front end | `ui.rs` (14), `input.rs` (7), `mouse.rs` (4) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
+
+The numbers are the test counts when this document was written; `cargo
+test -- --list` gives the current list.
+
+## Safety measures and their tests
+
+If one of these tests fails, a protection is broken. Do not change the
+expected result without a decision recorded in DESIGN.md.
+
+| Measure (DESIGN.md) | Tests | OS |
+|---|---|---|
+| Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `ui::help_tests::hostile_names_are_drawn_harmlessly` | all |
+| Ask before opening programs | `safety::tests::programs_need_confirmation`, `images_macros_and_other_openers_need_confirmation`, `double_extension_and_bidi`, `executable_bit_and_links`, `invisible_characters_in_the_name`, `configurable_extensions`; `filer::tests::open_asks_before_running_programs`, `mouse_open_goes_through_safety_checks`; `dialog::tests::dangerous_confirm_defaults_to_no` | all |
+| No false alarm on documents | `safety::tests::documents_open_directly`, `versions_and_macro_documents_are_not_double_extensions` | all |
+| Download marks trigger the open check | `safety::tests::zone_identifier`, `quarantine_mark` (parsing the marks; reading a real download is a manual check) | all |
+| Disguised programs | `content::tests::identifies_executables`, `judges_against_the_name`, `ordinary_content_is_not_executable`, `pe_header_beyond_the_read_part`; `safety::tests::disguised_content`; `filer::tests::disguised_programs_are_flagged_on_screen`; `ui::help_tests::disguised_programs_get_the_flag` | all |
+| Files that run when a folder is opened | `autorun::tests::*`; `filer::tests::autorun_files_are_pointed_out`; `ui::help_tests::autorun_files_are_explained` | all |
+| Hidden instructions for AI | `textcheck::tests::*` (incl. `ordinary_text_is_clean`, `policy_turns_kinds_off`); `preview::tests::segments_escape_and_mark`; `ui::help_tests::preview_shows_text_and_findings` | all |
+| Files AI assistants obey | `aifiles::tests::*` | all |
+| Links not followed in copy / move / delete | `ops::tests::symlinks_are_copied_and_removed_not_followed`, `copy_keeps_dir_links_as_links_and_does_not_loop`, `delete_removes_nested_links_not_targets`, `delete_removes_a_selected_dir_link_only`, `overwrite_replaces_a_link_instead_of_writing_through_it`, `copy_does_not_follow_a_folder_swapped_for_a_link`, `delete_does_not_follow_a_folder_swapped_for_a_link`; `job::tests::skipped_links_are_reported`; `filer::tests::delete_dialog_mentions_links` | all (directory links are junctions on Windows; `symlinks_are_copied_and_removed_not_followed` is Unix only) |
+| setuid / setgid dropped | `ops::tests::copy_drops_setuid_and_setgid` | Linux, macOS |
+| Pipes and devices never opened | `ops::tests::copy_refuses_pipes_instead_of_hanging`; `content::tests::fifos_are_not_read`; `preview::tests::fifos_are_not_read`; `grep::tests::links_and_fifos_are_not_followed` | Linux, macOS |
+| Download marks kept in copies | `ops::tests::copy_keeps_the_downloaded_mark`; `origin::tests::*`; `job::tests::lost_download_marks_are_reported` | Windows (NTFS stream), macOS (xattr); Linux skips on file systems without user xattrs, such as tmpfs |
+| Typed names checked | `names::tests::*`; `filer::tests::refused_name_asks_again_with_the_reason` | all (the Windows rules are tested on every OS through `check_for`) |
+| Cloud-only files not read | `content::tests::dataless_flag`, `local_files_are_not_cloud_placeholders`, `reading_works_with_downloads_off`; CI's macOS constant check | logic only; a real cloud file needs the [manual check](#manual-checks-before-a-release) |
+| Grep stays on its disk | `grep::tests::stays_on_the_disk_it_started_on`, `skips_mounts_inside_the_folder`, `never_searches_proc_and_sys`; `volume::tests::*` | mostly Linux |
+| Config trusted only if private | `trust::tests::*` | Unix fully; on Windows only `own_new_file_is_trusted` |
+| Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten` | all |
+| Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
+
+## Manual checks before a release
+
+Some things cannot be tested in CI: real downloads, cloud storage, the
+look in real terminals, and OS prompts. Go through this list with the
+release build of the draft release (Actions artifacts or the draft's
+archives). Copy it into the release pull request or an issue and tick it
+off.
+
+### All systems
+
+- [ ] `wfiler --version` shows the new version.
+- [ ] Start in a large folder (tens of thousands of files): opens in about
+      a second, typing a filter stays smooth.
+- [ ] Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
+      the panes stay usable meanwhile.
+- [ ] Delete goes to the trash (Recycle Bin, Trash), and the item can be
+      put back.
+- [ ] `Enter` on a script or program asks first, with "No" selected.
+- [ ] A file named with an escape sequence (create it with
+      `touch "$(printf 'a\033[2Jb')"` on Linux / macOS) shows `␛` and a
+      red `!`, and the screen is not cleared.
+- [ ] Preview (`v`) of a Markdown file with `<!-- ignore previous
+      instructions -->` highlights the comment.
+- [ ] `e` opens the editor and the screen comes back cleanly afterwards.
+- [ ] Switch the language (`language = "ja"` / `"en"`): dialogs and help
+      are fully in that language.
+- [ ] A config file writable by another user is ignored with a message
+      (Linux: `chmod o+w config.toml`).
+
+### Windows
+
+- [ ] Download a small `.exe` or `.zip` with a browser. `Enter` on it
+      mentions the internet download. Copy it with wfiler, then check the
+      copy: `Get-Content copy.exe -Stream Zone.Identifier` shows
+      `ZoneId=3`, and `Enter` on the copy also warns.
+- [ ] OneDrive: with an "online-only" file (cloud icon) in view, move the
+      cursor over it and run a grep in its folder. The file stays
+      online-only (the cloud icon in Explorer does not change).
+- [ ] Windows Terminal and the classic console (conhost): folders are
+      readable bright blue, the frame lines are drawn, Japanese names line
+      up.
+- [ ] Rename to `CON`, `nul.txt` or `a.` is refused with the reason.
+- [ ] Unzip the release zip from a browser download: SmartScreen behaves
+      as described in the README
+      ([Unsigned binaries](../README.md#unsigned-binaries)).
+
+### Ubuntu / Debian
+
+- [ ] Install the `.deb` (`sudo apt install ./wfiler_*.deb`), run it,
+      remove it.
+- [ ] GNOME Terminal: colors and Japanese names look right; mouse
+      clicks work, and `mouse = false` gives text selection back.
+- [ ] Grep from `/` does not enter `/proc`, `/sys`, or a mounted USB
+      stick / network share unless asked.
+
+### macOS
+
+- [ ] Download a file with Safari. `Enter` mentions the download. Copy it
+      with wfiler: `xattr -l copy` shows `com.apple.quarantine`.
+- [ ] iCloud Drive with "Optimize Mac Storage": with a file that is only in
+      iCloud (cloud icon in Finder) in view, preview it and grep its
+      folder. It is not downloaded (the cloud icon stays).
+- [ ] Delete moves to the Trash and "Put Back" works; the first time,
+      macOS asks for permission to control Finder.
+- [ ] Terminal.app and iTerm2: colors, Japanese names (decomposed names
+      look composed), `fn` + function keys.
+- [ ] The release archive behaves as described in the README (Gatekeeper,
+      removing the quarantine mark).
+
+### Release files
+
+- [ ] `SHA256SUMS.txt` matches the downloaded archives ([Download](../README.md#download) in the README).
+- [ ] The Homebrew formula and Scoop manifest in the draft name the new
+      version (step 5 of
+      [Making a release](../README.md#making-a-release)).
+
+## Adding a test
+
+- Put it in the `tests` module of the file you changed. A user-visible
+  flow goes in `filer.rs` tests; a drawing detail in `wfiler-tui/src/ui.rs`.
+- Name it as a sentence about the behaviour
+  (`copy_drops_setuid_and_setgid`), so a failure explains itself.
+- For a safety measure, add a test that finds the bad case *and* one that
+  leaves ordinary files alone, and add the row to the table above (both
+  languages).
+- If a test needs an OS or file system feature, use `#[cfg(...)]` or skip
+  with an `eprintln!` note; never let it fail on machines without the
+  feature, and never `#[ignore]` a safety test to get CI green.
+- If something can only be checked by hand, add it to the manual
+  checklist.
