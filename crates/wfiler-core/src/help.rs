@@ -58,6 +58,10 @@ const GROUPS: &[(Text, &[Action])] = &[
         ],
     ),
     (
+        Text::new("Compare folders", "フォルダ比較"),
+        &[Action::Compare],
+    ),
+    (
         Text::new("Bookmarks", "ブックマーク"),
         &[
             Action::Bookmarks,
@@ -432,6 +436,30 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 &["␛", "<U+202E>", "<xFF>"],
                 "How such characters are shown (the real name is unchanged)",
                 "そうした文字の表示（実際の名前は変えません）",
+            ),
+            fixed(
+                l,
+                &["+"],
+                "After comparing folders: only on this side",
+                "フォルダ比較の後: こちら側にだけある",
+            ),
+            fixed(
+                l,
+                &[">", "<"],
+                "After comparing folders: newer / older than on the other side",
+                "フォルダ比較の後: 反対側より新しい / 古い",
+            ),
+            fixed(
+                l,
+                &["~"],
+                "After comparing folders: different size or contents, or a file against a folder",
+                "フォルダ比較の後: サイズや内容が違う、またはファイルとフォルダ",
+            ),
+            fixed(
+                l,
+                &["?"],
+                "After comparing folders: contents not checked (only in the cloud, unreadable, or stopped)",
+                "フォルダ比較の後: 内容を確認できなかった（クラウド上だけ・読めない・中止）",
             ),
         ],
     });

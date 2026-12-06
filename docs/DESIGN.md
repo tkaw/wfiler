@@ -125,6 +125,7 @@ or a big copy never freezes the screen. The UI thread only polls.
 | Scanner | [`scan.rs`](../crates/wfiler-core/src/scan.rs) | reads the first bytes of files on screen for the disguise and auto-run checks |
 | Preview | [`preview.rs`](../crates/wfiler-core/src/preview.rs) | reads the start of the file under the cursor and runs the hidden-text check |
 | Grep | [`grep.rs`](../crates/wfiler-core/src/grep.rs) | searches file contents and streams matching lines back |
+| Compare | [`compare.rs`](../crates/wfiler-core/src/compare.rs) | reads same-size files on both sides to compare their contents, streams the differences back, can be stopped |
 
 Only one job (copy, move or delete) runs at a time; the panes stay usable
 while it runs. `ops.rs` does not ask questions: `job.rs` decides with the
@@ -140,6 +141,19 @@ decomposed, hiragana = katakana. An ASCII fast path is tested to agree with
 the full matcher. Grep decodes text like the preview (UTF-8, UTF-16,
 Shift_JIS, EUC-JP, ISO-2022-JP), reuses one buffer, skips binary and large
 files, and stays on the disk it started on.
+
+### Folder comparison ([`compare.rs`](../crates/wfiler-core/src/compare.rs))
+
+`C` matches the two panes' shown entries by name (case-insensitive on
+Windows and macOS, NFC on macOS) and records per side how each differs:
+only here, newer / older (2-second slack for FAT), different size or
+contents, file against folder, not checked. What is worth copying to the
+other side is marked, so compare then copy syncs one level. Sub-folders
+are not entered. Names, times and sizes come from the listing already in
+memory, so this is instant even for large folders; only the contents mode
+reads files, in the background, through the directory handles of
+`fsat.rs` (no link followed) and never reading cloud-only files. The result
+belongs to the two listings: when either is read again it is dropped.
 
 ### Preview ([`preview.rs`](../crates/wfiler-core/src/preview.rs), [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs))
 
@@ -201,7 +215,7 @@ name are passed as separate arguments; no shell ever sees a file name.
 | A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes and devices are skipped | `ops.rs` |
 | A copy "launders" a download (wfiler copies the bytes itself) | Mark of the Web, macOS quarantine and XDG origin attributes are copied; a lost mark is reported | [`origin.rs`](../crates/wfiler-core/src/origin.rs), `job.rs` |
 | A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
-| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks or grep; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs` |
+| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep or folder comparison; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check) | [`trust.rs`](../crates/wfiler-core/src/trust.rs) |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
@@ -246,6 +260,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #34 | Never read cloud-only files when only looking | Looking must not download |
 | PR #37 | Folders in bright blue by default, colors configurable | Plain blue is unreadable on the default Windows console |
 | PR #39 | `.deb` packages for Ubuntu and Debian | The usual way to install on the main Linux target |
+| PR #43 | Folder comparison marks what to copy, one level only, `C` in both presets | Compare then copy is the common sync; a recursive compare would be slow and harder to read, so it is left for later |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.

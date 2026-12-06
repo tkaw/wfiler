@@ -79,6 +79,7 @@ mouse = true
 # sync_other_pane = ["o"]       # other pane shows this directory
 # sync_from_other_pane = ["O"]  # go to the other pane's directory
 # swap_panes = ["w"]            # swap left and right panes
+# compare = ["C"]               # compare the two folders, mark differences
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]

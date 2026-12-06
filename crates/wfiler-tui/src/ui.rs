@@ -13,9 +13,9 @@ use wfiler_core::preview::{Body, PreviewPanel, Segment, TextBody};
 use wfiler_core::sanitize::{self, sanitize};
 use wfiler_core::textcheck;
 use wfiler_core::{
-    tr, Action, Choice, Clock, Colors, Column, Dialog, Entry, EntryKind, Filer, Grep, GrepCommand,
-    HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress, Prompt,
-    PromptKind, Side, Text,
+    tr, Action, Choice, Clock, Colors, Column, Dialog, Diff, Entry, EntryKind, Filer, Grep,
+    GrepCommand, HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress,
+    Prompt, PromptKind, Side, Text,
 };
 
 /// Where things were drawn, so mouse clicks can be matched to them.
@@ -749,6 +749,12 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
         format!(" {} ", pane.sort().short_label()),
         border,
     ));
+    if let Some(label) = compare_label(filer, side) {
+        block = block.title_bottom(Line::styled(
+            label,
+            Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ));
+    }
     let hidden_ai = filer.hidden_ai_files(side);
     if !hidden_ai.is_empty() {
         let names: Vec<String> = hidden_ai.iter().map(|n| sanitize(n).into_owned()).collect();
@@ -810,7 +816,7 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
             format_row(
                 e,
                 pane.is_marked(e),
-                flag_of(filer, e),
+                flag_of(filer, side, e),
                 &cols,
                 &clock,
                 width,
@@ -823,11 +829,13 @@ fn draw_pane(frame: &mut Frame, filer: &Filer, side: Side, focused: bool, area: 
 }
 
 /// A mark before a name: red `!` for a warning, magenta `@` for a file
-/// that AI assistants obey.
+/// that AI assistants obey, and after comparing the folders how the entry
+/// differs from the other side (`+ > < ~ ?`). Warnings win.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Flag {
     Warning,
     Ai,
+    Diff(Diff),
 }
 
 impl Flag {
@@ -835,6 +843,7 @@ impl Flag {
         match self {
             Flag::Warning => SUSPICIOUS_FLAG,
             Flag::Ai => AI_FLAG,
+            Flag::Diff(d) => d.symbol(),
         }
     }
 
@@ -842,11 +851,14 @@ impl Flag {
         match self {
             Flag::Warning => Color::Red,
             Flag::Ai => Color::Magenta,
+            Flag::Diff(Diff::OnlyHere) => Color::Green,
+            Flag::Diff(Diff::Newer | Diff::Differs) => Color::Cyan,
+            Flag::Diff(Diff::Older | Diff::KindDiffers | Diff::Unchecked) => Color::DarkGray,
         }
     }
 }
 
-fn flag_of(filer: &Filer, e: &Entry) -> Option<Flag> {
+fn flag_of(filer: &Filer, side: Side, e: &Entry) -> Option<Flag> {
     if e.name_is_suspicious()
         || filer.content_warning(e).is_some()
         || filer.autorun_warning(e).is_some()
@@ -855,8 +867,44 @@ fn flag_of(filer: &Filer, e: &Entry) -> Option<Flag> {
     } else if filer.ai_file(e).is_some() {
         Some(Flag::Ai)
     } else {
-        None
+        filer.diff(side, e).map(Flag::Diff)
     }
+}
+
+/// The counts of the last folder comparison, for the bottom of a pane:
+/// ` Compared by time: +2 >1 ~1 `.
+fn compare_label(filer: &Filer, side: Side) -> Option<String> {
+    let c = filer.comparison()?;
+    let lang = filer.lang();
+    let how = c.mode().describe(lang);
+    let s = c.stats();
+    let i = match side {
+        Side::Left => 0,
+        Side::Right => 1,
+    };
+    let mut parts = Vec::new();
+    for (n, symbol) in [
+        (s.only[i], Diff::OnlyHere.symbol()),
+        (s.newer[i], Diff::Newer.symbol()),
+        (s.differ, Diff::Differs.symbol()),
+        (s.unchecked, Diff::Unchecked.symbol()),
+    ] {
+        if n > 0 {
+            parts.push(format!("{symbol}{n}"));
+        }
+    }
+    let counts = if let Some(p) = c.percent() {
+        format!("{p}%")
+    } else if parts.is_empty() {
+        lang.pick("same", "違いなし").to_string()
+    } else {
+        parts.join(" ")
+    };
+    Some(tr!(
+        lang,
+        " Compared by {how}: {counts} ",
+        " {how}で比較: {counts} "
+    ))
 }
 
 /// The preview of the entry under the active pane's cursor, in the other
@@ -1388,7 +1436,7 @@ fn warning_line(filer: &Filer, keymap: &Keymap) -> Option<Line<'static>> {
         .unwrap_or_default();
     if let Some(e) = pane.current() {
         if let Some(reason) = filer.entry_warning(e) {
-            let f = if flag_of(filer, e) == Some(Flag::Ai) {
+            let f = if flag_of(filer, filer.active(), e) == Some(Flag::Ai) {
                 ai_flag
             } else {
                 flag
@@ -1618,6 +1666,41 @@ mod help_tests {
         assert!(s.contains(" Time ↓ "), "{s}");
         assert!(s.contains(" Name ↑ "), "the other pane keeps its order");
         assert!(s.contains("Sort: Time, newest first"));
+    }
+
+    #[test]
+    fn compare_screen() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        std::fs::write(a.path().join("only-left.txt"), "l").unwrap();
+        std::fs::write(a.path().join("both.txt"), "1").unwrap();
+        std::fs::write(b.path().join("both.txt"), "22").unwrap();
+        let mut filer = Filer::new(a.path(), b.path(), false).unwrap();
+        let cfg = Config::default();
+        for (lang, menu, label) in [
+            (Lang::En, "[c] Content", " Compared by size: +1 ~1 "),
+            (Lang::Ja, "[c] 内容", " サイズで比較: +1 ~1 "),
+        ] {
+            filer.set_lang(lang);
+            filer.apply(Action::Compare, 10);
+            let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            assert!(s.contains(menu), "{s}");
+            filer.choose(wfiler_core::Choice::Pick('s'));
+            let mut term = Terminal::new(TestBackend::new(100, 14)).unwrap();
+            term.draw(|f| {
+                draw(f, &mut filer, &cfg.keymap, None);
+            })
+            .unwrap();
+            let s = screen(&term);
+            assert!(s.contains(label), "{s}");
+            assert!(s.contains("*+only-left.txt"), "{s}");
+            assert!(s.contains("*~both.txt"), "{s}");
+        }
     }
 
     #[test]

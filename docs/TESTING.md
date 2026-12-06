@@ -66,16 +66,17 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 
 | Area | Modules (tests) | Main points |
 |---|---|---|
-| Whole filer | `filer.rs` (41) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, recent folders, bookmarks, grep results, mouse, messages in Japanese |
+| Whole filer | `filer.rs` (45) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, recent folders, bookmarks, grep results, mouse, messages in Japanese |
 | Panes and listings | `pane.rs` (17), `entry.rs` (5), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
 | File operations | `ops.rs` (24), `job.rs` (2) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks |
 | Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (4) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
+| Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
 | Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (2), `trust.rs` (5), `volume.rs` (3) | see the next table |
 | Settings and keys | `config.rs` (15), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
 | Saved lists | `recent.rs` (6), `bookmark.rs` (6) | private files, size caps, junk skipped, hand edits never overwritten |
 | Other core | `dialog.rs` (3), `launch.rs` (5), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; editor command lines; background scanning |
-| Terminal front end | `ui.rs` (14), `input.rs` (7), `mouse.rs` (4) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
+| Terminal front end | `ui.rs` (15), `input.rs` (7), `mouse.rs` (4) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
 
 The numbers are the test counts when this document was written; `cargo
 test -- --list` gives the current list.
@@ -95,7 +96,7 @@ expected result without a decision recorded in DESIGN.md.
 | Files that run when a folder is opened | `autorun::tests::*`; `filer::tests::autorun_files_are_pointed_out`; `ui::help_tests::autorun_files_are_explained` | all |
 | Hidden instructions for AI | `textcheck::tests::*` (incl. `ordinary_text_is_clean`, `policy_turns_kinds_off`); `preview::tests::segments_escape_and_mark`; `ui::help_tests::preview_shows_text_and_findings` | all |
 | Files AI assistants obey | `aifiles::tests::*` | all |
-| Links not followed in copy / move / delete | `ops::tests::symlinks_are_copied_and_removed_not_followed`, `copy_keeps_dir_links_as_links_and_does_not_loop`, `delete_removes_nested_links_not_targets`, `delete_removes_a_selected_dir_link_only`, `overwrite_replaces_a_link_instead_of_writing_through_it`, `copy_does_not_follow_a_folder_swapped_for_a_link`, `delete_does_not_follow_a_folder_swapped_for_a_link`; `job::tests::skipped_links_are_reported`; `filer::tests::delete_dialog_mentions_links` | all (directory links are junctions on Windows; `symlinks_are_copied_and_removed_not_followed` is Unix only) |
+| Links not followed in copy / move / delete | `ops::tests::symlinks_are_copied_and_removed_not_followed`, `copy_keeps_dir_links_as_links_and_does_not_loop`, `delete_removes_nested_links_not_targets`, `delete_removes_a_selected_dir_link_only`, `overwrite_replaces_a_link_instead_of_writing_through_it`, `copy_does_not_follow_a_folder_swapped_for_a_link`, `delete_does_not_follow_a_folder_swapped_for_a_link`; `job::tests::skipped_links_are_reported`; `filer::tests::delete_dialog_mentions_links`; `compare::tests::content_does_not_follow_a_swapped_in_link` | all (directory links are junctions on Windows; `symlinks_are_copied_and_removed_not_followed` is Unix only) |
 | setuid / setgid dropped | `ops::tests::copy_drops_setuid_and_setgid` | Linux, macOS |
 | Pipes and devices never opened | `ops::tests::copy_refuses_pipes_instead_of_hanging`; `content::tests::fifos_are_not_read`; `preview::tests::fifos_are_not_read`; `grep::tests::links_and_fifos_are_not_followed` | Linux, macOS |
 | Download marks kept in copies | `ops::tests::copy_keeps_the_downloaded_mark`; `origin::tests::*`; `job::tests::lost_download_marks_are_reported` | Windows (NTFS stream), macOS (xattr); Linux skips on file systems without user xattrs, such as tmpfs |
@@ -121,6 +122,9 @@ off.
       a second, typing a filter stays smooth.
 - [ ] Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
       the panes stay usable meanwhile.
+- [ ] Compare two copies of a folder after changing a few files (`C`, then
+      `t` and `c`): the changed files get `>` / `~` and are marked, `c`
+      (copy) then `C` again shows no differences.
 - [ ] Delete goes to the trash (Recycle Bin, Trash), and the item can be
       put back.
 - [ ] `Enter` on a script or program asks first, with "No" selected.
@@ -142,7 +146,8 @@ off.
       copy: `Get-Content copy.exe -Stream Zone.Identifier` shows
       `ZoneId=3`, and `Enter` on the copy also warns.
 - [ ] OneDrive: with an "online-only" file (cloud icon) in view, move the
-      cursor over it and run a grep in its folder. The file stays
+      cursor over it, run a grep in its folder, and compare the folder by
+      contents (`C`, `c`) with a local copy: the file gets `?`. It stays
       online-only (the cloud icon in Explorer does not change).
 - [ ] Windows Terminal and the classic console (conhost): folders are
       readable bright blue, the frame lines are drawn, Japanese names line
@@ -166,8 +171,9 @@ off.
 - [ ] Download a file with Safari. `Enter` mentions the download. Copy it
       with wfiler: `xattr -l copy` shows `com.apple.quarantine`.
 - [ ] iCloud Drive with "Optimize Mac Storage": with a file that is only in
-      iCloud (cloud icon in Finder) in view, preview it and grep its
-      folder. It is not downloaded (the cloud icon stays).
+      iCloud (cloud icon in Finder) in view, preview it, grep its folder
+      and compare the folder by contents (`C`, `c`) with a local copy (the
+      file gets `?`). It is not downloaded (the cloud icon stays).
 - [ ] Delete moves to the Trash and "Put Back" works; the first time,
       macOS asks for permission to control Finder.
 - [ ] Terminal.app and iTerm2: colors, Japanese names (decomposed names

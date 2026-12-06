@@ -45,6 +45,9 @@ pub enum Action {
     /// cursor, marks, sort, filter, history). The focus moves with the
     /// pane it was on.
     SwapPanes,
+    /// Compare the two panes' folders (by name, time, size or contents)
+    /// and mark what differs on each side.
+    Compare,
     /// Toggle the mark on the entry under the cursor and move down.
     ToggleMark,
     MarkAll,
@@ -119,6 +122,7 @@ impl Action {
         (Action::SyncOtherPane, "sync_other_pane"),
         (Action::SyncFromOtherPane, "sync_from_other_pane"),
         (Action::SwapPanes, "swap_panes"),
+        (Action::Compare, "compare"),
         (Action::ToggleMark, "toggle_mark"),
         (Action::MarkAll, "mark_all"),
         (Action::ToggleHidden, "toggle_hidden"),
@@ -245,8 +249,12 @@ impl Action {
             Action::Rename => Text::new("Rename", "名前の変更"),
             Action::MakeDir => Text::new("Make directory", "フォルダを作成"),
             Action::CancelJob => Text::new(
-                "Cancel the running copy / move / delete, or clear the filter",
-                "実行中のコピー / 移動 / 削除を中止、または絞り込みを解除",
+                "Cancel the running copy / move / delete or comparison, or clear the filter",
+                "実行中のコピー / 移動 / 削除 / 比較を中止、または絞り込みを解除",
+            ),
+            Action::Compare => Text::new(
+                "Compare the two folders (name / time / size / content) and mark the differences",
+                "左右のフォルダを比較（名前 / 日時 / サイズ / 内容）し、違う項目をマーク",
             ),
             Action::TogglePreview => Text::new(
                 "Preview the file in the other pane, pointing out hidden text (on / off)",

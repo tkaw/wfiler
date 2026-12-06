@@ -81,6 +81,7 @@ mouse = true
 # sync_other_pane = ["o"]       # 反対のペインにこのフォルダを表示
 # sync_from_other_pane = ["O"]  # 反対のペインのフォルダへ移動
 # swap_panes = ["w"]            # 左右のペインを入れ替え
+# compare = ["C"]               # 左右のフォルダを比較し、違う項目をマーク
 # edit = ["e", "F4"]
 # quit = ["q", "Ctrl+q"]
 # copy = ["c", "F5"]
