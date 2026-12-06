@@ -2092,7 +2092,11 @@ mod help_tests {
         let b = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(a.path().join("写真/2026")).unwrap();
         std::fs::write(a.path().join("写真/2026/a.jpg"), "a").unwrap();
-        std::fs::write(a.path().join("evil\x1b[2J.txt"), "e").unwrap();
+        // Windows does not allow control characters in names.
+        let evil = cfg!(unix);
+        if evil {
+            std::fs::write(a.path().join("evil\x1b[2J.txt"), "e").unwrap();
+        }
         std::fs::write(b.path().join("right.txt"), "r").unwrap();
         let mut filer = Filer::new(a.path(), b.path(), false).unwrap();
         let km = Config::default().keymap;
@@ -2147,7 +2151,7 @@ mod help_tests {
             assert!(s.contains(hint), "{s}");
             assert!(s.contains("[x] + 写真/2026/a.jpg"), "{s}");
             assert!(s.contains("    - right.txt"), "{s}");
-            assert!(s.contains("[x] + evil␛[2J.txt"), "{s}");
+            assert!(!evil || s.contains("[x] + evil␛[2J.txt"), "{s}");
             assert!(!s.contains('\x1b'));
         }
     }
