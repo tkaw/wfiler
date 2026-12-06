@@ -711,6 +711,21 @@ impl Pane {
         self.move_cursor(1);
     }
 
+    /// Mark the shown entries whose path is in `paths` (other marks stay).
+    pub(crate) fn add_marks<'a>(&mut self, paths: impl IntoIterator<Item = &'a PathBuf>) {
+        let paths: HashSet<&PathBuf> = paths.into_iter().collect();
+        if paths.is_empty() {
+            return;
+        }
+        let add: Vec<PathBuf> = self
+            .entries()
+            .iter()
+            .filter(|e| e.kind != EntryKind::Parent && paths.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        self.marked.extend(add);
+    }
+
     /// Mark every entry, or clear all marks if everything is already marked.
     pub fn mark_all(&mut self) {
         let all: HashSet<PathBuf> = self

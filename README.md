@@ -467,6 +467,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `o` | Open the active pane's directory in the other pane |
 | `O` | Go to the other pane's directory |
 | `w` | Swap the left and right panes |
+| `C` | Compare the two folders (name / time / size / content) and mark what differs |
 | `Space` | Mark / unmark and move down |
 | `a` | Mark all / clear marks |
 | `.` | Show / hide hidden files |
@@ -480,7 +481,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `d`, `Delete` | Delete to the trash (Recycle Bin on Windows), after confirmation |
 | `D`, `Shift+Delete` | Delete permanently, after confirmation |
 | `r` / `k` | Rename / make directory (`a/b` creates nested directories) |
-| `Esc` | Cancel the running copy / move / delete (asks first), or clear the filter |
+| `Esc` | Cancel the running copy / move / delete (asks first), stop a content comparison, or clear the filter |
 | `v`, `F3` | Preview the file under the cursor in the other pane, pointing out hidden text (on / off) |
 | `J`, `Shift+Down` / `K`, `Shift+Up` | Scroll the preview a line (`Shift+PageDown` / `Shift+PageUp`: a page) |
 | `}` / `{` | Jump to the next / previous finding in the preview |
@@ -490,7 +491,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 A `vim` preset is also built in (`preset = "vim"` in the config file). It
 differs from the FD preset in these keys; everything else is the same
 (`Enter`, `e`, `Tab`, `b` / `B` / `1`-`9`, `/` / `n` / `N`, `f`, `s`, `r`,
-`O`, `w`, `?`, `q`, ...):
+`O`, `w`, `C`, `?`, `q`, ...):
 
 | Key | Action |
 | --- | --- |
@@ -529,6 +530,46 @@ was, and the directory is added to the recent directories.
 cursor, marks, sort, filter and back / forward history. The focus moves with
 the pane it was on, so the files you were working on stay active and copy /
 move still go to the other pane.
+
+### Comparing the two folders
+
+`C` compares the folders open in the two panes and asks what to look at
+(`Enter` picks time):
+
+| Key | Compares | Marked on each side |
+| --- | --- | --- |
+| `n` | Names only | Entries only on this side |
+| `t` | Modification time | Entries only on this side, and files newer here |
+| `s` | Size | Entries only on this side, and files whose size differs (on both sides) |
+| `c` | Contents | Entries only on this side, and files whose bytes differ (on both sides) |
+
+Both panes get their marks at once (marks made before are replaced), so
+`c` (copy) right away brings the other side up to date; existing files ask
+before they are overwritten, as usual. A sign before each name says how it
+differs, and the bottom of each pane shows the counts, for example
+` Compared by time: +3 >2 `:
+
+| Sign | Meaning |
+| --- | --- |
+| `+` (green) | Only on this side |
+| `>` / `<` | Newer / older than on the other side |
+| `~` | Different size or contents; or a file on one side and a folder on the other (not marked) |
+| `?` | Contents not checked: only in the cloud, unreadable, or the comparison was stopped |
+
+- Only the two folders themselves are compared: a sub-folder on both sides
+  counts as the same, whatever is inside it.
+- Names are matched the way the system does: ignoring upper / lower case on
+  Windows and macOS (and Unicode composition on macOS), exactly on Linux.
+- Times up to 2 seconds apart count as the same, because FAT and exFAT
+  drives (USB sticks, SD cards) keep times in 2-second steps.
+- What is filtered out or hidden is not compared.
+- Comparing contents reads only files of the same size, in the background
+  with a progress percentage; `Esc` stops it. It never follows a link, and
+  links are compared by their own time only. Files that are only in the
+  cloud (OneDrive, iCloud Drive) are not downloaded: they count as not
+  checked.
+- Leaving either folder, refreshing, or a copy / move / delete clears the
+  signs. Press `C` again to compare the new state.
 
 ### Recent directories
 
@@ -1344,7 +1385,8 @@ crates/
                  text preview (preview.rs), hidden text aimed at AI
                  (textcheck.rs), files AI assistants obey (aifiles.rs),
                  download marks kept in copies (origin.rs) and checks
-                 for names typed by the user (names.rs)
+                 for names typed by the user (names.rs), comparing
+                 the two panes' folders (compare.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
@@ -1359,7 +1401,9 @@ directory list is open (`Filer::picker`), move and type in it with
 decides where the recent list and the bookmarks are saved
 (`RecentDirs::load`, `Bookmarks::load`). The content search results work
 the same way: `Filer::grep`, `Filer::grep_mut` and `Filer::grep_command`;
-poll `Filer::is_grepping` to redraw while it runs. The preview's state is
+poll `Filer::is_grepping` to redraw while it runs. A folder comparison is
+`Filer::compare(mode)`, `Filer::comparison` (counts, progress) and
+`Filer::diff(side, entry)` (the sign of one entry). The preview's state is
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
 escaped pieces that say which finding they belong to.
 

@@ -64,6 +64,13 @@ const SORT: &[DialogOption] = &[
     opt('d', "Dirs first", "フォルダを先に", Choice::Pick('d')),
 ];
 
+const COMPARE: &[DialogOption] = &[
+    opt('n', "Name", "名前", Choice::Pick('n')),
+    opt('t', "Time", "日時", Choice::Pick('t')),
+    opt('s', "Size", "サイズ", Choice::Pick('s')),
+    opt('c', "Content", "内容", Choice::Pick('c')),
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogKind {
     /// A yes / no question, e.g. "Delete 3 items?".
@@ -74,6 +81,8 @@ pub enum DialogKind {
     Input(LineInput),
     /// The sort menu: pick a key, reverse, or toggle directories first.
     Sort,
+    /// The folder compare menu: pick what to compare.
+    Compare,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +133,15 @@ impl Dialog {
         }
     }
 
+    pub fn compare_menu(title: impl Into<String>, lines: Vec<String>) -> Self {
+        Dialog {
+            title: clean(title.into()),
+            lines: lines.into_iter().map(clean).collect(),
+            kind: DialogKind::Compare,
+            danger: false,
+        }
+    }
+
     pub fn text_input(title: impl Into<String>, input: LineInput) -> Self {
         Dialog {
             title: clean(title.into()),
@@ -146,6 +164,7 @@ impl Dialog {
             DialogKind::Confirm => CONFIRM,
             DialogKind::Conflict => CONFLICT,
             DialogKind::Sort => SORT,
+            DialogKind::Compare => COMPARE,
             DialogKind::Input(_) => &[],
         }
     }
@@ -159,6 +178,8 @@ impl Dialog {
             DialogKind::Conflict => Choice::No,
             // Enter just closes the menu.
             DialogKind::Sort => Choice::Cancel,
+            // Enter compares by time, the usual way to sync folders.
+            DialogKind::Compare => Choice::Pick('t'),
             DialogKind::Input(_) => Choice::Yes,
         }
     }

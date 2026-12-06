@@ -9,6 +9,7 @@ use crate::autorun::Finding;
 use crate::bookmark::Bookmarks;
 use crate::colors::Colors;
 use crate::columns::Column;
+use crate::compare::{CompareMode, Comparison, Diff};
 use crate::content::Disguise;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::{Entry, EntryKind};
@@ -92,6 +93,8 @@ enum Pending {
     },
     /// The sort menu of the active pane.
     Sort,
+    /// The folder compare menu.
+    Compare,
     /// "Clear the list of recent directories?"
     ClearRecent,
     /// The name for a new bookmark of `path`.
@@ -167,6 +170,9 @@ pub struct Filer {
     /// Whether the content search results list is open.
     grep_shown: bool,
     grep_settings: GrepSettings,
+    /// The last comparison of the two panes' folders, while both still
+    /// show what was compared.
+    compare: Option<Comparison>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -220,6 +226,7 @@ impl Filer {
             colors: Colors::default(),
             grep: None,
             grep_shown: false,
+            compare: None,
             grep_settings: GrepSettings::default(),
         })
     }
@@ -1102,6 +1109,7 @@ impl Filer {
         let current = self.active_pane().current().cloned();
         self.preview.follow(current.as_ref());
         self.poll_grep();
+        self.poll_compare();
         // A refresh after the job may have moved a pane whose directory
         // was removed.
         self.track_dirs();
@@ -1525,6 +1533,9 @@ impl Filer {
             Action::SwapPanes => {
                 self.panes.swap(0, 1);
                 self.recorded.swap(0, 1);
+                if let Some(c) = &mut self.compare {
+                    c.swap();
+                }
                 self.active = self.active.other();
                 Ok(())
             }
@@ -1535,6 +1546,10 @@ impl Filer {
                     .and_then(|()| b.set_show_hidden_like(show, a))
             }
             Action::Refresh => self.refresh_all(),
+            Action::Compare => {
+                self.ask_compare();
+                Ok(())
+            }
             Action::Sort => {
                 let now = pane.sort().describe(lang);
                 self.dialog = Some(Dialog::sort_menu(
@@ -1615,10 +1630,14 @@ impl Filer {
                 self.pending = Some(Pending::MakeDir);
                 Ok(())
             }
-            // No job: clear the filter, if any.
+            // No job: stop comparing, or clear the filter, if any.
             Action::CancelJob => {
-                if pane.filter().is_some() {
-                    pane.set_filter(None);
+                if let Some(c) = self.compare.as_mut().filter(|c| c.is_running()) {
+                    c.stop();
+                    let msg = c.summary(lang);
+                    self.info(msg);
+                } else if self.active_pane().filter().is_some() {
+                    self.active_pane_mut().set_filter(None);
                     self.info(lang.pick("Filter cleared", "絞り込みを解除しました"));
                 }
                 Ok(())
@@ -1736,6 +1755,14 @@ impl Filer {
                     self.pick_sort(key);
                 }
             }
+            Pending::Compare => {
+                if let Some(mode) = match choice {
+                    Choice::Pick(key) => CompareMode::from_key(key),
+                    _ => None,
+                } {
+                    self.compare(mode);
+                }
+            }
             Pending::ClearRecent => {
                 if choice == Choice::Yes {
                     self.clear_recent();
@@ -1779,6 +1806,97 @@ impl Filer {
         self.active_pane_mut().set_sort(order);
         let now = order.describe(self.lang);
         self.info(tr!(self.lang, "Sort: {now}", "並べ替え: {now}"));
+    }
+
+    /// Open the folder compare menu.
+    fn ask_compare(&mut self) {
+        let lang = self.lang;
+        if self.panes[0].cwd() == self.panes[1].cwd() {
+            self.info(lang.pick(
+                "Both panes show the same folder; open another one to compare",
+                "左右が同じフォルダです。比べるには片側で別のフォルダを開いてください",
+            ));
+            return;
+        }
+        self.dialog = Some(Dialog::compare_menu(
+            lang.pick("Compare folders", "フォルダ比較"),
+            vec![
+                lang.pick(
+                    "Marks what is only on one side, newer, or different, ready to copy.",
+                    "片側だけ・新しい・違う項目をマークします（そのままコピーできます）。",
+                )
+                .into(),
+                lang.pick(
+                    "Sub-folders are compared by name only. Enter: time.",
+                    "サブフォルダの中は比べません（名前のみ）。Enter: 日時",
+                )
+                .into(),
+            ],
+        ));
+        self.pending = Some(Pending::Compare);
+    }
+
+    /// Compare the panes' folders by `mode` and mark what differs (marks
+    /// made before are replaced).
+    pub fn compare(&mut self, mode: CompareMode) {
+        let [l, r] = &self.panes;
+        let comparison = Comparison::start(
+            mode,
+            [l.cwd().to_path_buf(), r.cwd().to_path_buf()],
+            [l.generation(), r.generation()],
+            l.entries(),
+            r.entries(),
+        );
+        for (i, pane) in self.panes.iter_mut().enumerate() {
+            pane.clear_marks();
+            pane.add_marks(comparison.marked(i));
+        }
+        let msg = comparison.summary(self.lang);
+        self.compare = Some(comparison);
+        self.info(msg);
+    }
+
+    /// The last comparison, while both panes still show what it compared.
+    pub fn comparison(&self) -> Option<&Comparison> {
+        self.compare.as_ref()
+    }
+
+    /// How `entry`, shown on `side`, differs from the other side in the
+    /// last comparison.
+    pub fn diff(&self, side: Side, entry: &Entry) -> Option<Diff> {
+        self.compare.as_ref()?.diff(side.index(), &entry.path)
+    }
+
+    /// Wait for the contents comparison to finish. Mainly for tests.
+    pub fn wait_for_compare(&mut self) {
+        while self.compare.as_ref().is_some_and(Comparison::is_running) {
+            self.poll_compare();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.poll_compare();
+    }
+
+    /// Mark what the contents comparison found, and drop a comparison
+    /// whose folders were left or read again.
+    fn poll_compare(&mut self) {
+        let Some(c) = self.compare.as_mut() else {
+            return;
+        };
+        let gens = [self.panes[0].generation(), self.panes[1].generation()];
+        if gens != c.generations {
+            self.compare = None;
+            return;
+        }
+        let was_running = c.is_running();
+        let found = c.poll();
+        for [a, b] in &found {
+            self.panes[0].add_marks([a]);
+            self.panes[1].add_marks([b]);
+        }
+        if was_running {
+            let msg = c.summary(self.lang);
+            self.info(msg);
+        }
     }
 
     fn ask_cancel_job(&mut self) {
@@ -2351,6 +2469,115 @@ mod tests {
         f.set_delete_to_trash(false);
         f.apply(Action::Delete, 10);
         assert!(f.dialog().unwrap().title.contains("permanently"));
+    }
+
+    fn marked_names(f: &Filer, side: Side) -> Vec<String> {
+        let p = f.pane(side);
+        p.entries()
+            .iter()
+            .filter(|e| p.is_marked(e))
+            .map(|e| e.name.clone())
+            .collect()
+    }
+
+    #[test]
+    fn compare_marks_what_to_copy_and_copy_syncs() {
+        let (a, b, mut f) = setup();
+        fs::write(b.path().join("two.txt"), "2").unwrap();
+        fs::write(b.path().join("only-b.txt"), "b").unwrap();
+        // one.txt: newer on the left.
+        fs::write(b.path().join("one.txt"), "old").unwrap();
+        let old = fs::File::options()
+            .write(true)
+            .open(b.path().join("one.txt"))
+            .unwrap();
+        old.set_modified(std::time::SystemTime::now() - Duration::from_secs(3600))
+            .unwrap();
+        drop(old);
+        f.apply(Action::Refresh, 10);
+        select(&mut f, "one.txt");
+        f.apply(Action::ToggleMark, 10); // a mark made before is replaced
+        f.apply(Action::Compare, 10);
+        let d = f.dialog().unwrap();
+        assert_eq!(d.default_choice(), Choice::Pick('t'));
+        f.choose(Choice::Pick('t'));
+        assert_eq!(marked_names(&f, Side::Left), ["dir", "one.txt"]);
+        assert_eq!(marked_names(&f, Side::Right), ["only-b.txt"]);
+        let one = f
+            .pane(Side::Left)
+            .entries()
+            .iter()
+            .find(|e| e.name == "one.txt")
+            .cloned();
+        assert_eq!(f.diff(Side::Left, &one.unwrap()), Some(Diff::Newer));
+        let status = f.status().unwrap().to_string();
+        assert!(status.contains("left only 1"), "{status}");
+        assert!(status.contains("newer on left 1"), "{status}");
+
+        // Swapping keeps the result with its pane.
+        f.apply(Action::SwapPanes, 10);
+        assert_eq!(f.comparison().unwrap().stats().only, [1, 1]);
+        assert_eq!(f.comparison().unwrap().dirs()[1], f.pane(Side::Right).cwd());
+        f.apply(Action::SwapPanes, 10);
+
+        // Copy brings the right side up to date; the listings are read
+        // again, so the old result goes away.
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        if f.dialog().is_some() {
+            f.choose(Choice::YesToAll);
+            f.wait_for_job();
+        }
+        f.tick();
+        assert!(f.comparison().is_none());
+        assert_eq!(fs::read_to_string(b.path().join("one.txt")).unwrap(), "1");
+        f.apply(Action::Compare, 10);
+        f.choose(Choice::Pick('c'));
+        f.wait_for_compare();
+        assert_eq!(marked_names(&f, Side::Left), Vec::<String>::new());
+        assert_eq!(marked_names(&f, Side::Right), ["only-b.txt"]);
+        drop(a);
+    }
+
+    #[test]
+    fn compare_contents_marks_both_sides_and_esc_stops() {
+        let (a, b, mut f) = setup();
+        fs::write(a.path().join("one.txt"), "x").unwrap();
+        fs::write(b.path().join("one.txt"), "y").unwrap();
+        fs::write(b.path().join("two.txt"), "2").unwrap();
+        fs::create_dir(b.path().join("dir")).unwrap();
+        f.apply(Action::Refresh, 10);
+        f.apply(Action::Compare, 10);
+        f.choose(Choice::Pick('c'));
+        f.wait_for_compare();
+        assert_eq!(marked_names(&f, Side::Left), ["one.txt"]);
+        assert_eq!(marked_names(&f, Side::Right), ["one.txt"]);
+        assert!(f.status().unwrap().contains("different 1"));
+        // Nothing running: Esc does not touch the result.
+        f.apply(Action::CancelJob, 10);
+        assert!(f.comparison().is_some());
+        // Leaving the folder drops the result.
+        select(&mut f, "dir");
+        f.apply(Action::Enter, 10);
+        f.tick();
+        assert!(f.comparison().is_none());
+    }
+
+    #[test]
+    fn compare_same_folder_is_refused() {
+        let (_a, _b, mut f) = setup();
+        f.apply(Action::SyncOtherPane, 10);
+        f.apply(Action::Compare, 10);
+        assert!(f.dialog().is_none());
+        assert!(f.status().unwrap().contains("same folder"));
+    }
+
+    #[test]
+    fn compare_menu_cancel_does_nothing() {
+        let (_a, _b, mut f) = setup();
+        f.apply(Action::Compare, 10);
+        f.choose(Choice::Cancel);
+        assert!(f.comparison().is_none());
     }
 
     #[test]

@@ -67,16 +67,17 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 
 | 分野 | モジュール（件数） | 主な確認点 |
 |---|---|---|
-| ファイラ全体 | `filer.rs` (41) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、最近のフォルダ、ブックマーク、grep の結果、マウス、日本語のメッセージ |
+| ファイラ全体 | `filer.rs` (45) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、最近のフォルダ、ブックマーク、grep の結果、マウス、日本語のメッセージ |
 | ペインと一覧 | `pane.rs` (17)、`entry.rs` (5)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
 | ファイル操作 | `ops.rs` (24)、`job.rs` (2) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印 |
 | 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (4) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
+| フォルダ比較 | `compare.rs` (10) | 名前・日時（2 秒の幅）・サイズ・内容の各方法、名前の同一視、ファイルとフォルダはマークしない、消えたファイルとすり替えたリンクを読まない、ペインの入れ替え |
 | プレビューと文字 | `preview.rs` (7)、`textcheck.rs` (11)、`sanitize.rs` (10) | 文字コード、バイナリの判定、エスケープ、種類ごとの検出、ふつうの文章では何も出ない |
 | 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (2)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
 | 設定とキー | `config.rs` (15)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
 | 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (6) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
 | その他のコア | `dialog.rs` (3)、`launch.rs` (5)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、エディタのコマンドライン、バックグラウンドの確認 |
-| 端末のフロントエンド | `wfiler-tui` の `ui.rs` (14)、`input.rs` (7)、`mouse.rs` (4) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
+| 端末のフロントエンド | `wfiler-tui` の `ui.rs` (15)、`input.rs` (7)、`mouse.rs` (4) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
 
 件数はこの文書を書いた時点のものです。今の一覧は `cargo test -- --list`
 で見られます。
@@ -96,7 +97,7 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | フォルダを開くだけで動くファイル | `autorun::tests::*`、`filer::tests::autorun_files_are_pointed_out`、`ui::help_tests::autorun_files_are_explained` | すべて |
 | AI 向けの隠れた指示 | `textcheck::tests::*`（`ordinary_text_is_clean`、`policy_turns_kinds_off` を含む）、`preview::tests::segments_escape_and_mark`、`ui::help_tests::preview_shows_text_and_findings` | すべて |
 | AI アシスタントが従うファイル | `aifiles::tests::*` | すべて |
-| コピー・移動・削除でリンクをたどらない | `ops::tests::symlinks_are_copied_and_removed_not_followed`、`copy_keeps_dir_links_as_links_and_does_not_loop`、`delete_removes_nested_links_not_targets`、`delete_removes_a_selected_dir_link_only`、`overwrite_replaces_a_link_instead_of_writing_through_it`、`copy_does_not_follow_a_folder_swapped_for_a_link`、`delete_does_not_follow_a_folder_swapped_for_a_link`、`job::tests::skipped_links_are_reported`、`filer::tests::delete_dialog_mentions_links` | すべて（Windows ではフォルダのリンクはジャンクション。`symlinks_are_copied_and_removed_not_followed` は Unix のみ） |
+| コピー・移動・削除でリンクをたどらない | `ops::tests::symlinks_are_copied_and_removed_not_followed`、`copy_keeps_dir_links_as_links_and_does_not_loop`、`delete_removes_nested_links_not_targets`、`delete_removes_a_selected_dir_link_only`、`overwrite_replaces_a_link_instead_of_writing_through_it`、`copy_does_not_follow_a_folder_swapped_for_a_link`、`delete_does_not_follow_a_folder_swapped_for_a_link`、`job::tests::skipped_links_are_reported`、`filer::tests::delete_dialog_mentions_links`、`compare::tests::content_does_not_follow_a_swapped_in_link` | すべて（Windows ではフォルダのリンクはジャンクション。`symlinks_are_copied_and_removed_not_followed` は Unix のみ） |
 | setuid・setgid を落とす | `ops::tests::copy_drops_setuid_and_setgid` | Linux、macOS |
 | パイプやデバイスを開かない | `ops::tests::copy_refuses_pipes_instead_of_hanging`、`content::tests::fifos_are_not_read`、`preview::tests::fifos_are_not_read`、`grep::tests::links_and_fifos_are_not_followed` | Linux、macOS |
 | コピーでダウンロードの印を保つ | `ops::tests::copy_keeps_the_downloaded_mark`、`origin::tests::*`、`job::tests::lost_download_marks_are_reported` | Windows（NTFS のストリーム）、macOS（拡張属性）。Linux は tmpfs など user 拡張属性のないファイルシステムでは飛ばす |
@@ -121,6 +122,9 @@ CI ではテストできないものがあります。本物のダウンロー�
       入力がもたつかない。
 - [ ] 大きなフォルダをコピーする。進捗バーが動き、`Esc` で止められ、その間も
       ペインを使える。
+- [ ] 同じフォルダの写しで数ファイルを変えてから比較する（`C` のあと `t` と
+      `c`）。変えたファイルに `>` / `~` が付いてマークされ、`c`（コピー）の
+      あともう一度 `C` を押すと違いなしになる。
 - [ ] 削除はごみ箱（Recycle Bin、Trash）へ行き、元に戻せる。
 - [ ] スクリプトやプログラムで `Enter` を押すと先に確認され、「いいえ」が
       選ばれている。
@@ -142,7 +146,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       コピーを確かめる: `Get-Content copy.exe -Stream Zone.Identifier` が
       `ZoneId=3` を表示し、コピーで `Enter` を押しても警告が出る。
 - [ ] OneDrive: 「オンライン専用」のファイル（雲のアイコン）を表示し、
-      カーソルを合わせ、そのフォルダで grep する。ファイルはオンライン専用の
+      カーソルを合わせ、そのフォルダで grep し、手元の写しと内容で比較する
+      （`C`、`c`。そのファイルに `?` が付く）。ファイルはオンライン専用の
       まま（エクスプローラの雲のアイコンが変わらない）。
 - [ ] Windows Terminal と従来のコンソール（conhost）: フォルダが読みやすい
       明るい青で、枠線が描かれ、日本語の名前が揃う。
@@ -165,7 +170,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       `com.apple.quarantine` が出る。
 - [ ] 「Mac のストレージを最適化」を有効にした iCloud Drive: iCloud にしか
       ないファイル（Finder で雲のアイコン）を表示し、プレビューし、その
-      フォルダで grep する。ダウンロードされない（雲のアイコンのまま）。
+      フォルダで grep し、手元の写しと内容で比較する（`C`、`c`。そのファイルに
+      `?` が付く）。ダウンロードされない（雲のアイコンのまま）。
 - [ ] 削除でゴミ箱へ移り、「戻す」が効く。初回は Finder を操作する許可を
       macOS が求める。
 - [ ] Terminal.app と iTerm2: 色、日本語の名前（分解された名前も合成されて

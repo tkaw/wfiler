@@ -124,6 +124,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | スキャナ | [`scan.rs`](../crates/wfiler-core/src/scan.rs) | 画面のファイルの先頭を読み、拡張子偽装と自動実行の確認をする |
 | プレビュー | [`preview.rs`](../crates/wfiler-core/src/preview.rs) | カーソル位置のファイルの先頭を読み、隠れた文字の確認をする |
 | grep | [`grep.rs`](../crates/wfiler-core/src/grep.rs) | ファイルの中身を検索し、見つかった行を順に返す |
+| 比較 | [`compare.rs`](../crates/wfiler-core/src/compare.rs) | 両側の同じサイズのファイルを読んで中身を比べ、違いを順に返す。中止できる |
 
 ジョブ（コピー・移動・削除）は一度に 1 つだけ動き、その間もペインは
 使えます。`ops.rs` は質問をしません。`job.rs` が先に利用者と決め、`ops.rs`
@@ -138,6 +139,18 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 なることをテストしています。grep はプレビューと同じように文字コードを
 判定し（UTF-8、UTF-16、Shift_JIS、EUC-JP、ISO-2022-JP）、バッファを使い回し、
 バイナリと大きなファイルを飛ばし、始めたディスクの中にとどまります。
+
+### フォルダ比較（[`compare.rs`](../crates/wfiler-core/src/compare.rs)）
+
+`C` は左右のペインに表示中の項目を名前で突き合わせます（Windows と macOS は
+大文字・小文字を区別せず、macOS は NFC にそろえる）。両側それぞれに、こちらに
+だけある、新しい / 古い（FAT のため 2 秒の幅）、サイズや内容が違う、ファイルと
+フォルダ、未確認、の違いを記録します。反対側へコピーする価値がある項目に印を
+付けるので、比較してからコピーすると 1 階層分がそろいます。サブフォルダには
+入りません。名前・日時・サイズはメモリにある一覧から取るので、大きなフォルダ
+でもすぐ終わります。内容の比較だけがファイルを読み、裏のスレッドで
+`fsat.rs` のフォルダハンドル経由で開き（リンクはたどらない）、クラウド上だけの
+ファイルは読みません。結果は 2 つの一覧に属し、どちらかを読み直すと消えます。
 
 ### プレビュー（[`preview.rs`](../crates/wfiler-core/src/preview.rs)、[`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs)）
 
@@ -198,7 +211,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | コピーで setuid のプログラムができる、FIFO やデバイスで固まる | setuid・setgid を落とし、パイプとデバイスは飛ばす | `ops.rs` |
 | コピーでダウンロードの出自が消える（wfiler は自分で中身をコピーする） | Mark of the Web、macOS の quarantine、XDG の出自属性をコピーする。失われたら報告する | [`origin.rs`](../crates/wfiler-core/src/origin.rs)、`job.rs` |
 | Windows が見た目と違う扱いをする名前の入力（`CON`、`nul.txt`、末尾の点、`a:stream`、`C:foo`、`../x`） | 理由を示して拒否する。Windows の規則は Windows で、`../x`・区切り文字・制御文字はどの OS でも拒否する | [`names.rs`](../crates/wfiler-core/src/names.rs) |
-| クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs` |
+| クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep・フォルダ比較では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs`、`compare.rs` |
 | grep がネットワーク共有・別のディスク・`/proc` へ歩いていく | 頼まれない限り始めたディスクにとどまる。カーネルのファイルシステムは検索しない | [`volume.rs`](../crates/wfiler-core/src/volume.rs)、`grep.rs` |
 | 他人が設定ファイルを書き換え、自分のプログラムを「エディタ」として動かしたり確認を切ったりする | 他の利用者が変更できない場合だけ設定を使う（OpenSSH と同様の確認） | [`trust.rs`](../crates/wfiler-core/src/trust.rs) |
 | ファイル名がシェルに解釈される | シェルはどこでも使わず、引数を直接渡す | `launch.rs`、`main.rs` |
@@ -243,6 +256,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | PR #34 | 見るだけのときはクラウド上だけのファイルを読まない | 見るだけでダウンロードしてはいけない |
 | PR #37 | フォルダは既定で明るい青、色は設定可能 | ふつうの青は Windows の既定のコンソールで読めない |
 | PR #39 | Ubuntu・Debian 向けの `.deb` | 主な Linux の対象でのふつうの入れ方 |
+| PR #43 | フォルダ比較はコピーすべき項目をマークし、直下だけを比べる。キーは両プリセットとも `C` | 比較してコピーがよくある同期の形。サブフォルダまでの比較は遅く分かりにくいので後回し |
 
 新しい決定がこれらを変えるときは、古い行を書き換えずに行を足し、どれを
 置き換えるかを書きます。
