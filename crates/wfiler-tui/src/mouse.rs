@@ -6,7 +6,7 @@ use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 use wfiler_core::mouse::WHEEL_STEP;
 use wfiler_core::{
-    Action, ClickTracker, Filer, GrepCommand, HelpView, Outcome, PickerCommand, Side,
+    Action, ClickTracker, Filer, GrepCommand, HelpView, Outcome, PickerCommand, Side, SyncCommand,
 };
 
 use crate::ui::HitMap;
@@ -66,6 +66,10 @@ pub fn handle(
 
     if filer.grep().is_some() {
         return grep_mouse(filer, hits, pos, press, wheel, clicks, now);
+    }
+
+    if filer.folder_sync().is_some() {
+        return sync_mouse(filer, hits, pos, press, wheel, clicks, now);
     }
 
     if let Some(view) = help.as_mut() {
@@ -198,6 +202,46 @@ fn grep_mouse(
     Outcome::Continue
 }
 
+/// The sub-folder comparison list is open: the wheel moves in it, a
+/// click picks a file (a double click goes to it), and a click on a
+/// command hint runs it. Clicks outside do nothing.
+fn sync_mouse(
+    filer: &mut Filer,
+    hits: &HitMap,
+    pos: Position,
+    press: Option<MouseButton>,
+    wheel: isize,
+    clicks: &mut Clicks,
+    now: Instant,
+) -> Outcome {
+    if wheel != 0 {
+        if let Some(s) = filer.folder_sync_mut() {
+            s.scroll(wheel);
+        }
+        return Outcome::Continue;
+    }
+    if press != Some(MouseButton::Left) {
+        return Outcome::Continue;
+    }
+    if let Some(cmd) = hits.sync_command_at(pos) {
+        return filer.sync_command(cmd);
+    }
+    let Some(row) = hits.sync_row_at(pos) else {
+        return Outcome::Continue;
+    };
+    let Some(sync) = filer.folder_sync_mut() else {
+        return Outcome::Continue;
+    };
+    if !sync.click_row(row) {
+        clicks.reset();
+        return Outcome::Continue;
+    }
+    if clicks.press(Target::Hit(sync.cursor()), now) {
+        return filer.sync_command(SyncCommand::Open);
+    }
+    Outcome::Continue
+}
+
 /// Forget the last click unless this is a left press on a list row of
 /// a pane (or of the directory list) with nothing in front of it.
 fn clicks_hold(
@@ -211,6 +255,8 @@ fn clicks_hold(
         hits.picker_row_at(pos).is_some()
     } else if filer.grep().is_some() {
         hits.grep_row_at(pos).is_some()
+    } else if filer.folder_sync().is_some() {
+        hits.sync_row_at(pos).is_some()
     } else {
         matches!(hits.pane_at(pos), Some((_, Some(_)))) && hits.help.is_none()
     };

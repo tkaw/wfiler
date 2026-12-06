@@ -18,6 +18,7 @@ pub mod content;
 pub mod dialog;
 pub mod entry;
 pub mod filer;
+pub mod foldersync;
 mod fsat;
 pub mod grep;
 pub mod help;
@@ -53,6 +54,9 @@ pub use content::{Disguise, Executable};
 pub use dialog::{Choice, Dialog, DialogKind, DialogOption, LineInput};
 pub use entry::{Entry, EntryKind};
 pub use filer::{Filer, Outcome, Side};
+pub use foldersync::{
+    FileInfo, FolderSync, Selection, SyncCommand, SyncItem, SyncState, SyncStats,
+};
 pub use grep::{Grep, GrepCommand, GrepHit, GrepSettings};
 pub use help::{HelpEntry, HelpLine, HelpOutcome, HelpSection, HelpView};
 pub use job::{JobKind, Progress};

@@ -13,8 +13,9 @@ use crate::compare::{CompareMode, Comparison, Diff};
 use crate::content::Disguise;
 use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::{Entry, EntryKind};
+use crate::foldersync::{FolderSync, SyncCommand};
 use crate::grep::{Grep, GrepCommand, GrepSettings};
-use crate::job::{file_name, items, Event, Job, JobKind, Progress};
+use crate::job::{file_name, items, Event, Job, JobKind, Progress, SyncCopy};
 use crate::lang::Lang;
 use crate::launch;
 use crate::names;
@@ -105,6 +106,11 @@ enum Pending {
     RenameBookmark {
         path: PathBuf,
     },
+    /// "Copy the selected files of the sub-folder comparison?"
+    SyncCopy {
+        copies: Vec<SyncCopy>,
+        dest_root: PathBuf,
+    },
     /// The text to search the contents of `roots` for.
     Grep {
         roots: Vec<PathBuf>,
@@ -173,6 +179,11 @@ pub struct Filer {
     /// The last comparison of the two panes' folders, while both still
     /// show what was compared.
     compare: Option<Comparison>,
+    /// The last comparison with sub-folders (it may still run while its
+    /// list is closed).
+    sync: Option<FolderSync>,
+    /// Whether its list is open.
+    sync_shown: bool,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -227,6 +238,8 @@ impl Filer {
             grep: None,
             grep_shown: false,
             compare: None,
+            sync: None,
+            sync_shown: false,
             grep_settings: GrepSettings::default(),
         })
     }
@@ -664,9 +677,24 @@ impl Filer {
     /// Show `path` in the active pane with the cursor on it, and line
     /// `line` (from 1) in the preview.
     fn go_to_hit(&mut self, path: &Path, line: usize) {
+        if !self.go_to_path(path) {
+            return;
+        }
+        self.grep_shown = false;
+        if self.preview.is_on() {
+            self.preview.show_line(path, line.saturating_sub(1));
+            let current = self.active_pane().current().cloned();
+            self.preview.follow(current.as_ref());
+        }
+        self.track_dirs();
+    }
+
+    /// Show `path` in the active pane with the cursor on it. False when
+    /// its folder could not be opened.
+    fn go_to_path(&mut self, path: &Path) -> bool {
         let lang = self.lang;
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-            return;
+            return false;
         };
         let name = name.to_string_lossy().into_owned();
         let pane = self.active_pane_mut();
@@ -689,19 +717,13 @@ impl Filer {
         if let Err(e) = r {
             let d = dir.display();
             self.set_status(format!("{d}: {e}"));
-            return;
+            return false;
         }
         if self.active_pane().current().map(|e| e.path.as_path()) != Some(path) {
             let shown = crate::sanitize::path(path);
             self.set_status(tr!(lang, "Not found: {shown}", "見つかりません: {shown}"));
         }
-        self.grep_shown = false;
-        if self.preview.is_on() {
-            self.preview.show_line(path, line.saturating_sub(1));
-            let current = self.active_pane().current().cloned();
-            self.preview.follow(current.as_ref());
-        }
-        self.track_dirs();
+        true
     }
 
     pub fn picker_command(&mut self, cmd: PickerCommand) -> Outcome {
@@ -1110,6 +1132,7 @@ impl Filer {
         self.preview.follow(current.as_ref());
         self.poll_grep();
         self.poll_compare();
+        self.poll_sync();
         // A refresh after the job may have moved a pane whose directory
         // was removed.
         self.track_dirs();
@@ -1387,6 +1410,7 @@ impl Filer {
             || self.prompt.is_some()
             || self.picker.is_some()
             || self.grep_shown
+            || self.sync_shown
         {
             return Outcome::Continue;
         }
@@ -1535,6 +1559,9 @@ impl Filer {
                 self.recorded.swap(0, 1);
                 if let Some(c) = &mut self.compare {
                     c.swap();
+                }
+                if let Some(s) = &mut self.sync {
+                    s.swap();
                 }
                 self.active = self.active.other();
                 Ok(())
@@ -1755,12 +1782,29 @@ impl Filer {
                     self.pick_sort(key);
                 }
             }
-            Pending::Compare => {
-                if let Some(mode) = match choice {
-                    Choice::Pick(key) => CompareMode::from_key(key),
-                    _ => None,
-                } {
-                    self.compare(mode);
+            Pending::Compare => match choice {
+                Choice::Pick('r') => {
+                    if self.sync.is_some() {
+                        self.sync_shown = true;
+                    }
+                }
+                Choice::Pick(key) if key.is_ascii_uppercase() => {
+                    if let Some(mode) = CompareMode::from_key(key.to_ascii_lowercase()) {
+                        self.start_folder_sync(mode);
+                    }
+                }
+                Choice::Pick(key) => {
+                    if let Some(mode) = CompareMode::from_key(key) {
+                        self.compare(mode);
+                    }
+                }
+                _ => {}
+            },
+            Pending::SyncCopy { copies, dest_root } => {
+                if choice == Choice::Yes {
+                    self.start_sync_copy(copies, dest_root);
+                } else {
+                    self.sync_shown = self.sync.is_some();
                 }
             }
             Pending::ClearRecent => {
@@ -1811,7 +1855,8 @@ impl Filer {
     /// Open the folder compare menu.
     fn ask_compare(&mut self) {
         let lang = self.lang;
-        if self.panes[0].cwd() == self.panes[1].cwd() {
+        let last = self.sync.is_some();
+        if self.panes[0].cwd() == self.panes[1].cwd() && !last {
             self.info(lang.pick(
                 "Both panes show the same folder; open another one to compare",
                 "左右が同じフォルダです。比べるには片側で別のフォルダを開いてください",
@@ -1822,16 +1867,17 @@ impl Filer {
             lang.pick("Compare folders", "フォルダ比較"),
             vec![
                 lang.pick(
-                    "Marks what is only on one side, newer, or different, ready to copy.",
-                    "片側だけ・新しい・違う項目をマークします（そのままコピーできます）。",
+                    "n t s c: these folders only; marks what is only on one side, newer, or different, ready to copy.",
+                    "n t s c: このフォルダだけ。片側だけ・新しい・違う項目をマークします（そのままコピーできます）。",
                 )
                 .into(),
                 lang.pick(
-                    "Sub-folders are compared by name only. Enter: time.",
-                    "サブフォルダの中は比べません（名前のみ）。Enter: 日時",
+                    "T S C: sub-folders too; lists the files that differ, to pick and copy. Enter: time.",
+                    "T S C: サブフォルダも。違うファイルを一覧にし、選んでコピーできます。Enter: 日時",
                 )
                 .into(),
             ],
+            last,
         ));
         self.pending = Some(Pending::Compare);
     }
@@ -1897,6 +1943,210 @@ impl Filer {
             let msg = c.summary(self.lang);
             self.info(msg);
         }
+    }
+
+    /// Compare the panes' folders with their sub-folders by `mode` and
+    /// open the list of files that differ (copying from the active pane).
+    pub fn start_folder_sync(&mut self, mode: CompareMode) {
+        let [l, r] = &self.panes;
+        if l.cwd() == r.cwd() {
+            self.info(self.lang.pick(
+                "Both panes show the same folder; open another one to compare",
+                "左右が同じフォルダです。比べるには片側で別のフォルダを開いてください",
+            ));
+            return;
+        }
+        let roots = [l.cwd().to_path_buf(), r.cwd().to_path_buf()];
+        let show_hidden = l.show_hidden() && r.show_hidden();
+        // Dropping the last comparison stops it.
+        self.sync = Some(FolderSync::start(
+            mode,
+            roots,
+            show_hidden,
+            self.active.index(),
+        ));
+        self.sync_shown = true;
+    }
+
+    /// The list of the comparison with sub-folders, while it is open.
+    /// While it is open, [`Filer::apply`] does nothing; move in it with
+    /// [`Filer::folder_sync_mut`] and act with [`Filer::sync_command`].
+    pub fn folder_sync(&self) -> Option<&FolderSync> {
+        self.sync.as_ref().filter(|_| self.sync_shown)
+    }
+
+    pub fn folder_sync_mut(&mut self) -> Option<&mut FolderSync> {
+        self.sync.as_mut().filter(|_| self.sync_shown)
+    }
+
+    /// Whether a comparison with sub-folders is running (its list may be
+    /// closed).
+    pub fn is_syncing(&self) -> bool {
+        self.sync.as_ref().is_some_and(FolderSync::is_running)
+    }
+
+    /// Block until the comparison with sub-folders ends. For tests.
+    pub fn wait_for_folder_sync(&mut self) {
+        if let Some(s) = self.sync.as_mut() {
+            s.wait();
+        }
+        self.poll_sync();
+    }
+
+    fn poll_sync(&mut self) {
+        let Some(s) = self.sync.as_mut() else {
+            return;
+        };
+        let was_running = s.is_running();
+        s.poll();
+        if was_running && !s.is_running() && !self.sync_shown {
+            let msg = s.summary(self.lang);
+            self.info(msg);
+        }
+    }
+
+    /// Act in the list of the comparison with sub-folders.
+    pub fn sync_command(&mut self, cmd: SyncCommand) -> Outcome {
+        if self.dialog.is_some() || !self.sync_shown {
+            return Outcome::Continue;
+        }
+        let lang = self.lang;
+        let Some(s) = self.sync.as_mut() else {
+            self.sync_shown = false;
+            return Outcome::Continue;
+        };
+        self.status = None;
+        match cmd {
+            SyncCommand::Close => {
+                if s.is_running() {
+                    s.stop();
+                } else {
+                    self.sync_shown = false;
+                }
+            }
+            SyncCommand::Again => s.restart(),
+            SyncCommand::Direction => s.flip(),
+            SyncCommand::Toggle => {
+                if s.toggle() {
+                    s.move_cursor(1);
+                } else if s.current().is_some() {
+                    self.set_status(lang.pick(
+                        "This one cannot be copied: it is not a file on the source side, or a folder or link is in its place",
+                        "これはコピーできません（コピー元にファイルがないか、反対側の同じ場所がフォルダやリンクです）",
+                    ));
+                }
+            }
+            SyncCommand::ToggleAll => s.toggle_all(),
+            SyncCommand::Open => {
+                let Some(item) = s.current() else {
+                    return Outcome::Continue;
+                };
+                let from = s.from();
+                let side = if item.info[from].is_some() {
+                    from
+                } else {
+                    1 - from
+                };
+                let path = item.paths[side].clone();
+                if self.go_to_path(&path) {
+                    self.sync_shown = false;
+                }
+                self.track_dirs();
+            }
+            SyncCommand::Copy => self.ask_sync_copy(),
+        }
+        Outcome::Continue
+    }
+
+    /// Ask before copying the selected files of the sub-folder
+    /// comparison.
+    fn ask_sync_copy(&mut self) {
+        let lang = self.lang;
+        let Some(s) = self.sync.as_ref() else {
+            return;
+        };
+        if s.is_running() {
+            self.set_status(lang.pick(
+                "Still comparing; wait for it to finish or stop it (Esc)",
+                "比較中です。終わるまで待つか、Esc で止めてください",
+            ));
+            return;
+        }
+        if self.job.is_some() {
+            self.set_status(lang.pick(
+                "copy: busy, wait for the current operation or cancel it",
+                "コピー: 別の処理を実行中です。終わるまで待つか中止してください",
+            ));
+            return;
+        }
+        let copies = s.copies();
+        if copies.is_empty() {
+            self.set_status(lang.pick(
+                "Nothing selected (Space selects a file)",
+                "何も選んでいません（Space でファイルを選びます）",
+            ));
+            return;
+        }
+        let sel = s.selection();
+        let (from, to) = (s.from(), 1 - s.from());
+        let src = crate::sanitize::path(&s.roots()[from]);
+        let dest_root = s.roots()[to].clone();
+        let dst = crate::sanitize::path(&dest_root);
+        let n = sel.files;
+        let size = crate::columns::human_size(sel.bytes);
+        let mut lines = vec![
+            tr!(lang, "From: {src}", "コピー元: {src}"),
+            tr!(lang, "To:   {dst}", "コピー先: {dst}"),
+            tr!(
+                lang,
+                "{n} files, {size}, into the same sub-folders (made as needed).",
+                "{n} 個のファイル（{size}）を同じサブフォルダへ（なければ作ります）。"
+            ),
+        ];
+        if sel.replace > 0 {
+            let k = sel.replace;
+            lines.push(tr!(
+                lang,
+                "{k} of them replace an older file there.",
+                "うち {k} 個はコピー先の古いファイルを上書きします。"
+            ));
+        }
+        if sel.replace_newer > 0 {
+            let k = sel.replace_newer;
+            lines.push(tr!(
+                lang,
+                "Caution: {k} replace a NEWER file there.",
+                "注意: {k} 個はコピー先の新しいファイルを上書きします。"
+            ));
+        }
+        lines.push(
+            lang.pick(
+                "Nothing is deleted. A file that changed since the comparison is asked about.",
+                "削除はしません。比較の後で変わったファイルは、その時に確認します。",
+            )
+            .into(),
+        );
+        let danger = sel.replace > 0;
+        self.dialog = Some(Dialog::confirm(
+            tr!(
+                lang,
+                "Copy {n} files?",
+                "{n} 個のファイルをコピーしますか？"
+            ),
+            lines,
+            danger,
+        ));
+        self.pending = Some(Pending::SyncCopy { copies, dest_root });
+        self.sync_shown = false;
+    }
+
+    /// Copy the files of a folder sync in the background; the list is
+    /// done with (compare again to see what is left).
+    fn start_sync_copy(&mut self, copies: Vec<SyncCopy>, dest_root: PathBuf) {
+        self.sync = None;
+        self.sync_shown = false;
+        self.job = Some(Job::start_sync(copies, dest_root));
+        self.tick();
     }
 
     fn ask_cancel_job(&mut self) {
@@ -2536,6 +2786,158 @@ mod tests {
         f.wait_for_compare();
         assert_eq!(marked_names(&f, Side::Left), Vec::<String>::new());
         assert_eq!(marked_names(&f, Side::Right), ["only-b.txt"]);
+        drop(a);
+    }
+
+    fn sync_rows(f: &Filer) -> Vec<(String, &'static str, bool)> {
+        let s = f.folder_sync().unwrap();
+        s.shown()
+            .map(|i| (i.rel.clone(), i.symbol(s.from()), i.selected))
+            .collect()
+    }
+
+    fn set_time(path: &Path, ago: u64) {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - Duration::from_secs(ago))
+            .unwrap();
+    }
+
+    #[test]
+    fn folder_sync_lists_sub_folders_and_copies_the_selection() {
+        let (a, b, mut f) = setup();
+        let (l, r) = (a.path(), b.path());
+        fs::create_dir_all(r.join("dir")).unwrap();
+        fs::write(r.join("dir/in.txt"), "old in").unwrap();
+        set_time(&r.join("dir/in.txt"), 3600);
+        fs::create_dir_all(l.join("dir/deep")).unwrap();
+        fs::write(l.join("dir/deep/new.txt"), "new").unwrap();
+        fs::write(r.join("two.txt"), "right is newer").unwrap();
+        set_time(&l.join("two.txt"), 3600);
+        fs::write(r.join("only-right.txt"), "r").unwrap();
+        f.apply(Action::Refresh, 10);
+
+        f.apply(Action::Compare, 10);
+        assert_eq!(
+            f.dialog().unwrap().choice_for_key('T'),
+            Some(Choice::Pick('T'))
+        );
+        f.choose(Choice::Pick('T'));
+        // The list takes the keys now.
+        f.apply(Action::Quit, 10);
+        f.wait_for_folder_sync();
+        assert_eq!(
+            sync_rows(&f),
+            vec![
+                ("one.txt".into(), "+", true),
+                ("only-right.txt".into(), "-", false),
+                ("two.txt".into(), "<", false),
+                ("dir/in.txt".into(), ">", true),
+                ("dir/deep/new.txt".into(), "+", true),
+            ]
+        );
+
+        // Enter goes to the file and closes the list; the menu shows it
+        // again.
+        f.folder_sync_mut().unwrap().cursor_bottom();
+        f.sync_command(SyncCommand::Open);
+        assert!(f.folder_sync().is_none());
+        // Compare the end only: the pane may show the canonical path
+        // (/private/var on macOS for /var).
+        assert!(f.active_pane().cwd().ends_with("dir/deep"));
+        assert_eq!(f.active_pane().current().unwrap().name, "new.txt");
+        f.apply(Action::Compare, 10);
+        f.choose(Choice::Pick('r'));
+        assert!(f.folder_sync().is_some());
+
+        // Copy asks first; Esc goes back to the list.
+        f.sync_command(SyncCommand::Copy);
+        let d = f.dialog().unwrap();
+        assert!(d.title.contains("3 files"), "{}", d.title);
+        assert!(
+            d.lines.iter().any(|l| l.contains("1 of them replace")),
+            "{:?}",
+            d.lines
+        );
+        f.choose(Choice::Cancel);
+        assert!(f.folder_sync().is_some());
+        f.sync_command(SyncCommand::Copy);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert!(f.dialog().is_none(), "{:?}", f.dialog());
+        assert_eq!(fs::read_to_string(r.join("dir/in.txt")).unwrap(), "in");
+        assert_eq!(
+            fs::read_to_string(r.join("dir/deep/new.txt")).unwrap(),
+            "new"
+        );
+        assert_eq!(fs::read_to_string(r.join("one.txt")).unwrap(), "1");
+        // Newer on the right: left alone; nothing deleted.
+        assert_eq!(
+            fs::read_to_string(r.join("two.txt")).unwrap(),
+            "right is newer"
+        );
+        assert!(r.join("only-right.txt").exists());
+        assert!(f.folder_sync().is_none());
+
+        // Compared again, only what was left out is listed.
+        f.pane_mut(Side::Left).chdir(l, None).unwrap();
+        f.apply(Action::Compare, 10);
+        f.choose(Choice::Pick('T'));
+        f.wait_for_folder_sync();
+        assert_eq!(
+            sync_rows(&f),
+            vec![
+                ("only-right.txt".into(), "-", false),
+                ("two.txt".into(), "<", false),
+            ]
+        );
+        f.sync_command(SyncCommand::Close);
+        assert!(f.folder_sync().is_none());
+    }
+
+    #[test]
+    fn folder_sync_asks_when_the_destination_changed() {
+        let (a, b, mut f) = setup();
+        let (l, r) = (a.path(), b.path());
+        fs::write(r.join("one.txt"), "old").unwrap();
+        set_time(&r.join("one.txt"), 3600);
+        f.apply(Action::Refresh, 10);
+        f.start_folder_sync(CompareMode::Time);
+        f.wait_for_folder_sync();
+        // The left pane is active, so the left is the source.
+        assert_eq!(f.folder_sync().unwrap().from(), 0);
+        // Someone changes the destination after the comparison.
+        fs::write(r.join("one.txt"), "edited later").unwrap();
+        set_time(&l.join("one.txt"), 7200);
+        f.sync_command(SyncCommand::Copy);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        // Asked about one.txt, which is newer now.
+        assert!(f.dialog().is_some());
+        f.choose(Choice::No);
+        f.wait_for_job();
+        assert_eq!(
+            fs::read_to_string(r.join("one.txt")).unwrap(),
+            "edited later"
+        );
+        assert_eq!(fs::read_to_string(r.join("dir/in.txt")).unwrap(), "in");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn folder_sync_never_writes_through_a_link() {
+        let (a, b, mut f) = setup();
+        let r = b.path();
+        let outside = tempfile::tempdir().unwrap();
+        f.start_folder_sync(CompareMode::Time);
+        f.wait_for_folder_sync();
+        // After the comparison, "dir" on the right appears as a link to
+        // somewhere else.
+        std::os::unix::fs::symlink(outside.path(), r.join("dir")).unwrap();
+        f.sync_command(SyncCommand::Copy);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert!(!outside.path().join("in.txt").exists());
+        assert!(f.status_is_error(), "{:?}", f.status());
         drop(a);
     }
 

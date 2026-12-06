@@ -253,8 +253,8 @@ impl Action {
                 "実行中のコピー / 移動 / 削除 / 比較を中止、または絞り込みを解除",
             ),
             Action::Compare => Text::new(
-                "Compare the two folders (name / time / size / content) and mark the differences",
-                "左右のフォルダを比較（名前 / 日時 / サイズ / 内容）し、違う項目をマーク",
+                "Compare the two folders (name / time / size / content): mark the differences, or with sub-folders list them to copy",
+                "左右のフォルダを比較（名前 / 日時 / サイズ / 内容）。違う項目をマーク、サブフォルダ込みなら一覧にしてコピー",
             ),
             Action::TogglePreview => Text::new(
                 "Preview the file in the other pane, pointing out hidden text (on / off)",

@@ -169,8 +169,8 @@ pub fn mouse_section(lang: Lang) -> HelpSection {
             fixed(
                 l,
                 &["Double-click"],
-                "Directory lists and search results: go there",
-                "フォルダの一覧・内容検索の結果: そこへ移動",
+                "Directory lists, search results, sub-folder comparison: go there",
+                "フォルダの一覧・内容検索の結果・サブフォルダ比較: そこへ移動",
             ),
             fixed(
                 l,
@@ -362,6 +362,92 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 &["Esc", "Ctrl+c"],
                 "Stop the search; when stopped: close",
                 "検索を中止。止まっていれば閉じる",
+            ),
+        ],
+    });
+    out.push(HelpSection {
+        title: l.pick("In the compare menu", "フォルダ比較メニュー").into(),
+        entries: vec![
+            fixed(
+                l,
+                &["n", "t", "s", "c"],
+                "These folders only, by name / time / size / content: mark what to copy",
+                "このフォルダだけを名前 / 日時 / サイズ / 内容で比較し、コピーすべき項目をマーク",
+            ),
+            fixed(
+                l,
+                &["T", "S", "C"],
+                "Sub-folders too, by time / size / content: list the files that differ",
+                "サブフォルダも日時 / サイズ / 内容で比較し、違うファイルを一覧に",
+            ),
+            fixed(
+                l,
+                &["r"],
+                "Show the last sub-folder list again",
+                "前回のサブフォルダ比較の一覧をもう一度表示",
+            ),
+        ],
+    });
+    out.push(HelpSection {
+        title: l
+            .pick("In the sub-folder comparison list", "サブフォルダ比較の一覧")
+            .into(),
+        entries: vec![
+            fixed(
+                l,
+                &["Up", "Down", "PageUp", "PageDown"],
+                "Move (also j / k, Home / End)",
+                "移動（j / k、Home / End も可）",
+            ),
+            fixed(
+                l,
+                &["Space"],
+                "Select / unselect the file to copy",
+                "コピーするファイルを選ぶ / 外す",
+            ),
+            fixed(
+                l,
+                &["a"],
+                "Unselect all / select all (except files newer on the other side)",
+                "全解除 / 全選択（コピー先の方が新しいものは除く）",
+            ),
+            fixed(
+                l,
+                &["Tab"],
+                "Copy the other way (the selection starts over)",
+                "コピーの向きを反対に（選択は最初の状態に戻る）",
+            ),
+            fixed(
+                l,
+                &["c"],
+                "Copy the selected files into the same sub-folders (asks first; nothing is deleted)",
+                "選んだファイルを同じサブフォルダへコピー（確認あり。削除はしない）",
+            ),
+            fixed(l, &["Enter"], "Go to the file", "そのファイルへ移動"),
+            fixed(l, &["F5", "Ctrl+r"], "Compare again", "比べ直す"),
+            fixed(
+                l,
+                &["+", "-"],
+                "Only on the source side / only on the other side (never deleted)",
+                "コピー元にだけある / コピー先にだけある（削除はしない）",
+            ),
+            fixed(
+                l,
+                &[">", "<"],
+                "Newer on the source side / newer on the other side (not selected)",
+                "コピー元の方が新しい / コピー先の方が新しい（選択しない）",
+            ),
+            fixed(
+                l,
+                &["~", "!", "?"],
+                "Same time but different / a file against a folder or link / contents not checked",
+                "日時は同じだが中身が違う / ファイルとフォルダやリンク / 内容を確認できず",
+            ),
+            fixed(
+                l,
+                &["Esc", "Ctrl+c"],
+                "Stop the comparison; when stopped: close",
+                "比較を中止。止まっていれば閉じる",
             ),
         ],
     });

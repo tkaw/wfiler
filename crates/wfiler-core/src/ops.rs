@@ -207,6 +207,102 @@ pub fn copy_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -
     copy_at(&sd, &sn, &dd, &dn, overwrite, LinkFail::Skip, m)
 }
 
+/// Open (making them as needed) the folders between `root` and `dst`, a
+/// path below `root`, and return the folder `dst` goes in and its name.
+/// Used to copy single files into the same place of another folder tree.
+///
+/// The folders are walked from `root` without following links: a link
+/// (or a file) where a folder should be is refused, so a copy never lands
+/// somewhere else. Each name must also be one this system can hold
+/// safely (see [`crate::names`]: on Windows no device names such as
+/// `nul.txt`, no `name:stream`, no trailing dots). Folders made get the
+/// permissions of the folder at the same place above `src`, if any.
+pub(crate) fn prepare_dest(
+    root: &Path,
+    dst: &Path,
+    src: &Path,
+) -> io::Result<(Dir, std::ffi::OsString)> {
+    let rel = dst.strip_prefix(root).map_err(|_| {
+        err(
+            io::ErrorKind::InvalidInput,
+            "destination outside the folder",
+        )
+    })?;
+    let parts: Vec<&OsStr> = rel
+        .components()
+        .map(|c| match c {
+            std::path::Component::Normal(n) => Ok(n),
+            _ => Err(err(
+                io::ErrorKind::InvalidInput,
+                "unexpected path component",
+            )),
+        })
+        .collect::<io::Result<_>>()?;
+    let Some((last, folders)) = parts.split_last() else {
+        return Err(err(io::ErrorKind::InvalidInput, "no file name"));
+    };
+    for p in &parts {
+        if let Some(name) = p.to_str() {
+            check_name(name, false)?;
+        }
+    }
+    let mut dir = Dir::open(root)?;
+    let depth = parts.len();
+    for (i, name) in folders.iter().enumerate() {
+        match dir.stat(name) {
+            Ok(Kind::Dir) => {}
+            Ok(_) => {
+                return Err(err(
+                    io::ErrorKind::AlreadyExists,
+                    format!("not a folder: {}", dir.child(name).display()),
+                ))
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                dir.mkdir(name)?;
+                // The folder at the same depth above the source file.
+                if let Some(meta) = src
+                    .ancestors()
+                    .nth(depth - 1 - i)
+                    .and_then(|p| fs::symlink_metadata(p).ok())
+                    .filter(|m| m.is_dir())
+                {
+                    if let Ok(made) = dir.open_dir(name) {
+                        let _ = made.set_permissions(fsat::copy_permissions(&meta));
+                    }
+                }
+            }
+            Err(e) => return Err(e),
+        }
+        dir = dir.open_dir(name)?;
+    }
+    Ok((dir, last.to_os_string()))
+}
+
+/// Copy the file `src` to `name` in `dir` (see [`prepare_dest`]), like
+/// [`copy_with`] does: links in the source are refused, the download mark
+/// and the modification time are kept, set-user-ID bits are not.
+pub(crate) fn copy_file_into(
+    src: &Path,
+    dir: &Dir,
+    name: &OsStr,
+    overwrite: bool,
+    m: &mut dyn Monitor,
+) -> io::Result<()> {
+    check(m)?;
+    let (sd, sn) = fsat::split(src)?;
+    match sd.stat(&sn)? {
+        Kind::File => {}
+        Kind::Link => return Err(fsat::became_link(src)),
+        _ => {
+            return Err(err(
+                io::ErrorKind::InvalidInput,
+                format!("{} is not a file", src.display()),
+            ))
+        }
+    }
+    copy_at(&sd, &sn, dir, name, overwrite, LinkFail::Skip, m)
+}
+
 fn copy_at(
     sd: &Dir,
     sn: &OsStr,

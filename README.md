@@ -122,6 +122,10 @@ the details.
   treat them differently than they look: `CON`, `nul.txt`, a trailing dot or
   space, `file:stream`, `C:foo`, `../x`.
   ([Names you type](#names-you-type-for-rename-and-new-folders))
+- Syncing folders with their sub-folders copies only the files you select,
+  never deletes, leaves newer files on the other side alone unless you pick
+  them, and asks again about files that changed after the comparison.
+  ([Comparing with sub-folders](#comparing-with-sub-folders-and-copying-the-differences))
 
 **Looking never costs anything**
 
@@ -467,7 +471,7 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `o` | Open the active pane's directory in the other pane |
 | `O` | Go to the other pane's directory |
 | `w` | Swap the left and right panes |
-| `C` | Compare the two folders (name / time / size / content) and mark what differs |
+| `C` | Compare the two folders (name / time / size / content): mark what differs, or with sub-folders list the files to copy |
 | `Space` | Mark / unmark and move down |
 | `a` | Mark all / clear marks |
 | `.` | Show / hide hidden files |
@@ -570,6 +574,68 @@ differs, and the bottom of each pane shows the counts, for example
   checked.
 - Leaving either folder, refreshing, or a copy / move / delete clears the
   signs. Press `C` again to compare the new state.
+
+### Comparing with sub-folders and copying the differences
+
+The upper-case keys of the same menu look into the sub-folders too:
+`T` (time), `S` (size) or `C` (contents). The result is a list of the files
+that differ, with their path below the two folders, shown over the panes.
+Files are copied from the active pane's side to the other side; `Tab`
+turns that around.
+
+```
+ Copy left → right: /home/me/photos  →  /media/usb/photos
+ Compared by time: 4 differences in 1200 files (0.3s); selected 2 (5.1M)
+                                          left              │ right
+ [x] + 2026/12/new.jpg                    2.4M 12/05 10:12 │     -
+ [x] > 2026/11/edited.jpg                 2.7M 12/04 18:30 │  2.6M 11/30 09:01
+ [ ] < notes.txt                           812 11/01 08:00 │   901 12/05 22:40
+     - old/removed.jpg                       -             │  1.9M 2025/03/02
+```
+
+| Sign | Meaning | Selected at first |
+| --- | --- | --- |
+| `+` | Only on the source side | Yes |
+| `>` | Newer on the source side | Yes |
+| `<` | Newer on the other side: copying would replace a newer file | No |
+| `~` | Same time, but a different size or contents | No |
+| `-` | Only on the other side (shown, never deleted) | Cannot be selected |
+| `!` | A file on one side, a folder or link on the other | Cannot be selected |
+| `?` | Contents not checked (only in the cloud, unreadable, stopped) | No |
+
+| Key | Action |
+| --- | --- |
+| `Space` | Select / unselect the file |
+| `a` | Unselect all; when nothing is selected, select all (except `<`) |
+| `Tab` | Copy the other way (the selection starts over) |
+| `c` | Copy the selected files (asks first) |
+| `Enter` | Go to the file in the active pane (`C` then `r` shows the list again) |
+| `F5` / `Ctrl+r` | Compare again |
+| `Esc` | Stop the comparison; when stopped, close the list |
+| `Up` / `Down` / `j` / `k`, `PageUp` / `PageDown`, `Home` / `End` | Move |
+
+`c` asks once, with the number of files, their size, how many replace an
+older file, and a warning when one replaces a newer file. Then only the
+selected files are copied, each into the same sub-folder on the other side
+(made if missing), in the background like any copy: progress, `Esc` to
+stop, the download mark kept, set-user-ID bits dropped.
+
+- Nothing is ever deleted, and whole folders are never copied over: a
+  newer file on the other side stays unless you select it yourself.
+- A file that changed after the comparison (now newer on the other side,
+  or there when it was not) is asked about before it is replaced.
+- Links are never followed: a link where a folder should be on the other
+  side stops that file's copy instead of writing through it. Links in the
+  folders compared are left out and counted.
+- Each side stays on its own disk, never looks into system file systems
+  (`/proc`, ...) and never lists folders that are only in the cloud. A
+  folder left out on one side is left out on both, so its files do not
+  look missing.
+- Hidden files are compared only when both panes show them.
+- Names on the way must be valid for the destination (on Windows no device
+  names such as `nul.txt`, no `:`, no trailing dot or space).
+- Comparing contents reads only files of the same size. The walk stops
+  after 100,000 files and says so.
 
 ### Recent directories
 
@@ -1386,7 +1452,8 @@ crates/
                  (textcheck.rs), files AI assistants obey (aifiles.rs),
                  download marks kept in copies (origin.rs) and checks
                  for names typed by the user (names.rs), comparing
-                 the two panes' folders (compare.rs)
+                 the two panes' folders (compare.rs) and with their
+                 sub-folders, to copy the differences (foldersync.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
@@ -1403,7 +1470,10 @@ decides where the recent list and the bookmarks are saved
 the same way: `Filer::grep`, `Filer::grep_mut` and `Filer::grep_command`;
 poll `Filer::is_grepping` to redraw while it runs. A folder comparison is
 `Filer::compare(mode)`, `Filer::comparison` (counts, progress) and
-`Filer::diff(side, entry)` (the sign of one entry). The preview's state is
+`Filer::diff(side, entry)` (the sign of one entry). A comparison with
+sub-folders is `Filer::start_folder_sync(mode)`, then `Filer::folder_sync`,
+`Filer::folder_sync_mut` and `Filer::sync_command`, like the grep results;
+poll `Filer::is_syncing` to redraw while it runs. The preview's state is
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
 escaped pieces that say which finding they belong to.
 
