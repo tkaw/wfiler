@@ -788,7 +788,13 @@ mod tests {
     #[test]
     fn hostile_names_are_made_safe() {
         let tmp = tempfile::tempdir().unwrap();
-        let p = tmp.path().join("evil\x1b[2Jname\u{202E}txt.exe");
+        // Windows forbids control characters in names.
+        let name = if cfg!(windows) {
+            "evil\u{200B}name\u{202E}txt.exe"
+        } else {
+            "evil\x1b[2Jname\u{202E}txt.exe"
+        };
+        let p = tmp.path().join(name);
         fs::write(&p, "x").unwrap();
         let props = inspect(&p);
         for l in props.lines() {
