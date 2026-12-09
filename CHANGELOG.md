@@ -5,6 +5,17 @@
 What changed in each release of wfiler. The newest release comes first.
 The section for a version is also the text of its GitHub release.
 
+## Unreleased
+
+### Safety
+
+- `bookmarks.toml` is checked like the config file: it is not used while
+  someone else could change it. Settings files over 1 MiB are not read.
+- Looking for the editor skips relative `PATH` entries such as `.`, so a
+  program in the folder wfiler was started from is not run as the editor.
+- The "editing ..." line shown while an editor runs no longer prints control
+  characters of the file name to the terminal.
+
 ## 0.1.0
 
 The first release.

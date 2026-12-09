@@ -20,7 +20,9 @@
 //!
 //! The file is written like the recent directories: owner-only on Unix
 //! (0600 in a 0700 directory), replaced atomically, and read with a size
-//! cap. Names lose control characters, so they cannot drive the terminal.
+//! cap. Like the config file, it is not used when someone else could change
+//! it (see [`crate::trust`]): they could point a bookmark somewhere else.
+//! Names lose control characters, so they cannot drive the terminal.
 
 use std::fs;
 use std::io;
@@ -29,7 +31,10 @@ use std::time::SystemTime;
 
 use serde::Deserialize;
 
-use crate::recent::{read_capped, write_private};
+use crate::config::{self, ReadError};
+use crate::lang::Lang;
+use crate::recent::write_private;
+use crate::trust;
 
 /// The most bookmarks a file may hold.
 pub const MAX_BOOKMARKS: usize = 1000;
@@ -85,6 +90,27 @@ pub fn clean_name(name: &str) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// Why the bookmarks file is not used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Problem {
+    /// It cannot be read or parsed.
+    Read(String),
+    /// Someone else could have changed it.
+    Untrusted(trust::Problem),
+}
+
+impl Problem {
+    fn message(&self, lang: Lang) -> String {
+        match self {
+            Problem::Read(e) => e.clone(),
+            Problem::Untrusted(p) => {
+                let (why, hint) = (p.message(lang), p.hint(lang));
+                crate::tr!(lang, "{why}; {hint}", "{why}。{hint}")
+            }
+        }
+    }
+}
+
 /// The bookmarks, in list order.
 #[derive(Debug, Clone, Default)]
 pub struct Bookmarks {
@@ -96,7 +122,7 @@ pub struct Bookmarks {
     /// Size and time of the file when it was last read or written.
     stamp: Option<(u64, Option<SystemTime>)>,
     /// Why the file could not be read. Nothing is saved meanwhile.
-    problem: Option<String>,
+    problem: Option<Problem>,
 }
 
 impl Bookmarks {
@@ -116,7 +142,7 @@ impl Bookmarks {
             ..Bookmarks::default()
         };
         b.reload_if_changed();
-        let err = b.problem.clone();
+        let err = b.problem(Lang::En);
         (b, err)
     }
 
@@ -141,8 +167,13 @@ impl Bookmarks {
 
     /// Why the file could not be read, if it could not. Changes are
     /// refused until it is fixed.
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub fn problem(&self, lang: Lang) -> Option<String> {
+        self.problem.as_ref().map(|p| p.message(lang))
+    }
+
+    /// Whether the file could not be read (see [`Bookmarks::problem`]).
+    pub fn has_problem(&self) -> bool {
+        self.problem.is_some()
     }
 
     /// Read the file again if it changed on disk since it was last read
@@ -157,11 +188,13 @@ impl Bookmarks {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
                 let changed = self.problem.is_none();
-                self.problem = Some(e.to_string());
+                self.problem = Some(Problem::Read(e.to_string()));
                 return changed;
             }
         };
-        if stamp.is_some() && stamp == self.stamp {
+        // Fixing the permissions changes neither size nor time: check again.
+        let untrusted = matches!(self.problem, Some(Problem::Untrusted(_)));
+        if stamp.is_some() && stamp == self.stamp && !untrusted {
             return false;
         }
         let Some(_) = stamp else {
@@ -175,9 +208,14 @@ impl Bookmarks {
             return changed;
         };
         self.stamp = stamp;
-        let parsed = read_capped(&file)
-            .map_err(|e| e.to_string())
-            .and_then(|text| parse(&text, self.home.as_deref()));
+        let parsed = match config::read_file(&file) {
+            // Deleted just now: an empty list, as above.
+            Ok(text) => {
+                parse(&text.unwrap_or_default(), self.home.as_deref()).map_err(Problem::Read)
+            }
+            Err(ReadError::Io(e)) => Err(Problem::Read(e.to_string())),
+            Err(ReadError::Untrusted(p)) => Err(Problem::Untrusted(p)),
+        };
         match parsed {
             Ok(items) => {
                 let changed = items != self.items || self.problem.is_some();
@@ -186,7 +224,7 @@ impl Bookmarks {
                 changed
             }
             Err(e) => {
-                let changed = self.problem.as_deref() != Some(&e);
+                let changed = self.problem.as_ref() != Some(&e);
                 self.problem = Some(e);
                 changed
             }
@@ -197,7 +235,10 @@ impl Bookmarks {
     fn prepare(&mut self) -> io::Result<()> {
         self.reload_if_changed();
         match &self.problem {
-            Some(p) => Err(io::Error::new(io::ErrorKind::InvalidData, p.clone())),
+            Some(p) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                p.message(Lang::En),
+            )),
             None => Ok(()),
         }
     }
@@ -279,7 +320,10 @@ impl Bookmarks {
             return Ok(());
         };
         if let Some(p) = &self.problem {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, p.clone()));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                p.message(Lang::En),
+            ));
         }
         write_private(file, to_toml(&self.items).as_bytes())?;
         self.stamp = fs::metadata(file)
@@ -479,7 +523,7 @@ mod tests {
         // Different length, so the change is seen even with a coarse clock.
         fs::write(&file, broken).unwrap();
         assert!(b.reload_if_changed());
-        assert!(b.problem().is_some());
+        assert!(b.has_problem());
         assert_eq!(b.items().len(), 3);
         let e = b.add(&abs("x"), None).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::InvalidData);
@@ -494,7 +538,7 @@ mod tests {
         );
         fs::write(&file, text).unwrap();
         assert!(b.add(&abs("y"), None).unwrap());
-        assert!(b.problem().is_none());
+        assert!(!b.has_problem());
         assert_eq!(paths(&b), [fixed, abs("y")]);
         assert_eq!(b.nth(1).unwrap().name.as_deref(), Some("F"));
 
@@ -526,6 +570,31 @@ mod tests {
             assert_eq!(v["v"].as_str(), Some(s), "{text}");
         }
         assert_eq!(toml_string("C:\\Users"), "'C:\\Users'");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_others_can_change_is_not_used() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("bookmarks.toml");
+        let text = format!(
+            "[[bookmark]]\npath = {}\n",
+            toml_string(&abs("a").to_string_lossy())
+        );
+        fs::write(&file, &text).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+        let (mut b, err) = Bookmarks::load(&file, None);
+        assert!(err.unwrap().contains("other users"));
+        assert!(b.items().is_empty());
+        assert!(b.problem(Lang::Ja).unwrap().contains("chmod go-w"));
+        // Nothing is written to it either.
+        assert!(b.add(&abs("b"), None).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        // Fixed: used again.
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(b.add(&abs("b"), None).unwrap());
+        assert_eq!(paths(&b), [abs("a"), abs("b")]);
     }
 
     #[cfg(unix)]

@@ -24,7 +24,7 @@ pub const DEFAULT_MAX: usize = 50;
 /// The largest number allowed in the config file.
 pub const MAX_LIMIT: usize = 1000;
 /// Files larger than this are not read (they are not ours).
-pub(crate) const MAX_FILE_BYTES: u64 = 1 << 20;
+const MAX_FILE_BYTES: u64 = 1 << 20;
 const HEADER: &str = "# wfiler recent directories v1";
 
 /// The recently used directories, most recent first.
@@ -147,7 +147,7 @@ fn recordable(dir: &Path) -> bool {
 
 /// Read a small text file of ours (at most 1 MiB; invalid UTF-8 is
 /// replaced, not an error).
-pub(crate) fn read_capped(file: &Path) -> io::Result<String> {
+fn read_capped(file: &Path) -> io::Result<String> {
     let f = fs::File::open(file)?;
     if f.metadata()?.len() > MAX_FILE_BYTES {
         return Err(io::Error::new(

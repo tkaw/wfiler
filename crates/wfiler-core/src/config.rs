@@ -341,11 +341,15 @@ pub enum ReadError {
     Untrusted(trust::Problem),
 }
 
-/// Read the config file at `path`, but only if no one but its owner (or
-/// the administrators) can change it: it can name a program to run and
-/// turn safety checks off. `Ok(None)` when there is no file.
+/// The largest settings file read (config, bookmarks).
+pub const MAX_FILE_BYTES: u64 = 1 << 20;
+
+/// Read the settings file at `path`, but only if no one but its owner (or
+/// the administrators) can change it: the config can name a program to run
+/// and turn safety checks off. `Ok(None)` when there is no file. Files over
+/// [`MAX_FILE_BYTES`] are refused.
 pub fn read_file(path: &Path) -> Result<Option<String>, ReadError> {
-    let mut file = match File::open(path) {
+    let file = match File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ReadError::Io(e)),
@@ -353,8 +357,17 @@ pub fn read_file(path: &Path) -> Result<Option<String>, ReadError> {
     if let Some(problem) = trust::check(&file, path).map_err(ReadError::Io)? {
         return Err(ReadError::Untrusted(problem));
     }
+    if file.metadata().map_err(ReadError::Io)?.len() > MAX_FILE_BYTES {
+        return Err(ReadError::Io(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is too large (over 1 MiB)", path.display()),
+        )));
+    }
     let mut src = String::new();
-    file.read_to_string(&mut src).map_err(ReadError::Io)?;
+    // The cap holds even if the file grows meanwhile.
+    file.take(MAX_FILE_BYTES)
+        .read_to_string(&mut src)
+        .map_err(ReadError::Io)?;
     Ok(Some(src))
 }
 
@@ -511,6 +524,19 @@ mod tests {
             en, ja,
             "docs/config.example.ja.toml differs from the English one"
         );
+    }
+
+    #[test]
+    fn huge_config_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "# x\n").unwrap();
+        assert_eq!(read_file(&path).unwrap().as_deref(), Some("# x\n"));
+        std::fs::write(&path, vec![b'#'; MAX_FILE_BYTES as usize + 1]).unwrap();
+        let Err(ReadError::Io(e)) = read_file(&path) else {
+            panic!("a file over the cap was read");
+        };
+        assert!(e.to_string().contains("too large"), "{e}");
     }
 
     #[test]

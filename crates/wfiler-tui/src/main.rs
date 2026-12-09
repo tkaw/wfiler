@@ -16,7 +16,8 @@ use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
 use wfiler_core::{
     config::{self, ReadError},
-    launch, tr, Action, Bookmarks, Config, Filer, HelpOutcome, HelpView, Lang, Outcome, RecentDirs,
+    launch, sanitize, tr, Action, Bookmarks, Config, Filer, HelpOutcome, HelpView, Lang, Outcome,
+    RecentDirs,
 };
 
 const USAGE: &str = "\
@@ -194,7 +195,9 @@ fn edit(
         }
     };
     let lang = filer.lang();
-    let (file, program) = (path.display(), &editor[0]);
+    // Printed straight to the terminal, so control characters in a file
+    // name must not get through.
+    let (file, program) = (sanitize::path(path), sanitize::sanitize(&editor[0]));
     let result = suspend(terminal, config.mouse, || {
         // Shown while a GUI editor (e.g. notepad) keeps the terminal idle.
         println!(
@@ -336,9 +339,10 @@ fn load_bookmarks(filer: &mut Filer) -> Option<String> {
         filer.set_bookmarks(Bookmarks::in_memory());
         return None;
     };
-    let (bookmarks, err) = Bookmarks::load(&file, dirs::home_dir());
-    filer.set_bookmarks(bookmarks);
     let lang = filer.lang();
+    let (bookmarks, _) = Bookmarks::load(&file, dirs::home_dir());
+    let err = bookmarks.problem(lang);
+    filer.set_bookmarks(bookmarks);
     err.map(|e| {
         let file = file.display();
         tr!(

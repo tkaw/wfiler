@@ -75,9 +75,9 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | サブフォルダ込みの比較 | `foldersync.rs` (7) | たどる順と相対パス、最初に選ぶもの、向きの切り替えと全選択、同じサイズのファイルの内容、隠しファイル、ファイルとフォルダ、リンクをたどらない、名前の同一視、ペインの入れ替え |
 | プレビューと文字 | `preview.rs` (7)、`textcheck.rs` (11)、`sanitize.rs` (10) | 文字コード、バイナリの判定、エスケープ、種類ごとの検出、ふつうの文章では何も出ない |
 | 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (2)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
-| 設定とキー | `config.rs` (15)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
-| 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (6) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
-| その他のコア | `dialog.rs` (4)、`launch.rs` (5)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
+| 設定とキー | `config.rs` (16)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
+| 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (7) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
+| その他のコア | `dialog.rs` (4)、`launch.rs` (6)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
 | 端末のフロントエンド | `wfiler-tui` の `ui.rs` (16)、`input.rs` (8)、`mouse.rs` (4) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
 
 件数はこの文書を書いた時点のものです。今の一覧は `cargo test -- --list`
@@ -105,8 +105,8 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | 入力した名前の確認 | `names::tests::*`、`filer::tests::refused_name_asks_again_with_the_reason` | すべて（Windows の規則も `check_for` でどの OS でもテストする） |
 | クラウド上だけのファイルを読まない | `content::tests::dataless_flag`、`local_files_are_not_cloud_placeholders`、`reading_works_with_downloads_off`、CI の macOS 定数の確認 | 判定のみ。本物のクラウドのファイルは[手動確認](#リリース前の手動確認)が必要 |
 | grep が始めたディスクにとどまる | `grep::tests::stays_on_the_disk_it_started_on`、`skips_mounts_inside_the_folder`、`never_searches_proc_and_sys`、`volume::tests::*` | 主に Linux |
-| 本人しか変えられない設定だけを使う | `trust::tests::*` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
-| 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten` | すべて |
+| 本人しか変えられない設定とブックマークだけを使う | `trust::tests::*`、`bookmark::tests::file_others_can_change_is_not_used` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
+| 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten`、`config::tests::huge_config_file_is_refused` | すべて |
 | 安全な削除 | `filer::tests::delete_asks_first`、`delete_uses_trash_setting` | すべて |
 | フォルダ同期は選んだものだけをコピーする | `foldersync::tests::walks_sub_folders_and_selects_what_to_copy`、`flip_and_toggle`、`links_are_not_followed`、`filer::tests::folder_sync_lists_sub_folders_and_copies_the_selection`、`folder_sync_asks_when_the_destination_changed`、`folder_sync_never_writes_through_a_link` | すべて（`links_are_not_followed` と `folder_sync_never_writes_through_a_link` は Unix のみ） |
 

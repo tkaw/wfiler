@@ -243,8 +243,9 @@ name are passed as separate arguments; no shell ever sees a file name.
 | Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep or folder comparison; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
-| Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check) | [`trust.rs`](../crates/wfiler-core/src/trust.rs) |
+| Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs` |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
+| A program planted in the folder wfiler is started from runs as the editor | Relative `PATH` entries (`.`, empty) are skipped when looking for the editor | `launch.rs` |
 | A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
 
 ### Deliberate limits
@@ -289,6 +290,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #43 | Folder comparison marks what to copy, one level only, `C` in both presets | Compare then copy is the common sync; a recursive compare would be slow and harder to read, so it is left for later |
 | PR #44 | Comparison with sub-folders as a list of files to pick and copy (`T` / `S` / `C` in the compare menu), one way, no deletion | Marking a sub-folder would copy it whole over newer files; a list shows each file and its direction before anything is written |
 | 0.1.0 | Release text from CHANGELOG.md and CHANGELOG.ja.md, required for every release | Readers in both languages see what changed; generated notes would only list pull requests |
+| After 0.1.0 | Trust check and 1 MiB cap for `bookmarks.toml` too; editor lookup skips relative `PATH` entries; the "editing" line sanitizes the file name | Review of the settings files: a planted bookmark, a planted program or an escape sequence in a name must not get through |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.
