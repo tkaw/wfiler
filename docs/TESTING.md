@@ -194,6 +194,8 @@ off.
 - [ ] The Homebrew formula and Scoop manifest in the draft name the new
       version (step 5 of
       [Making a release](../README.md#making-a-release)).
+- [ ] The draft's text is this version's section of the changelog, in
+      English and Japanese, and its links work.
 
 ## Adding a test
 

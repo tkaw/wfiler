@@ -3,7 +3,8 @@ name: Release
 # Pushing a tag such as v0.2.0 builds wfiler for every supported platform and
 # creates a *draft* GitHub release with the archives, the .deb packages for
 # Linux, SHA256SUMS.txt and the Homebrew formula and Scoop manifest for the
-# release.
+# release. The release text is the version's section of CHANGELOG.md and
+# CHANGELOG.ja.md.
 # Nothing is public until a maintainer reviews the draft and publishes it.
 #
 # A pull request that changes this file, or a manual run (Actions > Release >
@@ -38,6 +39,12 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match workspace version $version"
             exit 1
           fi
+      - name: Release notes
+        # The notes come from CHANGELOG.md and CHANGELOG.ja.md; a version
+        # without its section there stops here, before anything is built.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n1)
+          .github/scripts/release-notes.sh "$version" "$GITHUB_REPOSITORY"
       - name: Package manifests script
         # Run it on stand-in archives, so a broken script shows up before a
         # tag is pushed.
@@ -110,7 +117,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="dev-${GITHUB_SHA::8}"; fi
           name="wfiler-${version}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp LICENSE README.md README.ja.md docs/config.example.toml docs/config.example.ja.toml "dist/$name/"
+          cp LICENSE README.md README.ja.md CHANGELOG.md CHANGELOG.ja.md docs/config.example.toml docs/config.example.ja.toml "dist/$name/"
           cd dist
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             cp "../target/${{ matrix.target }}/release/wfiler.exe" "$name/"
@@ -197,7 +204,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --generate-notes \
+            --draft --verify-tag --notes-file "$RUNNER_TEMP/notes.md" \
             --title "wfiler $GITHUB_REF_NAME"

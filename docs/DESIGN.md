@@ -288,6 +288,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #39 | `.deb` packages for Ubuntu and Debian | The usual way to install on the main Linux target |
 | PR #43 | Folder comparison marks what to copy, one level only, `C` in both presets | Compare then copy is the common sync; a recursive compare would be slow and harder to read, so it is left for later |
 | PR #44 | Comparison with sub-folders as a list of files to pick and copy (`T` / `S` / `C` in the compare menu), one way, no deletion | Marking a sub-folder would copy it whole over newer files; a list shows each file and its direction before anything is written |
+| 0.1.0 | Release text from CHANGELOG.md and CHANGELOG.ja.md, required for every release | Readers in both languages see what changed; generated notes would only list pull requests |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.
