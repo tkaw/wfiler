@@ -74,9 +74,9 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
 | Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
 | Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (2), `trust.rs` (5), `volume.rs` (3) | see the next table |
-| Settings and keys | `config.rs` (15), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
-| Saved lists | `recent.rs` (6), `bookmark.rs` (6) | private files, size caps, junk skipped, hand edits never overwritten |
-| Other core | `dialog.rs` (4), `launch.rs` (5), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
+| Settings and keys | `config.rs` (16), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
+| Saved lists | `recent.rs` (6), `bookmark.rs` (7) | private files, size caps, junk skipped, hand edits never overwritten |
+| Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
 | Terminal front end | `ui.rs` (16), `input.rs` (8), `mouse.rs` (4) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
 
 The numbers are the test counts when this document was written; `cargo
@@ -104,8 +104,8 @@ expected result without a decision recorded in DESIGN.md.
 | Typed names checked | `names::tests::*`; `filer::tests::refused_name_asks_again_with_the_reason` | all (the Windows rules are tested on every OS through `check_for`) |
 | Cloud-only files not read | `content::tests::dataless_flag`, `local_files_are_not_cloud_placeholders`, `reading_works_with_downloads_off`; CI's macOS constant check | logic only; a real cloud file needs the [manual check](#manual-checks-before-a-release) |
 | Grep stays on its disk | `grep::tests::stays_on_the_disk_it_started_on`, `skips_mounts_inside_the_folder`, `never_searches_proc_and_sys`; `volume::tests::*` | mostly Linux |
-| Config trusted only if private | `trust::tests::*` | Unix fully; on Windows only `own_new_file_is_trusted` |
-| Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten` | all |
+| Config and bookmarks trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used` | Unix fully; on Windows only `own_new_file_is_trusted` |
+| Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
 | Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
 | Folder sync copies only what was chosen | `foldersync::tests::walks_sub_folders_and_selects_what_to_copy`, `flip_and_toggle`, `links_are_not_followed`; `filer::tests::folder_sync_lists_sub_folders_and_copies_the_selection`, `folder_sync_asks_when_the_destination_changed`, `folder_sync_never_writes_through_a_link` | all (`links_are_not_followed` and `folder_sync_never_writes_through_a_link` are Unix only) |
 

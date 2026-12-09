@@ -350,7 +350,7 @@ impl Filer {
     }
 
     fn report_bookmark_problem(&mut self) {
-        if let Some(p) = self.bookmarks.problem() {
+        if let Some(p) = self.bookmarks.problem(self.lang) {
             let file = self
                 .bookmarks
                 .file()
@@ -367,7 +367,7 @@ impl Filer {
 
     /// Report a failed change to the bookmarks.
     fn bookmark_error(&mut self, e: io::Error) {
-        if e.kind() == io::ErrorKind::InvalidData && self.bookmarks.problem().is_some() {
+        if e.kind() == io::ErrorKind::InvalidData && self.bookmarks.has_problem() {
             self.report_bookmark_problem();
         } else {
             let file = self

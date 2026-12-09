@@ -1422,6 +1422,9 @@ above about each feature show its settings too.
 The config file can name the program wfiler runs as your editor and can
 turn safety checks off, so wfiler uses it only if no one else can change
 it. Otherwise it starts with the defaults and says why in the status bar.
+The same check applies to `bookmarks.toml` (someone else could point a
+bookmark elsewhere); until it passes, bookmarks are neither read nor saved.
+Files over 1 MiB are not read.
 
 - **Linux and macOS**: the file and every folder above it must belong to you
   (or root) and must not be writable by other users. Group write is fine

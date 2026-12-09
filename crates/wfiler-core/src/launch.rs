@@ -124,31 +124,40 @@ pub fn edit_command(editor: &[String], path: &Path) -> io::Result<Command> {
 }
 
 /// Find `name` on `PATH`, trying the `PATHEXT` extensions on Windows. A
-/// name that contains a path separator is checked as given.
+/// name that contains a path separator is checked as given. Relative
+/// `PATH` entries are skipped.
 pub fn find_program(name: &str) -> Option<PathBuf> {
-    let exts = executable_extensions();
-    let candidates = |base: PathBuf| {
-        exts.iter()
-            .map(move |e| {
-                let mut s = base.clone().into_os_string();
-                s.push(e);
-                PathBuf::from(s)
-            })
-            .collect::<Vec<_>>()
-    };
     if name.is_empty() {
         return None;
     }
     if Path::new(name).components().count() > 1 {
-        return candidates(PathBuf::from(name))
+        return candidates(Path::new(name))
             .into_iter()
             .find(|p| p.is_file());
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .filter(|d| !d.as_os_str().is_empty())
-        .flat_map(|d| candidates(d.join(name)))
+    search_path(name, &std::env::var_os("PATH")?)
+}
+
+/// Find `name` in the directories of `path` (a `PATH` value).
+fn search_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
+    // Relative entries ("." or an empty one) would find a program in the
+    // folder wfiler was started from, which may be a downloaded one.
+    std::env::split_paths(path)
+        .filter(|d| d.is_absolute())
+        .flat_map(|d| candidates(&d.join(name)))
         .find(|p| p.is_file())
+}
+
+/// `base` with each executable extension appended.
+fn candidates(base: &Path) -> Vec<PathBuf> {
+    executable_extensions()
+        .iter()
+        .map(|e| {
+            let mut s = base.as_os_str().to_os_string();
+            s.push(e);
+            PathBuf::from(s)
+        })
+        .collect()
 }
 
 fn executable_extensions() -> Vec<OsString> {
@@ -240,6 +249,22 @@ mod tests {
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(args, ["-n", "a b.txt"]);
         assert!(edit_command(&[], Path::new("x")).is_err());
+    }
+
+    #[test]
+    fn relative_path_entries_are_skipped() {
+        // cargo runs tests in the crate folder, which holds Cargo.toml.
+        let here = std::env::current_dir().unwrap();
+        assert!(here.join("Cargo.toml").is_file());
+        for entry in [".", "", "./"] {
+            let path = std::env::join_paths([entry]).unwrap();
+            assert_eq!(search_path("Cargo.toml", &path), None, "PATH={entry:?}");
+        }
+        let path = std::env::join_paths([&here]).unwrap();
+        assert_eq!(
+            search_path("Cargo.toml", &path),
+            Some(here.join("Cargo.toml"))
+        );
     }
 
     #[test]
