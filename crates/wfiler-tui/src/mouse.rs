@@ -476,7 +476,10 @@ mod tests {
         let inside = mouse(MouseEventKind::Down(MouseButton::Left), r.x + 1, r.y + 1);
         handle(&mut f, inside, &hits, &mut None, &mut clicks, now);
         assert!(f.properties().is_some());
-        let outside = mouse(MouseEventKind::Down(MouseButton::Left), 0, 0);
+        // The status line: the box can be as wide as the screen (a long
+        // temporary path on macOS), but never covers it.
+        assert!(!r.contains(Position::new(0, 19)));
+        let outside = mouse(MouseEventKind::Down(MouseButton::Left), 0, 19);
         handle(&mut f, outside, &hits, &mut None, &mut clicks, now);
         assert!(f.properties().is_none());
     }
