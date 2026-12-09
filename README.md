@@ -28,7 +28,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 - [Configuration](#configuration): [where the file goes](#where-the-config-file-goes),
   [creating it](#creating-the-config-file), [common settings](#common-settings),
   [who may change it](#who-may-change-the-config-file)
-- [Project layout](#project-layout), [Security](#security), [License](#license)
+- [Project layout](#project-layout), [Security](#security), [License](#license),
+  [Changelog](CHANGELOG.md)
 - For contributors: [design](docs/DESIGN.md) (structure, safety policy, decisions)
   and [test design](docs/TESTING.md) (what the tests guard, manual checks before a release)
 
@@ -1529,7 +1530,10 @@ Dependabot opens pull requests to update them and the crates.
 ### Making a release
 
 1. Set `version` in the root `Cargo.toml` (for example `0.2.0`), run
-   `cargo build` so `Cargo.lock` follows, and merge that to `main`.
+   `cargo build` so `Cargo.lock` follows, add a `## 0.2.0` section to
+   [CHANGELOG.md](CHANGELOG.md) and [CHANGELOG.ja.md](CHANGELOG.ja.md),
+   and merge that to `main`. The section becomes the release text; the
+   Release workflow stops if either file has none.
 2. Tag the merged commit and push the tag:
    ```sh
    git tag -a v0.2.0 -m "wfiler 0.2.0"
@@ -1541,7 +1545,8 @@ Dependabot opens pull requests to update them and the crates.
    and creates a **draft** release with the archives, the `.deb` packages,
    `SHA256SUMS.txt`, the Homebrew formula and Scoop manifest (plus
    provenance while the repository is public).
-4. Review the draft on the Releases page, edit the notes and publish it.
+4. Review the draft on the Releases page (its text is the changelog
+   section, in English and Japanese) and publish it.
 5. Update the Homebrew formula and the Scoop manifest. The draft carries
    `wfiler.rb` and `wfiler.json` for this version; once the release is
    published, put them in a pull request to `main`:

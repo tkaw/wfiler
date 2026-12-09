@@ -27,7 +27,8 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
 - [設定](#設定): [ファイルの置き場所](#設定ファイルの置き場所)、
   [作り方](#設定ファイルの作り方)、[よく使う設定](#よく使う設定)、
   [書き換えられる人の確認](#設定ファイルを書き換えられる人の確認)
-- [構成](#構成)、[セキュリティ](#セキュリティ)、[ライセンス](#ライセンス)
+- [構成](#構成)、[セキュリティ](#セキュリティ)、[ライセンス](#ライセンス)、
+  [変更履歴](CHANGELOG.ja.md)
 - 開発する人向け: [設計書](docs/DESIGN.ja.md)（構成、安全方針、決定の記録）と
   [テスト設計書](docs/TESTING.ja.md)（テストが守るもの、リリース前の手動確認）
 
@@ -1490,7 +1491,10 @@ Dependabot がそれらと crate の更新 PR を作ります。
 ### リリースの作り方
 
 1. ルートの `Cargo.toml` の `version` を上げ（例: `0.2.0`）、`cargo build` で
-   `Cargo.lock` を追従させて `main` にマージします。
+   `Cargo.lock` を追従させ、[CHANGELOG.md](CHANGELOG.md) と
+   [CHANGELOG.ja.md](CHANGELOG.ja.md) に `## 0.2.0` の節を書いて `main` に
+   マージします。この節がリリースの説明になり、どちらかに節がないと
+   Release ワークフローは止まります。
 2. マージしたコミットにタグを付けて push します。
    ```sh
    git tag -a v0.2.0 -m "wfiler 0.2.0"
@@ -1502,7 +1506,8 @@ Dependabot がそれらと crate の更新 PR を作ります。
    `SHA256SUMS.txt`、Homebrew の formula と Scoop の manifest（公開中なら
    provenance も）を付けた
    **下書き** リリースを作ります。
-4. Releases ページで下書きを確認し、説明を整えて公開します。
+4. Releases ページで下書き（説明は変更履歴の節を英日で並べたもの）を確認し、
+   公開します。
 5. Homebrew の formula と Scoop の manifest を更新します。下書きにはこの
    バージョン用の `wfiler.rb` と `wfiler.json` が付いています。リリースを
    公開したら、それを `main` へのプルリクエストにします。

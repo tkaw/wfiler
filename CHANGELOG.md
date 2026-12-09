@@ -1,0 +1,51 @@
+# Changelog
+
+**English** | [日本語](CHANGELOG.ja.md)
+
+What changed in each release of wfiler. The newest release comes first.
+The section for a version is also the text of its GitHub release.
+
+## 0.1.0
+
+The first release.
+
+### Features
+
+- Two-pane file manager for the terminal, for Windows, Linux and macOS,
+  with FD-style one-key commands. Keys can be changed in a TOML config file
+  (`fd` and `vim` presets).
+- Copy, move, delete (to the trash), rename and make directory. Copy, move
+  and delete run in the background with a progress bar and can be cancelled.
+- Incremental search, a name filter, and a content search (grep) that stays
+  on one disk.
+- Sorting by name, extension, size or time; size and time columns.
+- Recent folders, bookmarks, back and forward, lining up and swapping the
+  panes.
+- Comparing the two folders, with or without sub-folders, and copying the
+  differences (never deletes).
+- Preview of text files; opening files in their default app or a text
+  editor; mouse support.
+- Messages, dialogs and help in English or Japanese.
+
+### Safety
+
+- File names with control or invisible characters, or a right-to-left
+  override, are shown with visible stand-ins and a red `!`.
+- Opening a program, script, installer or a file with a download mark asks
+  first. Programs disguised as documents are recognized by their contents.
+- Files that run something when their folder is opened (`autorun.inf`,
+  `.vscode/tasks.json`, `.envrc`, Git hooks, ...) and files that AI coding
+  assistants obey (`CLAUDE.md`, `.mcp.json`, ...) are pointed out. The
+  preview shows text hidden from people but read by AI assistants.
+- Copy, move and delete never follow links. Copies drop the setuid bits and
+  keep the download mark (Mark of the Web, macOS quarantine).
+- Names that Windows would treat differently than they look (`CON`,
+  `nul.txt`, a trailing dot) are refused.
+- Cloud files that are not on this computer are never read.
+
+### Downloads
+
+- Archives for Windows (x86-64, ARM64), Linux (x86-64, ARM64, static) and
+  macOS (Apple silicon, Intel), `.deb` packages for Ubuntu and Debian,
+  `SHA256SUMS.txt` and a signed build provenance. The programs are not
+  code-signed; see "Unsigned binaries" in the README.
