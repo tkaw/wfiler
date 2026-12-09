@@ -490,13 +490,14 @@ Commands run immediately on a single key press, in the spirit of FD / AFX.
 | `v`, `F3` | Preview the file under the cursor in the other pane, pointing out hidden text (on / off) |
 | `J`, `Shift+Down` / `K`, `Shift+Up` | Scroll the preview a line (`Shift+PageDown` / `Shift+PageUp`: a page) |
 | `}` / `{` | Jump to the next / previous finding in the preview |
+| `i` | Properties of the entry under the cursor: size, times, permissions / attributes, safety checks |
 | `?`, `F1` | Show the key list |
 | `q` | Quit |
 
 A `vim` preset is also built in (`preset = "vim"` in the config file). It
 differs from the FD preset in these keys; everything else is the same
 (`Enter`, `e`, `Tab`, `b` / `B` / `1`-`9`, `/` / `n` / `N`, `f`, `s`, `r`,
-`O`, `w`, `C`, `?`, `q`, ...):
+`O`, `w`, `C`, `i`, `?`, `q`, ...):
 
 | Key | Action |
 | --- | --- |
@@ -894,6 +895,36 @@ editor runs and comes back, refreshed, when it exits. The editor is the
 config's `editor`, else `$VISUAL`, else `$EDITOR`, else `sensible-editor`,
 `editor`, `nano` or `vi` on Linux and macOS and `notepad` on Windows. A GUI editor
 works too if it waits until closed (e.g. `code --wait`).
+
+### File properties
+
+`i` shows the properties of the entry under the cursor (of the current
+folder on `..`) in a box over the panes. `Esc`, `q`, `i` or `Enter` closes
+it; the arrow and page keys scroll it.
+
+- **General**: name, location, kind (file, folder, link, pipe, device ...),
+  size in bytes and in short form. For a link: what it points to, as
+  written in the link, and whether that is a file, a folder or nothing
+  (a broken link). A folder's total size is not counted.
+- **Times**: modified, created and last accessed, to the second.
+- **Attributes**: hidden or not. On Linux and macOS the permissions
+  (`-rwxr-xr-x (0755)`), owner, group, setuid / setgid / sticky, hard
+  links and, on macOS, the lock flag; on Windows the file attributes
+  (read-only, hidden, system, archive, compressed, encrypted, online-only
+  ...).
+- **Safety**: what `Enter` would do: open right away, or ask first, with
+  every reason (a program, a disguised or double extension, a download
+  mark, execute permission, invisible characters in the name ...). Also
+  files that run something by themselves, files and folders AI tools read,
+  the address a file was downloaded from (when the browser recorded it),
+  and whether a file is only in the cloud.
+
+Looking is all it does: links are not followed, and a file that is only
+in the cloud (OneDrive, iCloud) is not read, so it is not downloaded (and
+its contents are not checked). Names, link targets, owner names and
+addresses are shown the same safe way as in the list. Owner names come
+from `/etc/passwd` and `/etc/group`; users known only to a directory
+service are shown by number.
 
 ### Safety when opening files
 
@@ -1457,7 +1488,8 @@ crates/
                  download marks kept in copies (origin.rs) and checks
                  for names typed by the user (names.rs), comparing
                  the two panes' folders (compare.rs) and with their
-                 sub-folders, to copy the differences (foldersync.rs)
+                 sub-folders, to copy the differences (foldersync.rs),
+                 the properties of one entry (properties.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
@@ -1479,7 +1511,10 @@ sub-folders is `Filer::start_folder_sync(mode)`, then `Filer::folder_sync`,
 `Filer::folder_sync_mut` and `Filer::sync_command`, like the grep results;
 poll `Filer::is_syncing` to redraw while it runs. The preview's state is
 `Filer::preview` (a `PreviewPanel`): `TextBody::segments` gives each line as
-escaped pieces that say which finding they belong to.
+escaped pieces that say which finding they belong to. `Action::Properties`
+opens `Filer::properties` (a `Properties`: headings and label / value
+rows, some marked to warn); pass keys to `Filer::properties_key` until it
+closes, and report the rows shown with `Properties::set_view`.
 
 Why the code is split this way, the safety policy behind each check and
 the main decisions are in [docs/DESIGN.md](docs/DESIGN.md). Which test

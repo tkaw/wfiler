@@ -199,6 +199,18 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 プログラムとファイル名は別々の引数で渡し、シェルがファイル名を
 解釈することはありません。
 
+### プロパティ（[`properties.rs`](../crates/wfiler-core/src/properties.rs)）
+
+`Properties::inspect` は画面を開いたときに 1 回だけ、1 項目のプロパティを
+集めます: 基本、日時、OS ごとの属性、安全の欄。安全の欄は開くときと同じ
+`safety::assess` を使うので、`Enter` で何を聞かれるかとその理由がいつも一致します。
+加えて自動実行と AI 向けファイルの検出結果、ダウンロード印にあるアドレスを示します。
+`symlink_metadata` と `read_link` を使うのでリンクはたどらずにリンク自体を説明し、
+クラウド上だけのファイルはメタデータしか見ません。名前・パス・アドレスはすべて
+コアで無害化するので、フロントエンドは行（`PropLine`）を描いて長い値を折り返す
+だけです。フォルダの合計サイズは数えません。UI のスレッドで木全体をたどることに
+なるからです。
+
 ## 安全方針
 
 ### 原則
@@ -236,7 +248,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | コピーで setuid のプログラムができる、FIFO やデバイスで固まる | setuid・setgid を落とし、パイプとデバイスは飛ばす | `ops.rs` |
 | コピーでダウンロードの出自が消える（wfiler は自分で中身をコピーする） | Mark of the Web、macOS の quarantine、XDG の出自属性をコピーする。失われたら報告する | [`origin.rs`](../crates/wfiler-core/src/origin.rs)、`job.rs` |
 | Windows が見た目と違う扱いをする名前の入力（`CON`、`nul.txt`、末尾の点、`a:stream`、`C:foo`、`../x`） | 理由を示して拒否する。Windows の規則は Windows で、`../x`・区切り文字・制御文字はどの OS でも拒否する | [`names.rs`](../crates/wfiler-core/src/names.rs) |
-| クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep・フォルダ比較では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs`、`compare.rs`、`foldersync.rs` |
+| クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep・フォルダ比較・プロパティ画面では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs`、`compare.rs`、`foldersync.rs`、`properties.rs` |
 | grep がネットワーク共有・別のディスク・`/proc` へ歩いていく | 頼まれない限り始めたディスクにとどまる。カーネルのファイルシステムは検索しない | [`volume.rs`](../crates/wfiler-core/src/volume.rs)、`grep.rs` |
 | フォルダ同期が新しいファイルを上書きする、削除する、反対側のリンクで行き先を変えられる | 選んだファイルだけをコピーし、フォルダごとのコピーも削除もしない。コピー先の新しいファイルは最初は選ばない。比較の後で変わったファイルは確認する。途中のフォルダはリンクをたどらずに開く | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs)、`job.rs`、`ops.rs` |
 | 他人が設定ファイルを書き換え、自分のプログラムを「エディタ」として動かしたり確認を切ったりする | 他の利用者が変更できない場合だけ設定を使う（OpenSSH と同様の確認）。`bookmarks.toml` も同じ。1 MiB を超える設定ファイルは読まない | [`trust.rs`](../crates/wfiler-core/src/trust.rs)、`config.rs`、`bookmark.rs` |
@@ -287,6 +299,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | PR #44 | サブフォルダ込みの比較は、選んでコピーするファイルの一覧にする（比較メニューの `T` / `S` / `C`）。一方向で削除なし | サブフォルダに印を付けるとフォルダごと新しいファイルの上に上書きされる。一覧なら書き込む前にファイルごとの向きが見える |
 | 0.1.0 | リリースの説明は CHANGELOG.md と CHANGELOG.ja.md から作り、どのリリースにも必須 | 両方の言語の読者に変更点が伝わる。自動生成ではプルリクエストの一覧にしかならない |
 | 0.1.0 の後 | `bookmarks.toml` にも信頼確認と 1 MiB の上限。エディタ探しで `PATH` の相対の要素を使わない。「編集中」の表示でファイル名を無害化 | 設定ファイルまわりの点検: 仕込まれたブックマーク、仕込まれたプログラム、名前の中のエスケープ列を通さない |
+| 0.1.0 の後 | `i` でプロパティ画面（両プリセット）。安全の欄は開くときの確認をそのまま使う。フォルダの合計サイズは出さない | 印が付いた理由を 1 か所で見られる。別の規則を作ると開くときの動作と食い違いうる。フォルダを数えると何分もかかることがある |
 
 新しい決定がこれらを変えるときは、古い行を書き換えずに行を足し、どれを
 置き換えるかを書きます。

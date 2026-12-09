@@ -7,6 +7,15 @@ The section for a version is also the text of its GitHub release.
 
 ## Unreleased
 
+### Features
+
+- `i` shows the properties of the entry under the cursor: size, times
+  (modified, created, accessed), permissions, owner and group (Linux,
+  macOS) or file attributes (Windows), where a link points, and what the
+  safety checks say about it (whether opening asks first and why, download
+  address, files that run by themselves, files AI tools read, cloud-only
+  files). Links are not followed and cloud-only files are not read.
+
 ### Safety
 
 - `bookmarks.toml` is checked like the config file: it is not used while

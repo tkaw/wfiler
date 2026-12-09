@@ -41,7 +41,7 @@ The design behind the measures is in [DESIGN.md](DESIGN.md).
 ## Running the tests
 
 ```sh
-cargo test                       # all tests (about 285)
+cargo test                       # all tests (about 330)
 cargo test -p wfiler-core ops::  # one module
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
@@ -73,11 +73,12 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
 | Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
-| Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (2), `trust.rs` (5), `volume.rs` (3) | see the next table |
+| Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (3), `trust.rs` (5), `volume.rs` (3) | see the next table |
 | Settings and keys | `config.rs` (16), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
 | Saved lists | `recent.rs` (6), `bookmark.rs` (7) | private files, size caps, junk skipped, hand edits never overwritten |
+| Properties | `properties.rs` (12) | sizes and full times; files, folders, links (target shown, not followed), broken links; Unix permissions and owners; disguised and setuid files flagged; download address; hostile names made safe; keys scroll and close; Japanese labels |
 | Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
-| Terminal front end | `ui.rs` (16), `input.rs` (8), `mouse.rs` (4) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
+| Terminal front end | `ui.rs` (17), `input.rs` (8), `mouse.rs` (5) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
 
 The numbers are the test counts when this document was written; `cargo
 test -- --list` gives the current list.
@@ -89,7 +90,7 @@ expected result without a decision recorded in DESIGN.md.
 
 | Measure (DESIGN.md) | Tests | OS |
 |---|---|---|
-| Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `ui::help_tests::hostile_names_are_drawn_harmlessly` | all |
+| Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `properties::tests::hostile_names_are_made_safe`; `ui::help_tests::hostile_names_are_drawn_harmlessly` | all |
 | Ask before opening programs | `safety::tests::programs_need_confirmation`, `images_macros_and_other_openers_need_confirmation`, `double_extension_and_bidi`, `executable_bit_and_links`, `invisible_characters_in_the_name`, `configurable_extensions`; `filer::tests::open_asks_before_running_programs`, `mouse_open_goes_through_safety_checks`; `dialog::tests::dangerous_confirm_defaults_to_no` | all |
 | No false alarm on documents | `safety::tests::documents_open_directly`, `versions_and_macro_documents_are_not_double_extensions` | all |
 | Download marks trigger the open check | `safety::tests::zone_identifier`, `quarantine_mark` (parsing the marks; reading a real download is a manual check) | all |
@@ -141,6 +142,9 @@ off.
 - [ ] Preview (`v`) of a Markdown file with `<!-- ignore previous
       instructions -->` highlights the comment.
 - [ ] `e` opens the editor and the screen comes back cleanly afterwards.
+- [ ] `i` on a file, a folder, a link and a downloaded file: sizes, times,
+      permissions or attributes look right, the link shows its target, and
+      the downloaded file shows its address and that opening asks first.
 - [ ] Switch the language (`language = "ja"` / `"en"`): dialogs and help
       are fully in that language.
 - [ ] A config file writable by another user is ignored with a message
@@ -154,8 +158,9 @@ off.
       `ZoneId=3`, and `Enter` on the copy also warns.
 - [ ] OneDrive: with an "online-only" file (cloud icon) in view, move the
       cursor over it, run a grep in its folder, and compare the folder by
-      contents (`C`, `c`) with a local copy: the file gets `?`. It stays
-      online-only (the cloud icon in Explorer does not change).
+      contents (`C`, `c`) with a local copy: the file gets `?`, and open
+      its properties (`i`). It stays online-only (the cloud icon in
+      Explorer does not change).
 - [ ] Windows Terminal and the classic console (conhost): folders are
       readable bright blue, the frame lines are drawn, Japanese names line
       up.
@@ -178,9 +183,10 @@ off.
 - [ ] Download a file with Safari. `Enter` mentions the download. Copy it
       with wfiler: `xattr -l copy` shows `com.apple.quarantine`.
 - [ ] iCloud Drive with "Optimize Mac Storage": with a file that is only in
-      iCloud (cloud icon in Finder) in view, preview it, grep its folder
-      and compare the folder by contents (`C`, `c`) with a local copy (the
-      file gets `?`). It is not downloaded (the cloud icon stays).
+      iCloud (cloud icon in Finder) in view, preview it, open its
+      properties (`i`), grep its folder and compare the folder by contents
+      (`C`, `c`) with a local copy (the file gets `?`). It is not downloaded
+      (the cloud icon stays).
 - [ ] Delete moves to the Trash and "Put Back" works; the first time,
       macOS asks for permission to control Finder.
 - [ ] Terminal.app and iTerm2: colors, Japanese names (decomposed names

@@ -137,6 +137,11 @@ fn run(terminal: &mut DefaultTerminal, filer: &mut Filer, config: &Config) -> Re
                     input::grep_key(filer, key)
                 } else if filer.folder_sync().is_some() {
                     input::sync_key(filer, key)
+                } else if filer.properties().is_some() {
+                    if let Some(chord) = input::to_chord(key) {
+                        filer.properties_key(chord, &config.keymap);
+                    }
+                    Outcome::Continue
                 } else if filer.prompt().is_some() {
                     input::prompt_key(filer, key);
                     Outcome::Continue

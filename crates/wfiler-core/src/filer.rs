@@ -16,6 +16,7 @@ use crate::entry::{Entry, EntryKind};
 use crate::foldersync::{FolderSync, SyncCommand};
 use crate::grep::{Grep, GrepCommand, GrepSettings};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress, SyncCopy};
+use crate::keymap::{KeyChord, Keymap};
 use crate::lang::Lang;
 use crate::launch;
 use crate::names;
@@ -23,6 +24,7 @@ use crate::ops;
 use crate::pane::Pane;
 use crate::picker::{Picker, PickerCommand, PickerKind};
 use crate::preview::{PreviewPanel, PreviewSettings};
+use crate::properties::{Properties, PropertiesOutcome};
 use crate::recent::RecentDirs;
 use crate::safety::{self, OpenPolicy};
 use crate::scan::{Checks, Scanner};
@@ -160,6 +162,8 @@ pub struct Filer {
     recent_error_shown: bool,
     /// The open directory list (recent directories or bookmarks), if any.
     picker: Option<Picker>,
+    /// The open properties screen, if any.
+    properties: Option<Properties>,
     /// Bookmarked directories (kept in memory until
     /// [`Filer::set_bookmarks`]).
     bookmarks: Bookmarks,
@@ -231,6 +235,7 @@ impl Filer {
             recorded: [None, None],
             recent_error_shown: false,
             picker: None,
+            properties: None,
             bookmarks: Bookmarks::in_memory(),
             preview: PreviewPanel::default(),
             mark_ai_files: true,
@@ -303,6 +308,47 @@ impl Filer {
 
     pub fn picker_mut(&mut self) -> Option<&mut Picker> {
         self.picker.as_mut()
+    }
+
+    /// The open properties screen, if any. While it is open,
+    /// [`Filer::apply`] does nothing; pass keys to
+    /// [`Filer::properties_key`].
+    pub fn properties(&self) -> Option<&Properties> {
+        self.properties.as_ref()
+    }
+
+    pub fn properties_mut(&mut self) -> Option<&mut Properties> {
+        self.properties.as_mut()
+    }
+
+    /// A key on the properties screen: scrolls, or closes it.
+    pub fn properties_key(&mut self, chord: KeyChord, keymap: &Keymap) {
+        if let Some(p) = self.properties.as_mut() {
+            if p.handle_key(chord, keymap) == PropertiesOutcome::Close {
+                self.properties = None;
+            }
+        }
+    }
+
+    pub fn close_properties(&mut self) {
+        self.properties = None;
+    }
+
+    /// Open the properties of the entry under the cursor (of the
+    /// directory itself on `..`).
+    fn show_properties(&mut self) {
+        let pane = self.active_pane();
+        let path = match pane.current() {
+            Some(e) if e.kind == EntryKind::Parent => pane.cwd().to_path_buf(),
+            Some(e) => e.path.clone(),
+            None => pane.cwd().to_path_buf(),
+        };
+        self.properties = Some(Properties::inspect(
+            &path,
+            &self.open_policy,
+            self.mark_ai_files,
+            self.lang,
+        ));
     }
 
     fn open_recent(&mut self) {
@@ -1334,7 +1380,11 @@ impl Filer {
     /// Ignored while a dialog is open. An open search or filter line is
     /// finished first, as if Enter was pressed.
     pub fn click(&mut self, side: Side, row: Option<usize>) -> bool {
-        if self.dialog.is_some() || self.picker.is_some() || self.grep_shown {
+        if self.dialog.is_some()
+            || self.picker.is_some()
+            || self.grep_shown
+            || self.properties.is_some()
+        {
             return false;
         }
         if self.prompt.is_some() {
@@ -1375,6 +1425,7 @@ impl Filer {
             || self.prompt.is_some()
             || self.picker.is_some()
             || self.grep_shown
+            || self.properties.is_some()
         {
             return;
         }
@@ -1411,6 +1462,7 @@ impl Filer {
             || self.picker.is_some()
             || self.grep_shown
             || self.sync_shown
+            || self.properties.is_some()
         {
             return Outcome::Continue;
         }
@@ -1471,6 +1523,10 @@ impl Filer {
         let result: io::Result<()> = match action {
             Action::Quit => return Outcome::Quit,
             Action::Help => return Outcome::ShowHelp,
+            Action::Properties => {
+                self.show_properties();
+                Ok(())
+            }
             Action::TogglePreview => {
                 let on = !self.preview.is_on();
                 self.preview.set_on(on);

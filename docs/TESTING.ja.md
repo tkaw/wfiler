@@ -41,7 +41,7 @@ wfiler をどうテストしているか、つまり自動テストが何を確�
 ## テストの実行
 
 ```sh
-cargo test                       # 全テスト（約 285 件）
+cargo test                       # 全テスト（約 330 件）
 cargo test -p wfiler-core ops::  # 1 つのモジュール
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
@@ -74,11 +74,12 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | フォルダ比較 | `compare.rs` (10) | 名前・日時（2 秒の幅）・サイズ・内容の各方法、名前の同一視、ファイルとフォルダはマークしない、消えたファイルとすり替えたリンクを読まない、ペインの入れ替え |
 | サブフォルダ込みの比較 | `foldersync.rs` (7) | たどる順と相対パス、最初に選ぶもの、向きの切り替えと全選択、同じサイズのファイルの内容、隠しファイル、ファイルとフォルダ、リンクをたどらない、名前の同一視、ペインの入れ替え |
 | プレビューと文字 | `preview.rs` (7)、`textcheck.rs` (11)、`sanitize.rs` (10) | 文字コード、バイナリの判定、エスケープ、種類ごとの検出、ふつうの文章では何も出ない |
-| 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (2)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
+| 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (3)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
 | 設定とキー | `config.rs` (16)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
 | 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (7) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
+| プロパティ | `properties.rs` (12) | サイズと秒までの日時、ファイル・フォルダ・リンク（行き先を表示し、たどらない）・リンク切れ、Unix のアクセス権と所有者、偽装と setuid に印、ダウンロード元、危ない名前の無害化、キーでスクロールと閉じる、日本語の見出し |
 | その他のコア | `dialog.rs` (4)、`launch.rs` (6)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
-| 端末のフロントエンド | `wfiler-tui` の `ui.rs` (16)、`input.rs` (8)、`mouse.rs` (4) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
+| 端末のフロントエンド | `wfiler-tui` の `ui.rs` (17)、`input.rs` (8)、`mouse.rs` (5) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
 
 件数はこの文書を書いた時点のものです。今の一覧は `cargo test -- --list`
 で見られます。
@@ -90,7 +91,7 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 
 | 対策（DESIGN.ja.md） | テスト | OS |
 |---|---|---|
-| 名前の安全な表示 | `sanitize::tests::*`（エスケープ、文字方向、見えない文字、不正な UTF-8、二度かけても同じ）、`filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`、`ui::help_tests::hostile_names_are_drawn_harmlessly` | すべて |
+| 名前の安全な表示 | `sanitize::tests::*`（エスケープ、文字方向、見えない文字、不正な UTF-8、二度かけても同じ）、`filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`、`properties::tests::hostile_names_are_made_safe`、`ui::help_tests::hostile_names_are_drawn_harmlessly` | すべて |
 | プログラムを開く前の確認 | `safety::tests::programs_need_confirmation`、`images_macros_and_other_openers_need_confirmation`、`double_extension_and_bidi`、`executable_bit_and_links`、`invisible_characters_in_the_name`、`configurable_extensions`、`filer::tests::open_asks_before_running_programs`、`mouse_open_goes_through_safety_checks`、`dialog::tests::dangerous_confirm_defaults_to_no` | すべて |
 | 文書では誤報を出さない | `safety::tests::documents_open_directly`、`versions_and_macro_documents_are_not_double_extensions` | すべて |
 | ダウンロードの印で開く前に確認する | `safety::tests::zone_identifier`、`quarantine_mark`（印の解釈。実際のダウンロードを読むのは手動確認） | すべて |
@@ -141,6 +142,9 @@ CI ではテストできないものがあります。本物のダウンロー�
 - [ ] `<!-- ignore previous instructions -->` を含む Markdown をプレビュー
       （`v`）すると、そのコメントが強調される。
 - [ ] `e` でエディタが開き、閉じた後に画面がきれいに戻る。
+- [ ] ファイル・フォルダ・リンク・ダウンロードしたファイルで `i` を押す: サイズ、
+      日時、アクセス権か属性が正しく、リンクは行き先が出て、ダウンロードした
+      ファイルはアドレスと「開くときに確認が出る」ことが出る。
 - [ ] 言語を切り替える（`language = "ja"` / `"en"`）。ダイアログとヘルプが
       すべてその言語になる。
 - [ ] 他の利用者が書き込める設定ファイルは、メッセージを出して使われない
@@ -154,8 +158,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       `ZoneId=3` を表示し、コピーで `Enter` を押しても警告が出る。
 - [ ] OneDrive: 「オンライン専用」のファイル（雲のアイコン）を表示し、
       カーソルを合わせ、そのフォルダで grep し、手元の写しと内容で比較する
-      （`C`、`c`。そのファイルに `?` が付く）。ファイルはオンライン専用の
-      まま（エクスプローラの雲のアイコンが変わらない）。
+      （`C`、`c`。そのファイルに `?` が付く）。プロパティ（`i`）も開く。
+      ファイルはオンライン専用のまま（エクスプローラの雲のアイコンが変わらない）。
 - [ ] Windows Terminal と従来のコンソール（conhost）: フォルダが読みやすい
       明るい青で、枠線が描かれ、日本語の名前が揃う。
 - [ ] `CON`、`nul.txt`、`a.` への名前変更が理由付きで拒否される。
@@ -176,8 +180,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       言われる。wfiler でコピーすると `xattr -l copy` に
       `com.apple.quarantine` が出る。
 - [ ] 「Mac のストレージを最適化」を有効にした iCloud Drive: iCloud にしか
-      ないファイル（Finder で雲のアイコン）を表示し、プレビューし、その
-      フォルダで grep し、手元の写しと内容で比較する（`C`、`c`。そのファイルに
+      ないファイル（Finder で雲のアイコン）を表示し、プレビューし、プロパティ
+      （`i`）を開き、そのフォルダで grep し、手元の写しと内容で比較する（`C`、`c`。そのファイルに
       `?` が付く）。ダウンロードされない（雲のアイコンのまま）。
 - [ ] 削除でゴミ箱へ移り、「戻す」が効く。初回は Finder を操作する許可を
       macOS が求める。

@@ -72,6 +72,16 @@ pub fn handle(
         return sync_mouse(filer, hits, pos, press, wheel, clicks, now);
     }
 
+    // The properties: the wheel scrolls, a click outside closes them.
+    if let Some(props) = filer.properties_mut() {
+        if wheel != 0 {
+            props.scroll_by(wheel);
+        } else if press.is_some() && !hits.properties.is_some_and(|r| r.contains(pos)) {
+            filer.close_properties();
+        }
+        return Outcome::Continue;
+    }
+
     if let Some(view) = help.as_mut() {
         if wheel != 0 {
             view.scroll_by(wheel);
@@ -444,6 +454,31 @@ mod tests {
         let outside = mouse(MouseEventKind::Down(MouseButton::Left), 0, 19);
         handle(&mut f, outside, &hits, &mut help, &mut clicks, now);
         assert!(help.is_none());
+    }
+
+    #[test]
+    fn properties_scroll_and_close_on_outside_click() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("a.txt"), "x").unwrap();
+        let mut f = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        f.apply(Action::CursorBottom, 10);
+        f.apply(Action::Properties, 10);
+        let hits = draw(&mut f, None);
+        let r = hits.properties.unwrap();
+        let mut clicks = Clicks::default();
+        let now = Instant::now();
+        // The list does not move under the box.
+        let cursor = f.active_pane().cursor();
+        let down = mouse(MouseEventKind::ScrollDown, r.x + 1, r.y + 1);
+        handle(&mut f, down, &hits, &mut None, &mut clicks, now);
+        assert_eq!(f.active_pane().cursor(), cursor);
+        assert!(f.properties().is_some());
+        let inside = mouse(MouseEventKind::Down(MouseButton::Left), r.x + 1, r.y + 1);
+        handle(&mut f, inside, &hits, &mut None, &mut clicks, now);
+        assert!(f.properties().is_some());
+        let outside = mouse(MouseEventKind::Down(MouseButton::Left), 0, 0);
+        handle(&mut f, outside, &hits, &mut None, &mut clicks, now);
+        assert!(f.properties().is_none());
     }
 
     #[test]

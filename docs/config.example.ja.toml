@@ -105,6 +105,7 @@ mouse = true
 # preview_page_up = ["Shift+PageUp"]
 # preview_next_finding = ["}"]   # 次 / 前の指摘箇所へ移動
 # preview_prev_finding = ["{"]
+# properties = ["i"]        # サイズ・日時・アクセス権 / 属性・安全確認の結果を表示
 
 # 起動時の両ペインの並び順。実行中は "sort"（s）で変えられます。
 [sort]

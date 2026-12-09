@@ -202,6 +202,19 @@ A file opens in its default app detached from the terminal. The editor runs
 in the foreground while the front end suspends the TUI. Program and file
 name are passed as separate arguments; no shell ever sees a file name.
 
+### Properties ([`properties.rs`](../crates/wfiler-core/src/properties.rs))
+
+`Properties::inspect` gathers the properties of one entry once, when the
+screen opens: general facts, times, OS attributes and a safety section. The
+safety section runs the same `safety::assess` as opening, so it always
+says exactly what `Enter` would ask and why, plus the auto-run and AI-file
+findings and the download address from the origin marks. It uses
+`symlink_metadata` and `read_link`, so a link is described, not followed;
+a cloud-only file gets only its metadata. Every name, path and address is
+sanitized in the core, so a front end only draws rows (`PropLine`) and
+wraps long values. Folder sizes are not counted: that would walk the whole
+tree on the UI thread.
+
 ## Safety policy
 
 ### Principles
@@ -240,7 +253,7 @@ name are passed as separate arguments; no shell ever sees a file name.
 | A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes and devices are skipped | `ops.rs` |
 | A copy "launders" a download (wfiler copies the bytes itself) | Mark of the Web, macOS quarantine and XDG origin attributes are copied; a lost mark is reported | [`origin.rs`](../crates/wfiler-core/src/origin.rs), `job.rs` |
 | A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
-| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep or folder comparison; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs` |
+| Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep, folder comparison or the properties screen; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs`, `properties.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
 | Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs` |
@@ -291,6 +304,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #44 | Comparison with sub-folders as a list of files to pick and copy (`T` / `S` / `C` in the compare menu), one way, no deletion | Marking a sub-folder would copy it whole over newer files; a list shows each file and its direction before anything is written |
 | 0.1.0 | Release text from CHANGELOG.md and CHANGELOG.ja.md, required for every release | Readers in both languages see what changed; generated notes would only list pull requests |
 | After 0.1.0 | Trust check and 1 MiB cap for `bookmarks.toml` too; editor lookup skips relative `PATH` entries; the "editing" line sanitizes the file name | Review of the settings files: a planted bookmark, a planted program or an escape sequence in a name must not get through |
+| After 0.1.0 | Properties screen on `i` (both presets): its safety section reuses the open check; no folder sizes | One place to see why a file is flagged; a second set of rules could disagree with what opening does, and counting a folder could take minutes |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.
