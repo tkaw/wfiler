@@ -103,6 +103,7 @@ mouse = true
 # preview_page_up = ["Shift+PageUp"]
 # preview_next_finding = ["}"]   # jump to the next / previous finding
 # preview_prev_finding = ["{"]
+# properties = ["i"]        # size, times, permissions / attributes, safety checks
 
 # The order both panes start with. Change it at run time with "sort" (s).
 [sort]

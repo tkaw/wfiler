@@ -79,7 +79,7 @@ const GROUPS: &[(Text, &[Action])] = &[
     ),
     (
         Text::new("Open and edit", "開く・編集"),
-        &[Action::Open, Action::Edit],
+        &[Action::Open, Action::Edit, Action::Properties],
     ),
     (
         Text::new("Preview", "プレビュー"),
@@ -485,6 +485,20 @@ pub fn sections(keymap: &Keymap, lang: Lang) -> Vec<HelpSection> {
                 "Pick the answer shown with that letter",
                 "その文字が付いた答えを選ぶ",
             ),
+        ],
+    });
+    out.push(HelpSection {
+        title: l.pick("In the properties", "プロパティ画面").into(),
+        entries: vec![
+            fixed(l, &["Up", "Down", "j", "k"], "Scroll", "スクロール"),
+            fixed(
+                l,
+                &["PageUp", "PageDown", "Space"],
+                "Scroll a page",
+                "1 ページスクロール",
+            ),
+            fixed(l, &["Home", "End", "g", "G"], "Top / bottom", "先頭 / 末尾"),
+            fixed(l, &["Esc", "q", "i", "Enter"], "Close", "閉じる"),
         ],
     });
     out.push(HelpSection {

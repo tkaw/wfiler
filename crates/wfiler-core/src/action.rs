@@ -86,6 +86,9 @@ pub enum Action {
     /// Jump to the next / previous finding in the preview.
     PreviewNextFinding,
     PreviewPrevFinding,
+    /// Show the properties of the entry under the cursor: size, times,
+    /// permissions or attributes, and what the safety checks say.
+    Properties,
     /// Show the list of key bindings.
     Help,
     Quit,
@@ -147,6 +150,7 @@ impl Action {
         (Action::PreviewPageUp, "preview_page_up"),
         (Action::PreviewNextFinding, "preview_next_finding"),
         (Action::PreviewPrevFinding, "preview_prev_finding"),
+        (Action::Properties, "properties"),
         (Action::Help, "help"),
         (Action::Quit, "quit"),
     ];
@@ -275,6 +279,10 @@ impl Action {
             Action::PreviewPrevFinding => Text::new(
                 "Previous finding in the preview",
                 "プレビューで前の検出箇所へ",
+            ),
+            Action::Properties => Text::new(
+                "Properties: size, times, permissions / attributes, safety checks",
+                "プロパティ（サイズ・日時・アクセス権 / 属性・安全確認の結果）",
             ),
             Action::Help => Text::new("Show this help", "このヘルプを表示"),
             Action::Quit => Text::new("Quit", "終了"),

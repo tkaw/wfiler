@@ -15,7 +15,7 @@ use wfiler_core::textcheck;
 use wfiler_core::{
     tr, Action, Choice, Clock, Colors, Column, Dialog, Diff, Entry, EntryKind, Filer, Grep,
     GrepCommand, HelpLine, HelpView, Keymap, Lang, LineInput, Picker, PickerCommand, Progress,
-    Prompt, PromptKind, Side, SyncCommand, SyncItem, SyncState, Text,
+    Prompt, PromptKind, PropLine, Properties, Side, SyncCommand, SyncItem, SyncState, Text,
 };
 use wfiler_core::{FileInfo, FolderSync};
 
@@ -30,6 +30,8 @@ pub struct HitMap {
     pub preview: Option<Rect>,
     /// The help box, while it is shown.
     pub help: Option<Rect>,
+    /// The properties box, while it is shown.
+    pub properties: Option<Rect>,
     /// The dialog box and its clickable answers, while one is shown.
     pub dialog: Option<Rect>,
     pub buttons: Vec<(Rect, Choice)>,
@@ -172,6 +174,9 @@ pub fn draw(
         Some(prompt) => draw_prompt(frame, prompt, status, lang),
         None => draw_status(frame, filer, keymap, status),
     }
+    if let Some(props) = filer.properties_mut() {
+        hits.properties = Some(draw_properties(frame, props, main, lang));
+    }
     if let Some(help) = help {
         hits.help = Some(draw_help(frame, help, main, lang));
     }
@@ -263,6 +268,140 @@ fn draw_help(frame: &mut Frame, help: &mut HelpView, area: Rect, lang: Lang) -> 
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
     rect
+}
+
+/// The properties of one entry in a centered box over the panes: labels
+/// on the left, values on the right (wrapped when long), things to look at
+/// twice in yellow. Returns the box drawn.
+fn draw_properties(frame: &mut Frame, props: &mut Properties, area: Rect, lang: Lang) -> Rect {
+    let label_w = props
+        .lines()
+        .iter()
+        .filter_map(|l| match l {
+            PropLine::Row { label, .. } => Some(display_width(label)),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0);
+    let value_w = props
+        .lines()
+        .iter()
+        .map(|l| match l {
+            PropLine::Row { value, .. } => display_width(value) + 2,
+            PropLine::Heading(t) => display_width(t).saturating_sub(label_w + 2),
+            PropLine::Blank => 0,
+        })
+        .max()
+        .unwrap_or(0);
+    let w = (label_w + 2 + value_w + 4)
+        .clamp(50, 100)
+        .min(area.width as usize) as u16;
+    // Wrap values to the room they get; continuation rows start under the
+    // value, not under the label.
+    let room = (w as usize).saturating_sub(4 + label_w + 2).max(8);
+    let accent = Style::new().fg(Color::Cyan);
+    let warn = Style::new().fg(Color::Yellow);
+    let mut rows: Vec<Line> = Vec::new();
+    for l in props.lines() {
+        match l {
+            PropLine::Heading(t) => {
+                rows.push(Line::styled(t.clone(), accent.add_modifier(Modifier::BOLD)))
+            }
+            PropLine::Blank => rows.push(Line::raw("")),
+            PropLine::Row {
+                label,
+                value,
+                warn: is_warn,
+            } => {
+                let style = if *is_warn { warn } else { Style::new() };
+                let (lead, value) = if label.is_empty() {
+                    ("- ", value.as_str())
+                } else {
+                    ("", value.as_str())
+                };
+                let text = format!("{lead}{value}");
+                for (i, piece) in wrap_width(&text, room).into_iter().enumerate() {
+                    let label_cell = if i == 0 { label.as_str() } else { "" };
+                    let pad = label_w.saturating_sub(display_width(label_cell));
+                    let indent = if i > 0 && !lead.is_empty() { "  " } else { "" };
+                    rows.push(Line::from(vec![
+                        Span::styled(
+                            format!("{label_cell}{}", " ".repeat(pad)),
+                            Style::new().fg(Color::DarkGray),
+                        ),
+                        Span::raw("  "),
+                        Span::styled(format!("{indent}{piece}"), style),
+                    ]));
+                }
+            }
+        }
+    }
+    let h = (rows.len() as u16 + 2).min(area.height);
+    let rect = Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    };
+    let title = format!(
+        " {}: {} ",
+        lang.pick("Properties", "プロパティ"),
+        truncate(props.title(), (w as usize).saturating_sub(20))
+    );
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_style(accent)
+        .title(Span::styled(title, accent.add_modifier(Modifier::BOLD)));
+    let inner = block.inner(rect).inner(ratatui::layout::Margin::new(1, 0));
+    props.set_view(inner.height as usize, rows.len());
+    let total = rows.len();
+    let block = if total > inner.height as usize {
+        let first = props.offset() + 1;
+        let last = (props.offset() + inner.height as usize).min(total);
+        block
+            .title_bottom(Line::styled(format!(" {first}-{last}/{total} "), accent).right_aligned())
+    } else {
+        block
+    };
+    frame.render_widget(Clear, rect);
+    frame.render_widget(block, rect);
+    let shown: Vec<Line> = rows
+        .into_iter()
+        .skip(props.offset())
+        .take(inner.height as usize)
+        .collect();
+    frame.render_widget(Paragraph::new(shown), inner);
+    rect
+}
+
+/// Split `s` into pieces of at most `width` columns: after a space when
+/// the piece has one, otherwise between characters (paths, Japanese).
+fn wrap_width(s: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur: Vec<char> = Vec::new();
+    let mut w = 0;
+    for c in s.chars() {
+        let cw = char_width(c);
+        if w + cw > width && !cur.is_empty() {
+            let cut = match cur.iter().rposition(|&ch| ch == ' ') {
+                Some(i) if i > 0 && c != ' ' => i + 1,
+                _ => cur.len(),
+            };
+            let rest = cur.split_off(cut);
+            out.push(cur.iter().collect::<String>().trim_end().to_string());
+            cur = rest;
+            w = cur.iter().map(|&ch| char_width(ch)).sum();
+            if c == ' ' && cur.is_empty() {
+                continue;
+            }
+        }
+        cur.push(c);
+        w += cw;
+    }
+    if !cur.is_empty() || out.is_empty() {
+        out.push(cur.into_iter().collect());
+    }
+    out
 }
 
 /// The directory list in a centered box over the panes: the text that
@@ -2226,6 +2365,59 @@ mod help_tests {
         let cfg = Config::from_toml("[colors]\ndirectory = \"#5fafff\"").unwrap();
         filer.set_colors(cfg.colors);
         assert_eq!(fg(&mut filer).0, Color::Rgb(0x5f, 0xaf, 0xff));
+    }
+
+    #[test]
+    fn properties_screen() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = if cfg!(windows) {
+            "a\u{202E}fdp.txt"
+        } else {
+            "a\u{1b}[2Jb.txt"
+        };
+        std::fs::write(tmp.path().join(name), "hello").unwrap();
+        let mut filer = Filer::new(tmp.path(), tmp.path(), false).unwrap();
+        let cfg = Config::default();
+        filer.apply(Action::CursorBottom, 10);
+        filer.apply(Action::Properties, 10);
+        // Keys for the panes do nothing while it is open.
+        filer.apply(Action::CursorTop, 10);
+        assert_eq!(filer.active_pane().cursor(), 1);
+        let mut term = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut filer, &cfg.keymap, None);
+        })
+        .unwrap();
+        let s = screen(&term);
+        assert!(s.contains("Properties: a"), "{s}");
+        assert!(s.contains("5 bytes"), "{s}");
+        assert!(s.contains("Modified"), "{s}");
+        // The odd name is why opening would ask.
+        assert!(s.contains("asks first, because:"), "{s}");
+        assert!(!s.contains('\u{1b}') && !s.contains('\u{202E}'), "{s}");
+
+        // Long values wrap under the value column.
+        assert_eq!(wrap_width("abcdef", 4), ["abcd", "ef"]);
+        assert_eq!(wrap_width("報告書", 4), ["報告", "書"]);
+        assert_eq!(wrap_width("", 4), [""]);
+        assert_eq!(wrap_width("ab cd ef", 5), ["ab cd", "ef"]);
+        assert_eq!(wrap_width("ab cdefgh", 5), ["ab", "cdefg", "h"]);
+
+        filer.properties_key("Esc".parse().unwrap(), &cfg.keymap);
+        assert!(filer.properties().is_none());
+
+        // On "..", the folder itself.
+        filer.set_lang(Lang::Ja);
+        filer.apply(Action::CursorTop, 10);
+        filer.apply(Action::Properties, 10);
+        let mut term = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| {
+            draw(f, &mut filer, &cfg.keymap, None);
+        })
+        .unwrap();
+        let s = screen(&term);
+        assert!(s.contains("プロパティ"), "{s}");
+        assert!(s.contains("フォルダ"), "{s}");
     }
 
     #[test]
