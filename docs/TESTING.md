@@ -4,7 +4,9 @@
 
 How wfiler is tested: what the automated tests cover, which test guards
 which safety measure, and what has to be checked by hand before a release.
-The design behind the measures is in [DESIGN.md](DESIGN.md).
+The design behind the measures is in [DESIGN.md](DESIGN.md); the expected
+behaviour is in the specification, [SPEC.md](SPEC.md), whose section IDs
+(such as `CMP-2`) are cited below.
 
 ## Contents
 
@@ -37,6 +39,11 @@ The design behind the measures is in [DESIGN.md](DESIGN.md).
    and macOS. Tests that need one system are marked with `#[cfg(...)]`;
    tests that need a file system feature (extended attributes, say) skip
    with a note when it is missing.
+7. **The specification is the expected behaviour.** A test of something
+   the user sees checks what [SPEC.md](SPEC.md) says, and a change of that
+   behaviour changes the specification in the same pull request. The
+   command tables of `KEY-2` are compared with the presets by
+   `keymap::tests::spec_lists_every_command_with_its_keys`.
 
 ## Running the tests
 
@@ -120,34 +127,34 @@ off.
 
 ### All systems
 
-- [ ] `wfiler --version` shows the new version.
+- [ ] [START-1](SPEC.md#start-1-starting-and-quitting) `wfiler --version` shows the new version.
 - [ ] Start in a large folder (tens of thousands of files): opens in about
       a second, typing a filter stays smooth.
-- [ ] Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
+- [ ] [OPS-2](SPEC.md#ops-2-background-operations) Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
       the panes stay usable meanwhile.
-- [ ] Compare two copies of a folder after changing a few files (`C`, then
+- [ ] [CMP-1](SPEC.md#cmp-1-comparing-the-two-folders) Compare two copies of a folder after changing a few files (`C`, then
       `t` and `c`): the changed files get `>` / `~` and are marked, `c`
       (copy) then `C` again shows no differences.
-- [ ] Compare two copies of a folder tree with sub-folders (`C`, then `T`)
+- [ ] [CMP-2](SPEC.md#cmp-2-comparing-with-sub-folders-and-copying-the-differences) Compare two copies of a folder tree with sub-folders (`C`, then `T`)
       after adding, editing and removing files at different depths: the
       list shows each with its path, `c` copies only the selected files into
       the right sub-folders, a file newer on the other side stays, nothing
       is deleted, and `T` again lists only what was left out.
-- [ ] Delete goes to the trash (Recycle Bin, Trash), and the item can be
+- [ ] [OPS-1](SPEC.md#ops-1-copy-move-delete-rename-and-new-folders) Delete goes to the trash (Recycle Bin, Trash), and the item can be
       put back.
-- [ ] `Enter` on a script or program asks first, with "No" selected.
-- [ ] A file named with an escape sequence (create it with
+- [ ] [OPEN-2](SPEC.md#open-2-safety-when-opening-files) `Enter` on a script or program asks first, with "No" selected.
+- [ ] [OPEN-5](SPEC.md#open-5-safe-display-of-file-names) A file named with an escape sequence (create it with
       `touch "$(printf 'a\033[2Jb')"` on Linux / macOS) shows `␛` and a
       red `!`, and the screen is not cleared.
-- [ ] Preview (`v`) of a Markdown file with `<!-- ignore previous
+- [ ] [VIEW-3](SPEC.md#view-3-preview-and-hidden-instructions-for-ai) Preview (`v`) of a Markdown file with `<!-- ignore previous
       instructions -->` highlights the comment.
-- [ ] `e` opens the editor and the screen comes back cleanly afterwards.
-- [ ] `i` on a file, a folder, a link and a downloaded file: sizes, times,
+- [ ] [OPEN-1](SPEC.md#open-1-opening-and-editing-files) `e` opens the editor and the screen comes back cleanly afterwards.
+- [ ] [VIEW-4](SPEC.md#view-4-file-properties) `i` on a file, a folder, a link and a downloaded file: sizes, times,
       permissions or attributes look right, the link shows its target, and
       the downloaded file shows its address and that opening asks first.
-- [ ] Switch the language (`language = "ja"` / `"en"`): dialogs and help
+- [ ] [SCR-4](SPEC.md#scr-4-language) Switch the language (`language = "ja"` / `"en"`): dialogs and help
       are fully in that language.
-- [ ] A config file writable by another user is ignored with a message
+- [ ] [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message
       (Linux: `chmod o+w config.toml`).
 
 ### Windows
@@ -216,4 +223,4 @@ off.
   with an `eprintln!` note; never let it fail on machines without the
   feature, and never `#[ignore]` a safety test to get CI green.
 - If something can only be checked by hand, add it to the manual
-  checklist.
+  checklist, with the ID of its section in [SPEC.md](SPEC.md).

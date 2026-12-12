@@ -25,6 +25,12 @@ The section for a version is also the text of its GitHub release.
 - The "editing ..." line shown while an editor runs no longer prints control
   characters of the file name to the terminal.
 
+### Documentation
+
+- New specification, `docs/SPEC.md`: what every key does in
+  both presets, how each screen and dialog behaves, every setting with its
+  default, and the limits. The README now gives an overview and links to it.
+
 ## 0.1.0
 
 The first release.

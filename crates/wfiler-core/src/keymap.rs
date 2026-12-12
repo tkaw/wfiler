@@ -460,6 +460,52 @@ mod tests {
         }
     }
 
+    /// The command tables in KEY-2 of the specification list every
+    /// command once, with exactly the keys each preset gives it.
+    #[test]
+    fn spec_lists_every_command_with_its_keys() {
+        const SPECS: [(&str, &str); 2] = [
+            ("SPEC.md", include_str!("../../../docs/SPEC.md")),
+            ("SPEC.ja.md", include_str!("../../../docs/SPEC.ja.md")),
+        ];
+        let presets = [
+            Keymap::from_preset(Preset::Fd),
+            Keymap::from_preset(Preset::Vim),
+        ];
+        for (file, spec) in SPECS {
+            let section = spec
+                .split("\n### ")
+                .find(|s| s.starts_with("KEY-2 "))
+                .unwrap_or_else(|| panic!("{file}: no KEY-2 section"));
+            let mut listed = Vec::new();
+            for line in section.lines().filter(|l| l.starts_with("| `")) {
+                let cells: Vec<&str> = line.split(" | ").collect();
+                let name = cells[0].trim_start_matches("| ").trim_matches('`');
+                let action: Action = name.parse().unwrap_or_else(|e| panic!("{file}: {e}"));
+                for (keymap, cell) in presets.iter().zip(&cells[1..3]) {
+                    let mut written: Vec<String> = cell
+                        .split(", ")
+                        .filter(|k| *k != "\u{2014}")
+                        .map(|k| k.trim_matches('`').to_string())
+                        .collect();
+                    let mut actual: Vec<String> = keymap
+                        .keys_for(action)
+                        .iter()
+                        .map(|k| k.to_string())
+                        .collect();
+                    written.sort();
+                    actual.sort();
+                    assert_eq!(written, actual, "{file}: keys of {name}");
+                }
+                listed.push(action);
+            }
+            for (action, name) in Action::ALL {
+                let n = listed.iter().filter(|a| *a == action).count();
+                assert_eq!(n, 1, "{file}: {name} is listed {n} times");
+            }
+        }
+    }
+
     #[test]
     fn rebind_replaces_old_keys() {
         let mut km = Keymap::from_preset(Preset::Fd);
