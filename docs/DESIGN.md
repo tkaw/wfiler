@@ -5,7 +5,7 @@
 This document explains how wfiler is put together and, above all, *why*.
 It is for anyone who changes the code: the maintainer later on, a
 contributor, or an AI assistant working in the repository. What each
-feature does for the user is in the [README](../README.md); how it is
+feature does for the user is in the [specification](SPEC.md); how it is
 tested is in [TESTING.md](TESTING.md).
 
 ## Contents
@@ -318,6 +318,10 @@ Update this file in the same pull request when you:
 - add, change or remove a safety measure (also update the table in
   [TESTING.md](TESTING.md));
 - make a decision that a later change could easily undo by accident.
+
+When you add or change a feature, a key, a dialog, a setting, a default or
+a limit, update [SPEC.md](SPEC.md) (both languages) in the same pull
+request.
 
 Keep the English and Japanese versions in step: the same sections in the
 same order.
