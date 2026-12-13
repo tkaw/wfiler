@@ -13,8 +13,8 @@
 //!   open or delete it).
 //! - `< > " | ? *`, which Windows does not allow.
 //!
-//! Control characters are refused everywhere: they make names that are
-//! hard to see, type, or handle safely in scripts.
+//! Control characters (C0, DEL and C1) are refused everywhere: they make
+//! names that are hard to see, type, or handle safely in scripts.
 
 use std::fmt;
 use std::io;
@@ -36,7 +36,7 @@ pub enum NameProblem {
     Stream,
     /// A character Windows does not allow in names.
     BadChar(char),
-    /// A control character (U+0000-U+001F, U+007F).
+    /// A control character (C0 U+0000-U+001F, DEL U+007F, C1 U+0080-U+009F).
     Control,
     /// A reserved device name such as `CON` or `nul.txt` (Windows). Holds
     /// the reserved part.
@@ -122,7 +122,8 @@ pub fn check_for(name: &str, allow_nested: bool, windows: bool) -> Result<(), Na
     if name.trim().is_empty() {
         return Err(NameProblem::Empty);
     }
-    if name.chars().any(|c| c.is_ascii_control()) {
+    // C1 controls too: some terminals obey them (U+009B is CSI).
+    if name.chars().any(char::is_control) {
         return Err(NameProblem::Control);
     }
     let is_sep = |c: char| c == '/' || (windows && c == '\\');
@@ -225,6 +226,11 @@ mod tests {
         assert_eq!(unix("   "), Err(NameProblem::Empty));
         assert_eq!(unix("a\nb"), Err(NameProblem::Control));
         assert_eq!(win("a\u{7f}"), Err(NameProblem::Control));
+        // C1 controls: NEL, and CSI that some terminals obey like ESC [.
+        assert_eq!(unix("a\u{85}b"), Err(NameProblem::Control));
+        assert_eq!(win("a\u{9b}31m"), Err(NameProblem::Control));
+        // Neighbours of the C1 range are ordinary letters.
+        assert_eq!(unix("caf\u{e9}\u{a0}x"), Ok(()));
         assert_eq!(unix("../x"), Err(NameProblem::Outside));
         assert_eq!(unix("/etc"), Err(NameProblem::Outside));
         assert_eq!(win("\\Windows"), Err(NameProblem::Outside));

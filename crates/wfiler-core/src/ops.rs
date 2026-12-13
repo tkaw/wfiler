@@ -26,6 +26,9 @@ pub trait Monitor {
     /// A link was left out of a copy because the user may not create
     /// links (Windows without Developer Mode or administrator rights).
     fn link_skipped(&mut self, _path: &Path) {}
+    /// A pipe, device or socket was left out of a copy: it has no content
+    /// to copy, and reading it could block.
+    fn special_skipped(&mut self, _path: &Path) {}
     /// A copy was made, but the destination could not keep the mark that
     /// says the source was downloaded (see [`crate::origin`]), e.g. a
     /// FAT or exFAT drive has no place for Windows' Mark of the Web.
@@ -150,10 +153,11 @@ pub fn transfer(
     }
 }
 
-/// What to do when a link cannot be recreated because the user lacks the
-/// right to create links (Windows without Developer Mode).
+/// What to do with what cannot be copied: a link the user lacks the right
+/// to create (Windows without Developer Mode), or a pipe, device or socket,
+/// which has no content to copy and could block when read.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum LinkFail {
+enum CannotCopy {
     /// Leave it out and tell the [`Monitor`] (copy).
     Skip,
     /// Fail, so the source is kept (move).
@@ -198,13 +202,14 @@ pub fn copy(src: &Path, dst: &Path, overwrite: bool) -> io::Result<()> {
 /// removed, so the destination never holds a truncated copy.
 ///
 /// Links that cannot be recreated for lack of rights (Windows without
-/// Developer Mode) are left out and reported with [`Monitor::link_skipped`].
+/// Developer Mode) are left out and reported with [`Monitor::link_skipped`];
+/// pipes, devices and sockets with [`Monitor::special_skipped`].
 /// On Unix, copies never keep the set-user-ID and set-group-ID bits.
 pub fn copy_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
     let (sd, sn) = fsat::split(src)?;
     let (dd, dn) = fsat::split(dst)?;
-    copy_at(&sd, &sn, &dd, &dn, overwrite, LinkFail::Skip, m)
+    copy_at(&sd, &sn, &dd, &dn, overwrite, CannotCopy::Skip, m)
 }
 
 /// Open (making them as needed) the folders between `root` and `dst`, a
@@ -300,7 +305,7 @@ pub(crate) fn copy_file_into(
             ))
         }
     }
-    copy_at(&sd, &sn, dir, name, overwrite, LinkFail::Skip, m)
+    copy_at(&sd, &sn, dir, name, overwrite, CannotCopy::Skip, m)
 }
 
 fn copy_at(
@@ -309,7 +314,7 @@ fn copy_at(
     dd: &Dir,
     dn: &OsStr,
     overwrite: bool,
-    link_fail: LinkFail,
+    cannot: CannotCopy,
     m: &mut dyn Monitor,
 ) -> io::Result<()> {
     check(m)?;
@@ -322,7 +327,7 @@ fn copy_at(
                 dd.remove_file(dn)?;
             }
             match sd.copy_link(sn, dd, dn) {
-                Err(e) if link_fail == LinkFail::Skip && fsat::is_link_privilege_error(&e) => {
+                Err(e) if cannot == CannotCopy::Skip && fsat::is_link_privilege_error(&e) => {
                     m.link_skipped(&sd.child(sn));
                 }
                 r => r?,
@@ -337,7 +342,7 @@ fn copy_at(
             }
             let d = dd.open_dir(dn)?;
             for name in s.entries()? {
-                copy_at(&s, &name, &d, &name, overwrite, link_fail, m)?;
+                copy_at(&s, &name, &d, &name, overwrite, cannot, m)?;
             }
             // Permissions last so a read-only directory can still be filled.
             if let Ok(meta) = s.metadata() {
@@ -349,6 +354,10 @@ fn copy_at(
             m.begin(&sd.child(sn));
             copy_file_at(sd, sn, dd, dn, dst_exists, m)?;
             m.file_done();
+            Ok(())
+        }
+        Kind::Other if cannot == CannotCopy::Skip => {
+            m.special_skipped(&sd.child(sn));
             Ok(())
         }
         Kind::Other => Err(fsat::not_regular(&sd.child(sn))),
@@ -457,7 +466,7 @@ fn move_at(
                 dd.mkdir(dn)?;
                 move_children(sd, sn, dd, dn, overwrite, m)
             } else {
-                copy_at(sd, sn, dd, dn, overwrite, LinkFail::Error, m)?;
+                copy_at(sd, sn, dd, dn, overwrite, CannotCopy::Error, m)?;
                 sd.remove_file(sn)
             }
         }
@@ -837,6 +846,12 @@ mod tests {
         let p = rename(&tmp.path().join("f.txt"), "g.txt").unwrap();
         assert_eq!(read(&p), "f");
         assert!(rename(&p, "d").is_err(), "exists");
+        // An existing file is never replaced (a plain rename would).
+        fs::write(tmp.path().join("other.txt"), "other").unwrap();
+        let e = rename(&p, "other.txt").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(read(tmp.path().join("other.txt")), "other");
+        assert_eq!(read(&p), "f");
         assert!(rename(&p, "x/y").is_err(), "separator");
         assert!(rename(&p, " ").is_err(), "empty");
         let p = rename(&p, "G.txt").unwrap();
@@ -1137,9 +1152,39 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn copy_refuses_pipes_instead_of_hanging() {
+    fn copied_folders_keep_their_permissions_and_sticky_bit_only() {
+        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let fifo = tmp.path().join("fifo");
+        let src = tmp.path().join("shared");
+        fs::create_dir(&src).unwrap();
+        fs::write(src.join("f"), "f").unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o3750)).unwrap();
+        copy(&src, &tmp.path().join("copy"), false).unwrap();
+        let mode = fs::metadata(tmp.path().join("copy"))
+            .unwrap()
+            .permissions()
+            .mode();
+        // Sticky kept (it protects shared folders), set-group-ID dropped.
+        assert_eq!(mode & 0o7777, 0o1750);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_skips_pipes_instead_of_hanging() {
+        #[derive(Default)]
+        struct Specials(Vec<PathBuf>);
+        impl Monitor for Specials {
+            fn special_skipped(&mut self, path: &Path) {
+                self.0.push(path.to_path_buf());
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir(&src).unwrap();
+        // Names around the pipe so it is neither first nor last.
+        fs::write(src.join("a.txt"), "a").unwrap();
+        fs::write(src.join("z.txt"), "z").unwrap();
+        let fifo = src.join("m.fifo");
         let ok = std::process::Command::new("mkfifo")
             .arg(&fifo)
             .status()
@@ -1147,8 +1192,18 @@ mod tests {
         if !ok {
             return;
         }
-        let e = copy(&fifo, &tmp.path().join("copy"), false).unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
-        assert!(!exists(&tmp.path().join("copy")));
+        // A folder holding a pipe: everything else is copied, the pipe is
+        // left out and reported.
+        let mut m = Specials::default();
+        copy_with(&src, &tmp.path().join("copy"), false, &mut m).unwrap();
+        assert_eq!(read(tmp.path().join("copy/a.txt")), "a");
+        assert_eq!(read(tmp.path().join("copy/z.txt")), "z");
+        assert!(fs::symlink_metadata(tmp.path().join("copy/m.fifo")).is_err());
+        assert_eq!(m.0, vec![fifo.clone()]);
+        // A pipe chosen on its own: nothing is made, and it is reported.
+        let mut m = Specials::default();
+        copy_with(&fifo, &tmp.path().join("one"), false, &mut m).unwrap();
+        assert!(fs::symlink_metadata(tmp.path().join("one")).is_err());
+        assert_eq!(m.0.len(), 1);
     }
 }

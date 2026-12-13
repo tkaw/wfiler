@@ -197,7 +197,10 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 関連付けられたアプリでファイルを開くときは端末から切り離して起動します。
 エディタは前面で動かし、その間フロントエンドは TUI を休止します。
 プログラムとファイル名は別々の引数で渡し、シェルがファイル名を
-解釈することはありません。
+解釈することはありません。起動時に `main.rs` がプロセスの `PATH` から相対の
+要素（`.`、空）を除くので（`launch::absolute_path_var`）、名前で起動する
+プログラムは関連付けの `xdg-open` も含めて絶対パスのフォルダから見つかります。
+見つからないエディタはエラーとして報告し、OS にもう一度探させません。
 
 ### プロパティ（[`properties.rs`](../crates/wfiler-core/src/properties.rs)）
 
@@ -245,15 +248,15 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | AI アシスタント向けに文章へ隠した指示（プロンプトインジェクション） | プレビューで、見えない文字・タグ文字、Markdown のコメント、隠した HTML、典型的な言い回し（英日）、文章になる Base64 を強調する | [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs) |
 | AI アシスタントが従うファイル（`CLAUDE.md`、`AGENTS.md`、`.mcp.json` など） | 名前だけで判断し、`@` と理由を表示する | [`aifiles.rs`](../crates/wfiler-core/src/aifiles.rs) |
 | コピー・移動・削除の途中でフォルダがシンボリックリンクやジャンクションにすり替えられる | フォルダのハンドルを使う。Unix は `openat`/`O_NOFOLLOW`、Windows は `FILE_SHARE_DELETE` なしで開き `FILE_FLAG_OPEN_REPARSE_POINT` で確かめる。リンクはリンクとしてコピー・削除する | [`fsat.rs`](../crates/wfiler-core/src/fsat.rs)、[`ops.rs`](../crates/wfiler-core/src/ops.rs) |
-| コピーで setuid のプログラムができる、FIFO やデバイスで固まる | setuid・setgid を落とし、パイプとデバイスは飛ばす | `ops.rs` |
+| コピーで setuid のプログラムができる、FIFO やデバイスで固まる | setuid・setgid を落とし、パイプ・デバイス・ソケットはコピーから外して結果に数を出す | `ops.rs` |
 | コピーでダウンロードの出自が消える（wfiler は自分で中身をコピーする） | Mark of the Web、macOS の quarantine、XDG の出自属性をコピーする。失われたら報告する | [`origin.rs`](../crates/wfiler-core/src/origin.rs)、`job.rs` |
-| Windows が見た目と違う扱いをする名前の入力（`CON`、`nul.txt`、末尾の点、`a:stream`、`C:foo`、`../x`） | 理由を示して拒否する。Windows の規則は Windows で、`../x`・区切り文字・制御文字はどの OS でも拒否する | [`names.rs`](../crates/wfiler-core/src/names.rs) |
+| Windows が見た目と違う扱いをする名前の入力（`CON`、`nul.txt`、末尾の点、`a:stream`、`C:foo`、`../x`） | 理由を示して拒否する。Windows の規則は Windows で、`../x`・区切り文字・制御文字（C0・DEL・C1）はどの OS でも拒否する | [`names.rs`](../crates/wfiler-core/src/names.rs) |
 | クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep・フォルダ比較・プロパティ画面では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs`、`compare.rs`、`foldersync.rs`、`properties.rs` |
 | grep がネットワーク共有・別のディスク・`/proc` へ歩いていく | 頼まれない限り始めたディスクにとどまる。カーネルのファイルシステムは検索しない | [`volume.rs`](../crates/wfiler-core/src/volume.rs)、`grep.rs` |
 | フォルダ同期が新しいファイルを上書きする、削除する、反対側のリンクで行き先を変えられる | 選んだファイルだけをコピーし、フォルダごとのコピーも削除もしない。コピー先の新しいファイルは最初は選ばない。比較の後で変わったファイルは確認する。途中のフォルダはリンクをたどらずに開く | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs)、`job.rs`、`ops.rs` |
 | 他人が設定ファイルを書き換え、自分のプログラムを「エディタ」として動かしたり確認を切ったりする | 他の利用者が変更できない場合だけ設定を使う（OpenSSH と同様の確認）。`bookmarks.toml` も同じ。1 MiB を超える設定ファイルは読まない | [`trust.rs`](../crates/wfiler-core/src/trust.rs)、`config.rs`、`bookmark.rs` |
 | ファイル名がシェルに解釈される | シェルはどこでも使わず、引数を直接渡す | `launch.rs`、`main.rs` |
-| wfiler を起動したフォルダに仕込まれたプログラムがエディタとして動く | エディタを探すとき `PATH` の相対の要素（`.`、空）は使わない | `launch.rs` |
+| wfiler を起動したフォルダに仕込まれたプログラムがエディタや関連付けの起動役（`xdg-open`）として動く | 起動時に wfiler 自身の環境の `PATH` から相対の要素（`.`、空）を除くので、名前で起動するものもその子プロセスもそこからは見つからない。エディタが見つからないときはエラーにし、OS にもう一度探させない | `launch.rs`、`main.rs` |
 | 改ざんされたリリースや依存クレート | SHA-256 と provenance、CI での cargo-deny、Actions をコミット SHA で固定 | `.github/workflows/` |
 
 ### 意図した限界
@@ -299,6 +302,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | PR #44 | サブフォルダ込みの比較は、選んでコピーするファイルの一覧にする（比較メニューの `T` / `S` / `C`）。一方向で削除なし | サブフォルダに印を付けるとフォルダごと新しいファイルの上に上書きされる。一覧なら書き込む前にファイルごとの向きが見える |
 | 0.1.0 | リリースの説明は CHANGELOG.md と CHANGELOG.ja.md から作り、どのリリースにも必須 | 両方の言語の読者に変更点が伝わる。自動生成ではプルリクエストの一覧にしかならない |
 | 0.1.0 の後 | `bookmarks.toml` にも信頼確認と 1 MiB の上限。エディタ探しで `PATH` の相対の要素を使わない。「編集中」の表示でファイル名を無害化 | 設定ファイルまわりの点検: 仕込まれたブックマーク、仕込まれたプログラム、名前の中のエスケープ列を通さない |
+| 0.1.0 の後 | 安全対策のクロスチェック（文書・コード・テスト・悪いファイルでの実行の突き合わせ）: `PATH` の相対の要素はエディタ探しだけでなくプロセス全体から除く。フォルダのコピーでパイプやデバイスは止まらずに外して数を出す。入力する名前は C1 制御文字も拒否する。すり替えへの守り（`O_NOFOLLOW`、`O_EXCL`、`O_NONBLOCK`）にハンドル単位のテストを置く | 仕込んだ `./editor` や `./xdg-open` が OS 自身の `PATH` 探索で動いた。FIFO を含むフォルダが途中までしかコピーされなかった。これらの守りを外してもテストが通った。上の行のエディタだけの `PATH` の規則を置き換える |
 | 0.1.0 の後 | `i` でプロパティ画面（両プリセット）。安全の欄は開くときの確認をそのまま使う。フォルダの合計サイズは出さない | 印が付いた理由を 1 か所で見られる。別の規則を作ると開くときの動作と食い違いうる。フォルダを数えると何分もかかることがある |
 
 新しい決定がこれらを変えるときは、古い行を書き換えずに行を足し、どれを

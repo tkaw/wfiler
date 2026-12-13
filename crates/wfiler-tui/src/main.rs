@@ -32,6 +32,12 @@ Options:
 Config file: $WFILER_CONFIG, or <config dir>/wfiler/config.toml";
 
 fn main() -> Result<()> {
+    // Programs wfiler starts by name (the default-app opener, an editor)
+    // must never be found in the current folder through a relative PATH
+    // entry such as ".". Done first, before any thread starts.
+    if let Some(clean) = std::env::var_os("PATH").and_then(|p| launch::absolute_path_var(&p)) {
+        std::env::set_var("PATH", clean);
+    }
     let mut dirs: Vec<PathBuf> = Vec::new();
     for arg in std::env::args_os().skip(1) {
         match arg.to_str() {

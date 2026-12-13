@@ -24,6 +24,15 @@ The section for a version is also the text of its GitHub release.
   program in the folder wfiler was started from is not run as the editor.
 - The "editing ..." line shown while an editor runs no longer prints control
   characters of the file name to the terminal.
+- Relative `PATH` entries are now ignored for every program wfiler starts
+  by name, including `xdg-open` when opening a file, and an editor that is
+  not installed is reported instead of being searched for by the OS, which
+  could still run a program from the current folder.
+- Copying a folder that holds a pipe, device or socket no longer stops half
+  way: those are left out, the rest is copied, and the status line says how
+  many were left out.
+- Rename and new folder also refuse C1 control characters (such as U+0085
+  and U+009B), which some terminals obey.
 
 ### Documentation
 

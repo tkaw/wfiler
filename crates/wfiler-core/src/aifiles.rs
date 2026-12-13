@@ -206,6 +206,9 @@ mod tests {
             "proj/.github/copilot-instructions.md",
             "proj/.github/instructions/rust.instructions.md",
             "proj/.github/prompts/review.prompt.md",
+            "proj/.github/review.prompt.md",
+            "proj/prompts/review.prompt.md",
+            "proj/.claude/notes/x.instructions.md",
             "proj/.cursor/rules/style.mdc",
             "proj/.claude/commands/deploy.md",
             "proj/.claude/agents/reviewer.md",
@@ -241,6 +244,12 @@ mod tests {
             "proj/mcp.json",
             "proj/docs/copilot-instructions.md",
             "proj/notes.mdc",
+            "proj/docs/notes.mdc",
+            // Instruction and prompt files count only in the folders the
+            // tools read them from.
+            "proj/docs/rust.instructions.md",
+            "proj/notes/review.prompt.md",
+            "proj/.github/workflows/ci.instructions.md",
             "proj/CONVENTIONS.md",
             "proj/claude.txt",
         ] {

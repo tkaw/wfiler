@@ -3173,6 +3173,26 @@ mod tests {
     }
 
     #[test]
+    fn messages_show_names_safely() {
+        let (a, _b, mut f) = setup();
+        select(&mut f, "one.txt");
+        f.apply(Action::Rename, 10);
+        let input = f.dialog_input_mut().unwrap();
+        input.end();
+        input.clear_to_start();
+        for c in "x\u{202E}fdp.exe".chars() {
+            input.insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(a.path().join("x\u{202E}fdp.exe").exists());
+        // The success message names the file with its hidden character
+        // spelled out, never the character itself.
+        let status = f.status().unwrap();
+        assert!(status.contains("x<U+202E>fdp.exe"), "{status}");
+        assert!(!f.status_is_error());
+    }
+
+    #[test]
     fn refused_name_asks_again_with_the_reason() {
         let (a, _b, mut f) = setup();
         // Refused on every OS: going up out of the folder.

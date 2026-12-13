@@ -451,3 +451,82 @@ mod imp {
 }
 
 pub(crate) use imp::{copy_permissions, is_link_privilege_error};
+
+#[cfg(all(test, unix))]
+mod tests {
+    //! The handle-based calls themselves, with a link already in place.
+    //! This is what a folder or file swapped for a link between wfiler's
+    //! check and its open looks like to them: the checks before (in
+    //! `ops.rs`) cannot see the swap, so these must refuse on their own.
+
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    fn name(s: &str) -> &OsStr {
+        OsStr::new(s)
+    }
+
+    #[test]
+    fn open_file_refuses_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("real.txt"), "secret").unwrap();
+        symlink(tmp.path().join("real.txt"), tmp.path().join("link")).unwrap();
+        let dir = Dir::open(tmp.path()).unwrap();
+        let e = dir.open_file(name("link")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+        assert!(dir.open_file(name("real.txt")).is_ok());
+    }
+
+    #[test]
+    fn open_dir_refuses_a_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("real")).unwrap();
+        symlink(tmp.path().join("real"), tmp.path().join("link")).unwrap();
+        let dir = Dir::open(tmp.path()).unwrap();
+        let Err(e) = dir.open_dir(name("link")) else {
+            panic!("a link is not opened");
+        };
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData, "{e}");
+        assert!(dir.open_dir(name("real")).is_ok());
+    }
+
+    #[test]
+    fn create_file_never_writes_through_a_link_or_over_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target.txt");
+        fs::write(&target, "keep").unwrap();
+        symlink(&target, tmp.path().join("link")).unwrap();
+        let dir = Dir::open(tmp.path()).unwrap();
+        assert!(dir.create_file(name("link")).is_err());
+        assert!(dir.create_file(name("target.txt")).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        assert!(dir.create_file(name("new.txt")).is_ok());
+    }
+
+    #[test]
+    fn open_file_does_not_block_on_a_pipe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fifo = tmp.path().join("fifo");
+        let ok = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let path = tmp.path().to_path_buf();
+        // Without O_NONBLOCK the open waits for a writer forever; the
+        // thread is then left behind and the test fails on the timeout.
+        std::thread::spawn(move || {
+            let dir = Dir::open(&path).unwrap();
+            let _ = tx.send(dir.open_file(name("fifo")).map(|_| ()));
+        });
+        let r = rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("opening a pipe blocked");
+        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+    }
+}

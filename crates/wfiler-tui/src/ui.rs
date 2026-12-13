@@ -2492,6 +2492,27 @@ mod help_tests {
     }
 
     #[test]
+    fn dialog_text_is_drawn_harmlessly_even_if_not_cleaned() {
+        // The core cleans dialog text; the front end must not rely on it.
+        let dialog = Dialog {
+            title: "t\u{1b}[2Jx".into(),
+            lines: vec!["a\u{9b}31m\u{202E}b".into()],
+            kind: wfiler_core::DialogKind::Confirm,
+            danger: true,
+        };
+        let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        term.draw(|f| {
+            draw_dialog(f, &dialog, f.area(), Lang::En);
+        })
+        .unwrap();
+        let s = screen(&term);
+        assert!(s.contains("t␛[2Jx"), "{s}");
+        assert!(s.contains("a<U+009B>31m<U+202E>b"), "{s}");
+        assert!(!s.contains(|c: char| c.is_control() && c != '\n'), "{s:?}");
+        assert!(!s.contains('\u{202E}'), "{s}");
+    }
+
+    #[test]
     fn disguised_programs_get_the_flag() {
         let tmp = tempfile::tempdir().unwrap();
         let mut pe = vec![0u8; 0x100];

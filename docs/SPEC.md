@@ -792,7 +792,7 @@ what you typed so you can fix it:
 | Name | Why it is refused |
 |---|---|
 | `../x`, `/x`, `\x` (Windows) | Leaves the current folder |
-| Control characters (newline, tab, ESC, ...) | Hard to see and type, breaks scripts |
+| Control characters (newline, tab, ESC, DEL, and C1 controls such as U+0085 and U+009B) | Hard to see and type, breaks scripts; some terminals obey C1 controls |
 | `C:foo` (Windows) | A drive-relative path: it lands in drive C:'s current folder, not here |
 | `file.txt:hidden` (Windows) | `:` makes an alternate data stream, a hidden part of a file most tools do not show |
 | `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, `CONIN$`, `CONOUT$` (Windows, any case, also with an extension like `nul.txt`) | Reserved device names: they open a device instead of a file, and such files are hard to delete |
@@ -829,7 +829,9 @@ moving or deleting:
   merged into a link that points to a folder.
 - Copies on Linux and macOS drop the set-user-ID and set-group-ID bits, so a copied
   program never runs with its owner's rights. Devices, pipes and sockets are
-  not copied (reading them could hang or never end).
+  not copied (reading them could hang or never end): they are left out, the
+  rest of the folder is copied, and the status line says how many were left
+  out.
 
 ### OPS-5 Download marks in copies
 
@@ -974,6 +976,11 @@ editor runs and comes back, refreshed, when it exits. The editor is the
 config's `editor`, else `$VISUAL`, else `$EDITOR`, else `sensible-editor`,
 `editor`, `nano` or `vi` on Linux and macOS and `notepad` on Windows. A GUI editor
 works too if it waits until closed (e.g. `code --wait`).
+
+Programs are only looked up in absolute `PATH` folders: an entry such as
+`.` or an empty one is ignored, so a program saved in the folder you
+started wfiler from never runs as the editor or as `xdg-open`. An editor
+that is not found is reported in the status line.
 
 ### OPEN-2 Safety when opening files
 
