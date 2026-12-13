@@ -103,15 +103,19 @@ crates/wfiler-core/src/<モジュール>.rs`（cargo-mutants）がこれを自�
 --workspace` で確かめます。ほかの OS 用のコード（`#[cfg(windows)]`、macOS）で
 生き残る改変は Linux では当然で、CI がその OS で該当のテストを実行します。
 手で入れる改変（`break_safeguards.py`、安全対策ごとに 1 項目）と、悪いファイルに
-対して実物を動かす確認（`observe.sh`）は
+対して実物を端末で動かす確認（`observe.py`）は
 [`tools/security-check/`](../tools/security-check/README.ja.md) にあります。
+CI はプルリクエストのたびに `observe.py` を Linux・macOS・Windows で実行するので、
+画面の名前、偽装したプログラムやダウンロードしたファイルを開く前の確認、
+仕込まれたエディタ、入力した名前、コピー（FIFO、ダウンロード印）は各 OS で
+端から端まで確かめられます。
 
 | 対策（DESIGN.ja.md） | テスト | OS |
 |---|---|---|
 | 名前の安全な表示 | `sanitize::tests::*`（エスケープ、文字方向、見えない文字、不正な UTF-8、二度かけても同じ）、`filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`、`properties::tests::hostile_names_are_made_safe`、`ui::help_tests::hostile_names_are_drawn_harmlessly`、`dialog_text_is_drawn_harmlessly_even_if_not_cleaned`、`dialog::tests::dialog_text_is_made_safe`、`filer::tests::messages_show_names_safely` | すべて |
 | プログラムを開く前の確認 | `safety::tests::programs_need_confirmation`、`images_macros_and_other_openers_need_confirmation`、`double_extension_and_bidi`、`executable_bit_and_links`、`invisible_characters_in_the_name`、`configurable_extensions`、`filer::tests::open_asks_before_running_programs`、`mouse_open_goes_through_safety_checks`、`dialog::tests::dangerous_confirm_defaults_to_no` | すべて |
 | 文書では誤報を出さない | `safety::tests::documents_open_directly`、`versions_and_macro_documents_are_not_double_extensions` | すべて |
-| ダウンロードの印で開く前に確認する | `safety::tests::zone_identifier`、`quarantine_mark`（印の解釈。実際のダウンロードを読むのは手動確認） | すべて |
+| ダウンロードの印で開く前に確認する | `safety::tests::zone_identifier`、`quarantine_mark`（印の解釈）、CI の `observe.py` が本物の Mark of the Web と検疫属性で確認 | すべて |
 | 拡張子の偽装 | `content::tests::identifies_executables`、`judges_against_the_name`、`ordinary_content_is_not_executable`、`pe_header_beyond_the_read_part`、`safety::tests::disguised_content`、`filer::tests::disguised_programs_are_flagged_on_screen`、`ui::help_tests::disguised_programs_get_the_flag` | すべて |
 | フォルダを開くだけで動くファイル | `autorun::tests::*`、`filer::tests::autorun_files_are_pointed_out`、`ui::help_tests::autorun_files_are_explained` | すべて |
 | AI 向けの隠れた指示 | `textcheck::tests::*`（`ordinary_text_is_clean`、`policy_turns_kinds_off` を含む）、`preview::tests::segments_escape_and_mark`、`ui::help_tests::preview_shows_text_and_findings` | すべて |
@@ -138,7 +142,7 @@ CI ではテストできないものがあります。本物のダウンロー�
 
 ### すべての OS
 
-- [ ] `tools/security-check/observe.sh` と `tools/security-check/break_safeguards.py` が通る（Linux か macOS）。
+- [ ] CI の「Observe wfiler against hostile files」が 3 つの OS で通っていて、`tools/security-check/break_safeguards.py` が通る（Linux か macOS）。
 - [ ] [START-1](SPEC.ja.md#start-1-起動と終了) `wfiler --version` が新しいバージョンを表示する。
 - [ ] 大きなフォルダ（数万ファイル）で起動する。1 秒ほどで開き、絞り込みの
       入力がもたつかない。
