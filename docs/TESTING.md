@@ -103,14 +103,18 @@ change run with `cargo test --workspace`. Mutants that survive in code for
 another OS (`#[cfg(windows)]`, macOS) are expected on Linux; CI runs those
 tests on their OS. [`tools/security-check/`](../tools/security-check/README.md)
 holds the hand-made breaks (`break_safeguards.py`, one entry per safeguard)
-and a run of the real binary against hostile files (`observe.sh`).
+and a run of the real binary in a terminal against hostile files
+(`observe.py`). CI runs `observe.py` on Linux, macOS and Windows for every
+pull request, so names on screen, the question before opening a disguised
+program or a download, the planted editor, typed names and copying (FIFOs,
+download marks) are also checked end to end on each system.
 
 | Measure (DESIGN.md) | Tests | OS |
 |---|---|---|
 | Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `properties::tests::hostile_names_are_made_safe`; `ui::help_tests::hostile_names_are_drawn_harmlessly`, `dialog_text_is_drawn_harmlessly_even_if_not_cleaned`; `dialog::tests::dialog_text_is_made_safe`; `filer::tests::messages_show_names_safely` | all |
 | Ask before opening programs | `safety::tests::programs_need_confirmation`, `images_macros_and_other_openers_need_confirmation`, `double_extension_and_bidi`, `executable_bit_and_links`, `invisible_characters_in_the_name`, `configurable_extensions`; `filer::tests::open_asks_before_running_programs`, `mouse_open_goes_through_safety_checks`; `dialog::tests::dangerous_confirm_defaults_to_no` | all |
 | No false alarm on documents | `safety::tests::documents_open_directly`, `versions_and_macro_documents_are_not_double_extensions` | all |
-| Download marks trigger the open check | `safety::tests::zone_identifier`, `quarantine_mark` (parsing the marks; reading a real download is a manual check) | all |
+| Download marks trigger the open check | `safety::tests::zone_identifier`, `quarantine_mark` (parsing the marks); `observe.py` in CI with a real Mark of the Web and quarantine attribute | all |
 | Disguised programs | `content::tests::identifies_executables`, `judges_against_the_name`, `ordinary_content_is_not_executable`, `pe_header_beyond_the_read_part`; `safety::tests::disguised_content`; `filer::tests::disguised_programs_are_flagged_on_screen`; `ui::help_tests::disguised_programs_get_the_flag` | all |
 | Files that run when a folder is opened | `autorun::tests::*`; `filer::tests::autorun_files_are_pointed_out`; `ui::help_tests::autorun_files_are_explained` | all |
 | Hidden instructions for AI | `textcheck::tests::*` (incl. `ordinary_text_is_clean`, `policy_turns_kinds_off`); `preview::tests::segments_escape_and_mark`; `ui::help_tests::preview_shows_text_and_findings` | all |
@@ -126,10 +130,10 @@ and a run of the real binary against hostile files (`observe.sh`).
 | Config and bookmarks trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used` | Unix fully; on Windows only `own_new_file_is_trusted` |
 | Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
 | Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
-| A disk's trash folder checked before use | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`, `trashing_is_refused_before_anything_moves`; `observe.sh` check 7 (a real second file system) | Linux |
+| A disk's trash folder checked before use | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`, `trashing_is_refused_before_anything_moves`; `observe.py` check `trash` (a real second file system) | Linux |
 | Looking never reads through a link | `scan::tests::links_are_not_read_while_looking`; `entry::tests::network_paths_are_recognised` | all (the network-link rule applies on Windows) |
-| Deep folders are an error, not a crash | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`; `observe.sh` check 6 | Unix |
-| Long names keep their extension in sight | `ui::tests::truncation_respects_wide_chars`; `observe.sh` check 5 | all |
+| Deep folders are an error, not a crash | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`; `observe.py` check `deep` | Unix |
+| Long names keep their extension in sight | `ui::tests::truncation_respects_wide_chars`; `observe.py` check `padded` | all |
 | Formats from known attacks ask first | `safety::tests::known_attack_formats_ask_first` | all |
 | Folder sync copies only what was chosen | `foldersync::tests::walks_sub_folders_and_selects_what_to_copy`, `flip_and_toggle`, `links_are_not_followed`; `filer::tests::folder_sync_lists_sub_folders_and_copies_the_selection`, `folder_sync_asks_when_the_destination_changed`, `folder_sync_never_writes_through_a_link` | all (`links_are_not_followed` and `folder_sync_never_writes_through_a_link` are Unix only) |
 
@@ -143,7 +147,7 @@ off.
 
 ### All systems
 
-- [ ] `tools/security-check/observe.sh` and `tools/security-check/break_safeguards.py` pass (Linux or macOS).
+- [ ] CI's "Observe wfiler against hostile files" step passed on all three systems, and `tools/security-check/break_safeguards.py` passes (Linux or macOS).
 - [ ] [START-1](SPEC.md#start-1-starting-and-quitting) `wfiler --version` shows the new version.
 - [ ] Start in a large folder (tens of thousands of files): opens in about
       a second, typing a filter stays smooth.

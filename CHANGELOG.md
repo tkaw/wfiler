@@ -64,6 +64,8 @@ The section for a version is also the text of its GitHub release.
 - `tools/security-check/` checks the safety measures from outside the unit
   tests: hostile files, a run of the real binary that records every byte
   sent to the terminal, and breaking each safeguard to see a test fail.
+  CI runs the real binary against the hostile files on Linux, macOS and
+  Windows for every pull request.
 - New specification, `docs/SPEC.md`: what every key does in
   both presets, how each screen and dialog behaves, every setting with its
   default, and the limits. The README now gives an overview and links to it.
