@@ -102,6 +102,9 @@ crates/wfiler-core/src/<モジュール>.rs`（cargo-mutants）がこれを自�
 フロントエンドのテストで守っている対策は、手で変更を入れて `cargo test
 --workspace` で確かめます。ほかの OS 用のコード（`#[cfg(windows)]`、macOS）で
 生き残る改変は Linux では当然で、CI がその OS で該当のテストを実行します。
+手で入れる改変（`break_safeguards.py`、安全対策ごとに 1 項目）と、悪いファイルに
+対して実物を動かす確認（`observe.sh`）は
+[`tools/security-check/`](../tools/security-check/README.ja.md) にあります。
 
 | 対策（DESIGN.ja.md） | テスト | OS |
 |---|---|---|
@@ -117,7 +120,7 @@ crates/wfiler-core/src/<モジュール>.rs`（cargo-mutants）がこれを自�
 | setuid・setgid を落とす | `ops::tests::copy_drops_setuid_and_setgid`、`copied_folders_keep_their_permissions_and_sticky_bit_only` | Linux、macOS |
 | パイプやデバイスを開かず、コピーから外す | `ops::tests::copy_skips_pipes_instead_of_hanging`、`job::tests::skipped_pipes_are_reported`、`fsat::tests::open_file_does_not_block_on_a_pipe`、`content::tests::fifos_are_not_read`、`preview::tests::fifos_are_not_read`、`grep::tests::links_and_fifos_are_not_followed` | Linux、macOS |
 | コピーでダウンロードの印を保つ | `ops::tests::copy_keeps_the_downloaded_mark`、`origin::tests::*`、`job::tests::lost_download_marks_are_reported` | Windows（NTFS のストリーム）、macOS（拡張属性）。Linux は tmpfs など user 拡張属性のないファイルシステムでは飛ばす |
-| 入力した名前の確認 | `names::tests::*`（C1 制御文字を含む）、`filer::tests::refused_name_asks_again_with_the_reason`、`ops::tests::renames_and_makes_dirs`（既存のファイルを置き換えない） | すべて（Windows の規則も `check_for` でどの OS でもテストする） |
+| 入力した名前の確認 | `names::tests::*`（C1 制御文字と見えない文字を含む）、`filer::tests::refused_name_asks_again_with_the_reason`、`ops::tests::renames_and_makes_dirs`（既存のファイルを置き換えない） | すべて（Windows の規則も `check_for` でどの OS でもテストする） |
 | 名前で起動するプログラムを `PATH` の相対の要素から探さない | `launch::tests::relative_path_entries_are_skipped`、`relative_entries_are_removed_from_path_var`、`missing_editor_is_an_error_not_a_path_search` | すべて |
 | クラウド上だけのファイルを読まない | `content::tests::dataless_flag`、`local_files_are_not_cloud_placeholders`、`reading_works_with_downloads_off`、CI の macOS 定数の確認 | 判定のみ。本物のクラウドのファイルは[手動確認](#リリース前の手動確認)が必要 |
 | grep が始めたディスクにとどまる | `grep::tests::stays_on_the_disk_it_started_on`、`skips_mounts_inside_the_folder`、`never_searches_proc_and_sys`、`volume::tests::*` | 主に Linux |
@@ -135,6 +138,7 @@ CI ではテストできないものがあります。本物のダウンロー�
 
 ### すべての OS
 
+- [ ] `tools/security-check/observe.sh` と `tools/security-check/break_safeguards.py` が通る（Linux か macOS）。
 - [ ] [START-1](SPEC.ja.md#start-1-起動と終了) `wfiler --version` が新しいバージョンを表示する。
 - [ ] 大きなフォルダ（数万ファイル）で起動する。1 秒ほどで開き、絞り込みの
       入力がもたつかない。

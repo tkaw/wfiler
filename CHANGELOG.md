@@ -32,10 +32,16 @@ The section for a version is also the text of its GitHub release.
   way: those are left out, the rest is copied, and the status line says how
   many were left out.
 - Rename and new folder also refuse C1 control characters (such as U+0085
-  and U+009B), which some terminals obey.
+  and U+009B), which some terminals obey, and the invisible and
+  text-direction characters that wfiler flags in names (a right-to-left
+  override makes `xfdp.exe` read as `xexe.pdf`). Emoji sequences stay
+  allowed.
 
 ### Documentation
 
+- `tools/security-check/` checks the safety measures from outside the unit
+  tests: hostile files, a run of the real binary that records every byte
+  sent to the terminal, and breaking each safeguard to see a test fail.
 - New specification, `docs/SPEC.md`: what every key does in
   both presets, how each screen and dialog behaves, every setting with its
   default, and the limits. The README now gives an overview and links to it.

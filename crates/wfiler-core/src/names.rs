@@ -14,7 +14,12 @@
 //! - `< > " | ? *`, which Windows does not allow.
 //!
 //! Control characters (C0, DEL and C1) are refused everywhere: they make
-//! names that are hard to see, type, or handle safely in scripts.
+//! names that are hard to see, type, or handle safely in scripts. So are
+//! the invisible and text-direction characters that wfiler itself warns
+//! about in names (see [`crate::sanitize`]): a right-to-left override makes
+//! `xfdp.exe` look like `xexe.pdf`. Characters that ordinary text needs
+//! (an emoji's zero-width joiner, a variation selector after a kanji) are
+//! allowed, as they are shown as is.
 
 use std::fmt;
 use std::io;
@@ -38,6 +43,9 @@ pub enum NameProblem {
     BadChar(char),
     /// A control character (C0 U+0000-U+001F, DEL U+007F, C1 U+0080-U+009F).
     Control,
+    /// An invisible or text-direction character, which would make the
+    /// name look different from what it is. Holds the name as shown.
+    Hidden(String),
     /// A reserved device name such as `CON` or `nul.txt` (Windows). Holds
     /// the reserved part.
     Reserved(String),
@@ -83,6 +91,11 @@ impl NameProblem {
                     "名前に制御文字が含まれています",
                 )
                 .into(),
+            NameProblem::Hidden(shown) => tr!(
+                lang,
+                "The name contains invisible or text-direction characters ({shown}), so it would not look like what it is",
+                "名前に見えない文字や文字方向の制御文字があり（{shown}）、見た目と実際の名前が違ってしまいます"
+            ),
             NameProblem::Reserved(r) => tr!(
                 lang,
                 "\"{r}\" is a reserved device name on Windows, also with an extension",
@@ -125,6 +138,11 @@ pub fn check_for(name: &str, allow_nested: bool, windows: bool) -> Result<(), Na
     // C1 controls too: some terminals obey them (U+009B is CSI).
     if name.chars().any(char::is_control) {
         return Err(NameProblem::Control);
+    }
+    if crate::sanitize::is_suspicious(name) {
+        return Err(NameProblem::Hidden(
+            crate::sanitize::sanitize(name).into_owned(),
+        ));
     }
     let is_sep = |c: char| c == '/' || (windows && c == '\\');
     if windows {
@@ -229,6 +247,29 @@ mod tests {
         // C1 controls: NEL, and CSI that some terminals obey like ESC [.
         assert_eq!(unix("a\u{85}b"), Err(NameProblem::Control));
         assert_eq!(win("a\u{9b}31m"), Err(NameProblem::Control));
+        // Invisible and text-direction characters, shown as stand-ins.
+        assert_eq!(
+            unix("x\u{202E}fdp.exe"),
+            Err(NameProblem::Hidden("x<U+202E>fdp.exe".into()))
+        );
+        for n in [
+            "a\u{200B}b",
+            "\u{FEFF}a",
+            "a\u{2066}b\u{2069}",
+            "a\u{E0041}",
+            "a\u{AD}b",
+        ] {
+            assert!(matches!(win(n), Err(NameProblem::Hidden(_))), "{n:?}");
+        }
+        // What ordinary text needs is still fine.
+        for n in [
+            "家族👨\u{200D}👩\u{200D}👧.txt",
+            "葛\u{E0100}城.md",
+            "❤\u{FE0F}.txt",
+            "報告書.txt",
+        ] {
+            assert_eq!(unix(n), Ok(()), "{n:?}");
+        }
         // Neighbours of the C1 range are ordinary letters.
         assert_eq!(unix("caf\u{e9}\u{a0}x"), Ok(()));
         assert_eq!(unix("../x"), Err(NameProblem::Outside));

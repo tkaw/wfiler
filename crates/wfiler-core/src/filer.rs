@@ -3175,21 +3175,24 @@ mod tests {
     #[test]
     fn messages_show_names_safely() {
         let (a, _b, mut f) = setup();
-        select(&mut f, "one.txt");
-        f.apply(Action::Rename, 10);
-        let input = f.dialog_input_mut().unwrap();
-        input.end();
-        input.clear_to_start();
-        for c in "x\u{202E}fdp.exe".chars() {
-            input.insert(c);
-        }
+        f.set_opener(record_open);
+        fs::write(a.path().join("x\u{202E}fdp.exe"), "").unwrap();
+        f.apply(Action::Refresh, 10);
+        select(&mut f, "x\u{202E}fdp.exe");
+        f.apply(Action::Open, 10);
         f.choose(Choice::Yes);
-        assert!(a.path().join("x\u{202E}fdp.exe").exists());
+        assert_eq!(opened().len(), 1);
         // The success message names the file with its hidden character
         // spelled out, never the character itself.
         let status = f.status().unwrap();
         assert!(status.contains("x<U+202E>fdp.exe"), "{status}");
+        assert!(!status.contains('\u{202E}'), "{status}");
         assert!(!f.status_is_error());
+        // Every message is made safe where it is set, whoever built it.
+        f.info("a\u{1b}[2Jb\u{202E}c");
+        assert_eq!(f.status(), Some("a␛[2Jb<U+202E>c"));
+        f.set_status("d\u{9b}31m");
+        assert_eq!(f.status(), Some("d<U+009B>31m"));
     }
 
     #[test]
@@ -3233,6 +3236,22 @@ mod tests {
         f.choose(Choice::Yes);
         assert!(a.path().join("dos.txt").exists());
         assert!(!a.path().join("one.txt").exists());
+
+        // A name that would hide its real extension is refused too, and the
+        // reason shows the character as a stand-in.
+        select(&mut f, "dos.txt");
+        f.apply(Action::Rename, 10);
+        let input = f.dialog_input_mut().unwrap();
+        input.end();
+        input.clear_to_start();
+        for c in "x\u{202E}fdp.exe".chars() {
+            input.insert(c);
+        }
+        f.choose(Choice::Yes);
+        let d = f.dialog().expect("asked again");
+        assert!(d.lines[0].contains("<U+202E>"), "{:?}", d.lines);
+        assert!(!a.path().join("x\u{202E}fdp.exe").exists());
+        f.choose(Choice::Cancel);
 
         // Windows-only problems are refused there, allowed elsewhere.
         f.apply(Action::MakeDir, 10);
