@@ -568,5 +568,15 @@ mod tests {
         }
         // Would block forever if it were opened for reading.
         assert_eq!(inspect(&fifo, "pipe.txt").unwrap(), None);
+        // The open itself must not wait either: a file can be swapped for
+        // a pipe after the check above. Left behind on a timeout.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(open_no_block(&fifo).is_ok());
+        });
+        let opened = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("opening a pipe blocked");
+        assert!(opened);
     }
 }

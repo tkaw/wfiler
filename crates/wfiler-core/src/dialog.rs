@@ -357,6 +357,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dialog_text_is_made_safe() {
+        let d = Dialog::confirm(
+            "Open a\u{1b}]0;x\u{7}b".to_string(),
+            vec!["c\u{202E}fdp.exe".to_string(), "plain".to_string()],
+            true,
+        );
+        assert_eq!(d.title, "Open a␛]0;x␇b");
+        assert_eq!(d.lines, ["c<U+202E>fdp.exe", "plain"]);
+    }
+
+    #[test]
     fn line_editing() {
         let mut i = LineInput::new("ab");
         i.left();

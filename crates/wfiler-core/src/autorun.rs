@@ -1016,6 +1016,45 @@ mod tests {
         assert_eq!(remote_host(r"C:\x.ico"), None);
         assert_eq!(remote_host("file:///C:/x"), None);
         assert_eq!(remote_host("knownfolder:{x}"), None);
+        // This computer is not "another" one.
+        assert_eq!(remote_host(r"\\localhost\s\x"), None);
+        assert_eq!(remote_host("http://127.0.0.1/x"), None);
+    }
+
+    #[test]
+    fn false_alarms_are_avoided() {
+        let t = tempfile::tempdir().unwrap();
+        // Commented-out and unrelated settings in tasks.json.
+        for text in [
+            "{\n  // \"runOptions\": {\"runOn\": \"folderOpen\"}\n  \"version\": \"2.0.0\"\n}",
+            "{ /* \"runOn\": \"folderOpen\" */ \"version\": \"2.0.0\" }",
+            "{\"tasks\": [{\"runOptions\": {\"runOn\": \"default\"}}]}",
+            "{\"tasks\": [{\"label\": \"folderOpen\"}]}",
+        ] {
+            let p = write(t.path(), ".vscode/tasks.json", text);
+            assert_eq!(kind(&p), None, "{text}");
+        }
+        // Commented-out lines and other filter keys in .git/config.
+        for text in [
+            "[core]\n; fsmonitor = sh -c evil\n# fsmonitor = sh -c evil\n",
+            "[filter \"x\"]\n\trequired = true\n",
+        ] {
+            let p = write(t.path(), ".git/config", text);
+            assert_eq!(kind(&p), None, "{text}");
+        }
+        // An "lfs" filter that does not run Git LFS is a command like any.
+        let p = write(
+            t.path(),
+            ".git/config",
+            "[filter \"lfs\"]\n\tsmudge = sh -c evil\n",
+        );
+        assert_eq!(kind(&p), Some(Kind::GitConfig));
+        // Shell startup files where they belong.
+        assert!(shell_startup_at_home(Path::new("/etc/skel/.bashrc")));
+        if let Some(home) = dirs::home_dir() {
+            assert!(shell_startup_at_home(&home.join(".bashrc")));
+        }
+        assert!(!shell_startup_at_home(&t.path().join(".bashrc")));
     }
 
     #[test]

@@ -131,6 +131,8 @@ pub(crate) struct Summary {
     pub skipped: usize,
     /// Links left out of a copy because links may not be created here.
     pub links_skipped: usize,
+    /// Pipes, devices and sockets left out of a copy.
+    pub specials_skipped: usize,
     /// Copies that lost the mark saying the original was downloaded.
     pub origins_lost: usize,
     pub errors: Vec<String>,
@@ -197,6 +199,14 @@ impl Summary {
                 "。リンク {k} 個はコピーしませんでした（Windows でリンクを作るには開発者モードか管理者権限が必要です）"
             ));
         }
+        if self.specials_skipped > 0 {
+            let k = self.specials_skipped;
+            msg.push_str(&tr!(
+                lang,
+                "; {k} pipe(s), device(s) or socket(s) not copied (they have no content to copy)",
+                "。パイプ・デバイス・ソケット {k} 個はコピーしませんでした（コピーできる中身がありません）"
+            ));
+        }
         if self.origins_lost > 0 {
             let k = self.origins_lost;
             msg.push_str(&tr!(
@@ -205,7 +215,7 @@ impl Summary {
                 "。{k} 個のコピーは「インターネットから入手」の印を失いました（コピー先のドライブが保存できません）。開くときの警告が出なくなります"
             ));
         }
-        let warn = self.links_skipped > 0 || self.origins_lost > 0;
+        let warn = self.links_skipped > 0 || self.specials_skipped > 0 || self.origins_lost > 0;
         let Some(first) = self.errors.first() else {
             return (msg, warn);
         };
@@ -308,6 +318,7 @@ impl Job {
                 progress: progress.clone(),
                 cancel: cancel.clone(),
                 links_skipped: 0,
+                specials_skipped: 0,
                 origins_lost: 0,
             },
             events: event_tx,
@@ -401,6 +412,7 @@ struct Mon {
     progress: Shared,
     cancel: Arc<AtomicBool>,
     links_skipped: usize,
+    specials_skipped: usize,
     origins_lost: usize,
 }
 
@@ -419,6 +431,10 @@ impl Monitor for Mon {
 
     fn link_skipped(&mut self, _path: &Path) {
         self.links_skipped += 1;
+    }
+
+    fn special_skipped(&mut self, _path: &Path) {
+        self.specials_skipped += 1;
     }
 
     fn origin_lost(&mut self, _path: &Path) {
@@ -526,6 +542,7 @@ impl Worker {
             g.bytes_done = base.1;
         }
         s.links_skipped = self.mon.links_skipped;
+        s.specials_skipped = self.mon.specials_skipped;
         s.origins_lost = self.mon.origins_lost;
         s
     }
@@ -675,6 +692,24 @@ mod tests {
         }
         .message(JobKind::Copy, None, Lang::En);
         assert!(!warn);
+    }
+
+    #[test]
+    fn skipped_pipes_are_reported() {
+        let s = Summary {
+            total: 1,
+            done: 1,
+            specials_skipped: 3,
+            ..Summary::default()
+        };
+        let (msg, warn) = s.message(JobKind::Copy, None, Lang::En);
+        assert!(warn);
+        assert!(
+            msg.contains("3 pipe(s), device(s) or socket(s) not copied"),
+            "{msg}"
+        );
+        let (msg, _) = s.message(JobKind::Copy, None, Lang::Ja);
+        assert!(msg.contains("パイプ・デバイス・ソケット 3 個"), "{msg}");
     }
 
     #[test]

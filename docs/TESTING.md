@@ -48,7 +48,7 @@ behaviour is in the specification, [SPEC.md](SPEC.md), whose section IDs
 ## Running the tests
 
 ```sh
-cargo test                       # all tests (about 330)
+cargo test                       # all tests (about 350)
 cargo test -p wfiler-core ops::  # one module
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
@@ -75,7 +75,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 |---|---|---|
 | Whole filer | `filer.rs` (48) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, bookmarks, grep results, mouse, messages in Japanese |
 | Panes and listings | `pane.rs` (17), `entry.rs` (5), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
-| File operations | `ops.rs` (24), `job.rs` (2) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks |
+| File operations | `ops.rs` (26), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
 | Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (4) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
@@ -95,9 +95,17 @@ test -- --list` gives the current list.
 If one of these tests fails, a protection is broken. Do not change the
 expected result without a decision recorded in DESIGN.md.
 
+A test that passes is not proof that it checks its measure. To see that the
+tests bite, break the measure and watch them fail: `cargo mutants -p
+wfiler-core -f crates/wfiler-core/src/<module>.rs` (cargo-mutants) does this
+automatically, and a measure that a front-end test guards needs a hand-made
+change run with `cargo test --workspace`. Mutants that survive in code for
+another OS (`#[cfg(windows)]`, macOS) are expected on Linux; CI runs those
+tests on their OS.
+
 | Measure (DESIGN.md) | Tests | OS |
 |---|---|---|
-| Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `properties::tests::hostile_names_are_made_safe`; `ui::help_tests::hostile_names_are_drawn_harmlessly` | all |
+| Names shown safely | `sanitize::tests::*` (escapes, bidi, invisible, invalid UTF-8, idempotent); `filer::tests::names_with_controls_are_shown_safely_but_kept_on_disk`; `properties::tests::hostile_names_are_made_safe`; `ui::help_tests::hostile_names_are_drawn_harmlessly`, `dialog_text_is_drawn_harmlessly_even_if_not_cleaned`; `dialog::tests::dialog_text_is_made_safe`; `filer::tests::messages_show_names_safely` | all |
 | Ask before opening programs | `safety::tests::programs_need_confirmation`, `images_macros_and_other_openers_need_confirmation`, `double_extension_and_bidi`, `executable_bit_and_links`, `invisible_characters_in_the_name`, `configurable_extensions`; `filer::tests::open_asks_before_running_programs`, `mouse_open_goes_through_safety_checks`; `dialog::tests::dangerous_confirm_defaults_to_no` | all |
 | No false alarm on documents | `safety::tests::documents_open_directly`, `versions_and_macro_documents_are_not_double_extensions` | all |
 | Download marks trigger the open check | `safety::tests::zone_identifier`, `quarantine_mark` (parsing the marks; reading a real download is a manual check) | all |
@@ -105,11 +113,12 @@ expected result without a decision recorded in DESIGN.md.
 | Files that run when a folder is opened | `autorun::tests::*`; `filer::tests::autorun_files_are_pointed_out`; `ui::help_tests::autorun_files_are_explained` | all |
 | Hidden instructions for AI | `textcheck::tests::*` (incl. `ordinary_text_is_clean`, `policy_turns_kinds_off`); `preview::tests::segments_escape_and_mark`; `ui::help_tests::preview_shows_text_and_findings` | all |
 | Files AI assistants obey | `aifiles::tests::*` | all |
-| Links not followed in copy / move / delete | `ops::tests::symlinks_are_copied_and_removed_not_followed`, `copy_keeps_dir_links_as_links_and_does_not_loop`, `delete_removes_nested_links_not_targets`, `delete_removes_a_selected_dir_link_only`, `overwrite_replaces_a_link_instead_of_writing_through_it`, `copy_does_not_follow_a_folder_swapped_for_a_link`, `delete_does_not_follow_a_folder_swapped_for_a_link`; `job::tests::skipped_links_are_reported`; `filer::tests::delete_dialog_mentions_links`; `compare::tests::content_does_not_follow_a_swapped_in_link` | all (directory links are junctions on Windows; `symlinks_are_copied_and_removed_not_followed` is Unix only) |
-| setuid / setgid dropped | `ops::tests::copy_drops_setuid_and_setgid` | Linux, macOS |
-| Pipes and devices never opened | `ops::tests::copy_refuses_pipes_instead_of_hanging`; `content::tests::fifos_are_not_read`; `preview::tests::fifos_are_not_read`; `grep::tests::links_and_fifos_are_not_followed` | Linux, macOS |
+| Links not followed in copy / move / delete | `ops::tests::symlinks_are_copied_and_removed_not_followed`, `copy_keeps_dir_links_as_links_and_does_not_loop`, `delete_removes_nested_links_not_targets`, `delete_removes_a_selected_dir_link_only`, `overwrite_replaces_a_link_instead_of_writing_through_it`, `copy_does_not_follow_a_folder_swapped_for_a_link`, `delete_does_not_follow_a_folder_swapped_for_a_link`; `job::tests::skipped_links_are_reported`; `filer::tests::delete_dialog_mentions_links`; `compare::tests::content_does_not_follow_a_swapped_in_link`; `fsat::tests::open_file_refuses_a_link`, `open_dir_refuses_a_link`, `create_file_never_writes_through_a_link_or_over_a_file` (the swap after the check: the handle calls refuse a link on their own) | all (directory links are junctions on Windows; `symlinks_are_copied_and_removed_not_followed` and the `fsat` tests are Unix only) |
+| setuid / setgid dropped | `ops::tests::copy_drops_setuid_and_setgid`, `copied_folders_keep_their_permissions_and_sticky_bit_only` | Linux, macOS |
+| Pipes and devices never opened, and left out of copies | `ops::tests::copy_skips_pipes_instead_of_hanging`; `job::tests::skipped_pipes_are_reported`; `fsat::tests::open_file_does_not_block_on_a_pipe`; `content::tests::fifos_are_not_read`; `preview::tests::fifos_are_not_read`; `grep::tests::links_and_fifos_are_not_followed` | Linux, macOS |
 | Download marks kept in copies | `ops::tests::copy_keeps_the_downloaded_mark`; `origin::tests::*`; `job::tests::lost_download_marks_are_reported` | Windows (NTFS stream), macOS (xattr); Linux skips on file systems without user xattrs, such as tmpfs |
-| Typed names checked | `names::tests::*`; `filer::tests::refused_name_asks_again_with_the_reason` | all (the Windows rules are tested on every OS through `check_for`) |
+| Typed names checked | `names::tests::*` (C1 controls included); `filer::tests::refused_name_asks_again_with_the_reason`; `ops::tests::renames_and_makes_dirs` (an existing file is never replaced) | all (the Windows rules are tested on every OS through `check_for`) |
+| Programs started by name never come from a relative `PATH` entry | `launch::tests::relative_path_entries_are_skipped`, `relative_entries_are_removed_from_path_var`, `missing_editor_is_an_error_not_a_path_search` | all |
 | Cloud-only files not read | `content::tests::dataless_flag`, `local_files_are_not_cloud_placeholders`, `reading_works_with_downloads_off`; CI's macOS constant check | logic only; a real cloud file needs the [manual check](#manual-checks-before-a-release) |
 | Grep stays on its disk | `grep::tests::stays_on_the_disk_it_started_on`, `skips_mounts_inside_the_folder`, `never_searches_proc_and_sys`; `volume::tests::*` | mostly Linux |
 | Config and bookmarks trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used` | Unix fully; on Windows only `own_new_file_is_trusted` |

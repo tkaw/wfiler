@@ -201,6 +201,10 @@ a hand edit is never lost.
 A file opens in its default app detached from the terminal. The editor runs
 in the foreground while the front end suspends the TUI. Program and file
 name are passed as separate arguments; no shell ever sees a file name.
+At start, `main.rs` drops relative entries (`.`, empty) from the process's
+`PATH` (`launch::absolute_path_var`), so every program started by name,
+the opener's `xdg-open` included, comes from an absolute folder. An editor
+that is not found is reported, never handed to the OS to search again.
 
 ### Properties ([`properties.rs`](../crates/wfiler-core/src/properties.rs))
 
@@ -250,15 +254,15 @@ tree on the UI thread.
 | Instructions hidden in text for an AI assistant (prompt injection) | Preview highlights invisible and tag characters, Markdown comments, hidden HTML, typical phrases (English and Japanese), Base64 text | [`textcheck.rs`](../crates/wfiler-core/src/textcheck.rs) |
 | Files that AI assistants obey (`CLAUDE.md`, `AGENTS.md`, `.mcp.json`, ...) | Marked with `@` and a reason, by name only | [`aifiles.rs`](../crates/wfiler-core/src/aifiles.rs) |
 | A folder swapped for a symlink or junction while copy / move / delete walks it | Directory handles: `openat`/`O_NOFOLLOW` on Unix; no `FILE_SHARE_DELETE` and `FILE_FLAG_OPEN_REPARSE_POINT` on Windows. Links are copied and removed as links | [`fsat.rs`](../crates/wfiler-core/src/fsat.rs), [`ops.rs`](../crates/wfiler-core/src/ops.rs) |
-| A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes and devices are skipped | `ops.rs` |
+| A copy creates a set-user-ID program, or hangs on a FIFO / device | setuid / setgid are dropped; pipes, devices and sockets are left out of the copy and counted in the result | `ops.rs` |
 | A copy "launders" a download (wfiler copies the bytes itself) | Mark of the Web, macOS quarantine and XDG origin attributes are copied; a lost mark is reported | [`origin.rs`](../crates/wfiler-core/src/origin.rs), `job.rs` |
-| A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
+| A typed name that Windows treats differently (`CON`, `nul.txt`, trailing dot, `a:stream`, `C:foo`, `../x`) | Refused with the reason. The Windows rules apply on Windows; `../x`, separators and control characters (C0, DEL and C1) are refused everywhere | [`names.rs`](../crates/wfiler-core/src/names.rs) |
 | Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep, folder comparison or the properties screen; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs`, `properties.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
 | Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs` |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
-| A program planted in the folder wfiler is started from runs as the editor | Relative `PATH` entries (`.`, empty) are skipped when looking for the editor | `launch.rs` |
+| A program planted in the folder wfiler is started from runs as the editor or as the default-app launcher (`xdg-open`) | wfiler drops relative `PATH` entries (`.`, empty) from its own environment at start, so nothing it starts by name, nor their children, is found there; an editor that is not found is an error, not a second search by the OS | `launch.rs`, `main.rs` |
 | A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
 
 ### Deliberate limits
@@ -304,6 +308,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | PR #44 | Comparison with sub-folders as a list of files to pick and copy (`T` / `S` / `C` in the compare menu), one way, no deletion | Marking a sub-folder would copy it whole over newer files; a list shows each file and its direction before anything is written |
 | 0.1.0 | Release text from CHANGELOG.md and CHANGELOG.ja.md, required for every release | Readers in both languages see what changed; generated notes would only list pull requests |
 | After 0.1.0 | Trust check and 1 MiB cap for `bookmarks.toml` too; editor lookup skips relative `PATH` entries; the "editing" line sanitizes the file name | Review of the settings files: a planted bookmark, a planted program or an escape sequence in a name must not get through |
+| After 0.1.0 | Security cross-check (documents, code, tests and a run against hostile files): relative `PATH` entries are dropped for the whole process, not only for the editor lookup; pipes and devices are left out of a folder copy and counted instead of stopping it; typed names refuse C1 controls too; the handle-level defences against a swap (`O_NOFOLLOW`, `O_EXCL`, `O_NONBLOCK`) have their own tests | A planted `./editor` or `./xdg-open` still ran through the OS's own `PATH` search; a folder with a FIFO was copied half way; tests passed with those defences removed. Replaces the editor-only `PATH` rule of the row above |
 | After 0.1.0 | Properties screen on `i` (both presets): its safety section reuses the open check; no folder sizes | One place to see why a file is flagged; a second set of rules could disagree with what opening does, and counting a folder could take minutes |
 
 When a new decision changes one of these, add a row rather than editing the

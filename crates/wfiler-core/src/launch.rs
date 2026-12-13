@@ -116,8 +116,20 @@ pub fn edit_command(editor: &[String], path: &Path) -> io::Result<Command> {
         .split_first()
         .ok_or_else(|| io::Error::other("no editor configured"))?;
     // Look the program up ourselves so that `code` finds `code.cmd` on
-    // Windows (std only tries `.exe`).
-    let program = find_program(program).unwrap_or_else(|| PathBuf::from(program));
+    // Windows (std only tries `.exe`). A bare name that is not found is an
+    // error: handing it to the OS would search `PATH` again, relative
+    // entries (`.`) included, and could run a program planted in the
+    // folder wfiler was started from.
+    let program = match find_program(program) {
+        Some(p) => p,
+        None if Path::new(program).components().count() > 1 => PathBuf::from(program),
+        None => {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("editor \"{program}\" not found on PATH"),
+            ))
+        }
+    };
     let mut cmd = Command::new(program);
     cmd.args(args).arg(path);
     Ok(cmd)
@@ -139,6 +151,19 @@ pub fn find_program(name: &str) -> Option<PathBuf> {
 }
 
 /// Find `name` in the directories of `path` (a `PATH` value).
+/// `PATH` without its relative entries (`.`, an empty entry, `bin`), or
+/// `None` when it has none. wfiler sets this for itself at start, so that
+/// the programs it starts by name (the opener, `xdg-open`, an editor) and
+/// their children are never found in the current folder.
+pub fn absolute_path_var(path: &std::ffi::OsStr) -> Option<OsString> {
+    let all: Vec<PathBuf> = std::env::split_paths(path).collect();
+    let kept: Vec<&PathBuf> = all.iter().filter(|d| d.is_absolute()).collect();
+    if kept.len() == all.len() {
+        return None;
+    }
+    std::env::join_paths(kept).ok()
+}
+
 fn search_path(name: &str, path: &std::ffi::OsStr) -> Option<PathBuf> {
     // Relative entries ("." or an empty one) would find a program in the
     // folder wfiler was started from, which may be a downloaded one.
@@ -243,12 +268,42 @@ mod tests {
 
     #[test]
     fn edit_command_appends_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join("my-editor");
+        std::fs::write(&exe, "").unwrap();
         let cmd =
-            edit_command(&words(&["no-such-editor-xyz", "-n"]), Path::new("a b.txt")).unwrap();
-        assert_eq!(cmd.get_program(), "no-such-editor-xyz");
+            edit_command(&words(&[exe.to_str().unwrap(), "-n"]), Path::new("a b.txt")).unwrap();
+        assert_eq!(cmd.get_program(), exe.as_os_str());
         let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(args, ["-n", "a b.txt"]);
         assert!(edit_command(&[], Path::new("x")).is_err());
+    }
+
+    #[test]
+    fn missing_editor_is_an_error_not_a_path_search() {
+        // Falling back to the bare name would let the OS search PATH, "."
+        // included, and run a program planted in the current folder.
+        let e = edit_command(&words(&["no-such-editor-xyz"]), Path::new("a")).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::NotFound);
+        // A path is used as given; the OS does not search PATH for it.
+        let cmd = edit_command(&words(&["./no-such-editor-xyz"]), Path::new("a")).unwrap();
+        assert_eq!(cmd.get_program(), "./no-such-editor-xyz");
+    }
+
+    #[test]
+    fn relative_entries_are_removed_from_path_var() {
+        let abs = std::env::current_dir().unwrap();
+        let clean = std::env::join_paths([&abs]).unwrap();
+        assert_eq!(absolute_path_var(&clean), None, "nothing to remove");
+        for entry in [".", "", "bin", "./x"] {
+            let path =
+                std::env::join_paths([abs.as_os_str(), std::ffi::OsStr::new(entry)]).unwrap();
+            assert_eq!(
+                absolute_path_var(&path),
+                Some(clean.clone()),
+                "PATH entry {entry:?}"
+            );
+        }
     }
 
     #[test]
