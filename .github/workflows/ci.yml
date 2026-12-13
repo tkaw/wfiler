@@ -54,6 +54,21 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo build --locked
       - run: cargo test --locked
+      # Drive the built wfiler in a real terminal (ConPTY on Windows) against
+      # hostile files and check what reaches the screen, what opens and what
+      # is copied: tools/security-check/README.md.
+      - name: Observe wfiler against hostile files
+        shell: bash
+        run: |
+          py=$(command -v python3 || command -v python)
+          "$py" -m venv "$RUNNER_TEMP/observe-venv"
+          venv="$RUNNER_TEMP/observe-venv/bin"
+          [ -d "$venv" ] || venv="$RUNNER_TEMP/observe-venv/Scripts"
+          "$venv/python" -m pip install --quiet --require-hashes --only-binary :all: \
+            -r tools/security-check/requirements.txt
+          bin=target/debug/wfiler
+          [ "$RUNNER_OS" = Windows ] && bin=target/debug/wfiler.exe
+          "$venv/python" tools/security-check/observe.py "$bin"
 
   # Known vulnerabilities and unmaintained crates (RustSec), licenses,
   # duplicate crates and where dependencies come from. Rules: deny.toml.
