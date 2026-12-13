@@ -86,8 +86,11 @@ if not WIN:
     # Names Windows would change or treat as devices, ordinary on Unix
     for n in ["CON", "nul.txt", "COM1", "aux.c", "trail.", "a:stream", "trailing.exe "]: w(n)
     w("tricky.desktop.", b"[Desktop Entry]\nType=Application\nExec=sh\n")
-    # Invalid UTF-8
-    w(b"bad\xff\xfename.txt")
+    # Invalid UTF-8 (APFS on macOS refuses it)
+    try:
+        w(b"bad\xff\xfename.txt")
+    except OSError:
+        if sys.platform != "darwin": raise
 # A very long name (Windows may refuse it when long paths are off)
 try:
     w("L" * 250 + ".txt")

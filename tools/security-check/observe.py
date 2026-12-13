@@ -5,6 +5,8 @@ Unlike the unit tests, this drives the wfiler binary in a terminal (a
 pseudo-terminal on Linux and macOS, ConPTY on Windows), keeps every byte it
 writes and reads the screen through a terminal emulator (pyte). So it checks
 the whole path from the file system to the screen, on each system.
+On Windows the bytes checked are those ConPTY passes on after drawing
+wfiler's output, which still carry any character wfiler printed.
 
 Checks (the systems they run on in brackets):
   names    No terminal escape, right-to-left override, C1 control or tag
