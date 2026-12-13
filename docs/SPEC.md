@@ -793,6 +793,7 @@ what you typed so you can fix it:
 |---|---|
 | `../x`, `/x`, `\x` (Windows) | Leaves the current folder |
 | Control characters (newline, tab, ESC, DEL, and C1 controls such as U+0085 and U+009B) | Hard to see and type, breaks scripts; some terminals obey C1 controls |
+| Invisible and text-direction characters (right-to-left override, zero-width space, BOM, tag characters, ...), the ones [OPEN-5](#open-5-safe-display-of-file-names) shows as `<U+202E>` | The name would look different from what it is (`x<U+202E>fdp.exe` reads as `xexe.pdf`). The reason shows them as stand-ins. Emoji sequences and variation selectors after kanji are allowed |
 | `C:foo` (Windows) | A drive-relative path: it lands in drive C:'s current folder, not here |
 | `file.txt:hidden` (Windows) | `:` makes an alternate data stream, a hidden part of a file most tools do not show |
 | `CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`, `LPT0`-`LPT9`, `CONIN$`, `CONOUT$` (Windows, any case, also with an extension like `nul.txt`) | Reserved device names: they open a device instead of a file, and such files are hard to delete |

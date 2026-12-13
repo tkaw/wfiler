@@ -101,7 +101,9 @@ wfiler-core -f crates/wfiler-core/src/<module>.rs` (cargo-mutants) does this
 automatically, and a measure that a front-end test guards needs a hand-made
 change run with `cargo test --workspace`. Mutants that survive in code for
 another OS (`#[cfg(windows)]`, macOS) are expected on Linux; CI runs those
-tests on their OS.
+tests on their OS. [`tools/security-check/`](../tools/security-check/README.md)
+holds the hand-made breaks (`break_safeguards.py`, one entry per safeguard)
+and a run of the real binary against hostile files (`observe.sh`).
 
 | Measure (DESIGN.md) | Tests | OS |
 |---|---|---|
@@ -117,7 +119,7 @@ tests on their OS.
 | setuid / setgid dropped | `ops::tests::copy_drops_setuid_and_setgid`, `copied_folders_keep_their_permissions_and_sticky_bit_only` | Linux, macOS |
 | Pipes and devices never opened, and left out of copies | `ops::tests::copy_skips_pipes_instead_of_hanging`; `job::tests::skipped_pipes_are_reported`; `fsat::tests::open_file_does_not_block_on_a_pipe`; `content::tests::fifos_are_not_read`; `preview::tests::fifos_are_not_read`; `grep::tests::links_and_fifos_are_not_followed` | Linux, macOS |
 | Download marks kept in copies | `ops::tests::copy_keeps_the_downloaded_mark`; `origin::tests::*`; `job::tests::lost_download_marks_are_reported` | Windows (NTFS stream), macOS (xattr); Linux skips on file systems without user xattrs, such as tmpfs |
-| Typed names checked | `names::tests::*` (C1 controls included); `filer::tests::refused_name_asks_again_with_the_reason`; `ops::tests::renames_and_makes_dirs` (an existing file is never replaced) | all (the Windows rules are tested on every OS through `check_for`) |
+| Typed names checked | `names::tests::*` (C1 controls and invisible characters included); `filer::tests::refused_name_asks_again_with_the_reason`; `ops::tests::renames_and_makes_dirs` (an existing file is never replaced) | all (the Windows rules are tested on every OS through `check_for`) |
 | Programs started by name never come from a relative `PATH` entry | `launch::tests::relative_path_entries_are_skipped`, `relative_entries_are_removed_from_path_var`, `missing_editor_is_an_error_not_a_path_search` | all |
 | Cloud-only files not read | `content::tests::dataless_flag`, `local_files_are_not_cloud_placeholders`, `reading_works_with_downloads_off`; CI's macOS constant check | logic only; a real cloud file needs the [manual check](#manual-checks-before-a-release) |
 | Grep stays on its disk | `grep::tests::stays_on_the_disk_it_started_on`, `skips_mounts_inside_the_folder`, `never_searches_proc_and_sys`; `volume::tests::*` | mostly Linux |
@@ -136,6 +138,7 @@ off.
 
 ### All systems
 
+- [ ] `tools/security-check/observe.sh` and `tools/security-check/break_safeguards.py` pass (Linux or macOS).
 - [ ] [START-1](SPEC.md#start-1-starting-and-quitting) `wfiler --version` shows the new version.
 - [ ] Start in a large folder (tens of thousands of files): opens in about
       a second, typing a filter stays smooth.
