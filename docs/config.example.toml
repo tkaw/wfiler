@@ -129,15 +129,16 @@ mouse = true
 # replaces the built-in list, which is:
 # confirm_extensions = [
 #   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
-#   "appref-ms", "application", "vsto", "msu", "diagcab", "xll", "bat", "cmd",
-#   "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "lnk",
-#   "url", "scf", "library-ms", "searchconnector-ms", "settingcontent-ms",
-#   "chm", "wsc", "sct", "rdp", "one", "inf", "jar", "py", "pyw", "pl", "rb",
-#   "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage", "deb",
-#   "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd", "applescript",
-#   "workflow", "terminal", "fileloc", "inetloc", "webloc", "iso", "img", "vhd",
-#   "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam", "xla", "pptm", "potm",
-#   "ppsm", "ppam", "sldm",
+#   "appinstaller", "appref-ms", "application", "vsto", "msu", "diagcab", "xll",
+#   "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
+#   "reg", "lnk", "url", "scf", "library-ms", "searchconnector-ms",
+#   "settingcontent-ms", "theme", "themepack", "deskthemepack", "chm", "wsc",
+#   "sct", "rdp", "one", "iqy", "slk", "mht", "mhtml", "inf", "jar", "py",
+#   "pyw", "pl", "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin",
+#   "appimage", "deb", "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd",
+#   "applescript", "workflow", "terminal", "fileloc", "inetloc", "webloc",
+#   "iso", "img", "vhd", "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam",
+#   "xla", "pptm", "potm", "ppsm", "ppam", "sldm",
 # ]
 # Also ask for files with an execute permission bit (Linux, macOS). Turn off on
 # file systems that mark every file executable (e.g. some USB / NTFS mounts).

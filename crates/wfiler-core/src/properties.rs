@@ -245,19 +245,34 @@ fn general(b: &mut Builder, path: &Path, meta: &fs::Metadata, lang: Lang) {
             Err(e) => tr!(lang, "(cannot read: {e})", "（読み取れません: {e}）"),
         };
         b.row(lang.pick("Link to", "リンク先"), target);
-        // Asking what the target is reads its metadata only.
-        let points_to = match fs::metadata(path) {
-            Ok(m) if m.is_dir() => lang.pick("a folder", "フォルダ").to_string(),
-            Ok(m) if m.is_file() => tr!(
-                lang,
-                "a file of {}",
-                "ファイル（{}）",
-                size_text(m.len(), lang)
-            ),
-            Ok(_) => lang.pick("something else", "その他").to_string(),
-            Err(_) => lang
-                .pick("nothing (a broken link)", "なし（リンク切れ）")
+        // Asking what the target is reads its metadata only, and is not
+        // asked of a target on another computer (see
+        // `entry::link_leaves_computer`).
+        let looked = if crate::entry::link_leaves_computer(path) {
+            None
+        } else {
+            Some(fs::metadata(path))
+        };
+        let points_to = match looked {
+            None => lang
+                .pick(
+                    "on another computer (not looked at)",
+                    "別のコンピュータ上（見に行きません）",
+                )
                 .to_string(),
+            Some(looked) => match looked {
+                Ok(m) if m.is_dir() => lang.pick("a folder", "フォルダ").to_string(),
+                Ok(m) if m.is_file() => tr!(
+                    lang,
+                    "a file of {}",
+                    "ファイル（{}）",
+                    size_text(m.len(), lang)
+                ),
+                Ok(_) => lang.pick("something else", "その他").to_string(),
+                Err(_) => lang
+                    .pick("nothing (a broken link)", "なし（リンク切れ）")
+                    .to_string(),
+            },
         };
         b.row(lang.pick("Target is", "リンク先の種類"), points_to);
     }

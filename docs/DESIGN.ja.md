@@ -242,6 +242,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | 脅威 | 対策 | 場所 |
 |---|---|---|
 | 名前の中のエスケープシーケンス・制御文字・右から左への上書き・見えない文字が端末を乗っ取る、または名前を偽る（`fdp.exe` が `exe.pdf` に見える） | 名前を描くすべての場所で目に見える表記と赤い `!` にする。ディスク上の名前は変えない | [`sanitize.rs`](../crates/wfiler-core/src/sanitize.rs)、`ui.rs` |
+| 長い名前の本当の拡張子を空白の詰め物で隠す（`invoice.pdf` + 空白 120 個 + `.exe`） | 列やダイアログに収まらない名前は、拡張子ではなく真ん中を省く | `ui.rs` |
 | うっかりプログラムを開く（「開く」は実行になる） | プログラム、スクリプト、ショートカット、インストーラ、ディスクイメージ、マクロ付き文書、実行ビット、二重拡張子、ダウンロードの印は先に確認。既定は「いいえ」 | [`safety.rs`](../crates/wfiler-core/src/safety.rs) |
 | 画像や文書に見せかけたプログラム（実は `.exe` の `cat.jpg`） | 先頭のバイトを名前が約束するものと比べ、食い違えば赤い `!`。開くときも確認する | [`content.rs`](../crates/wfiler-core/src/content.rs) |
 | フォルダを開くだけで何かが動くファイル（`autorun.inf`、他のコンピュータを指す `desktop.ini`/`.scf`、フォルダを開くと動く `.vscode/tasks.json`、`.envrc`、Git のフックと設定） | 1 行の理由付きで指摘。誤報を避けるため中身で判断する | [`autorun.rs`](../crates/wfiler-core/src/autorun.rs) |
@@ -249,6 +250,9 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | AI アシスタントが従うファイル（`CLAUDE.md`、`AGENTS.md`、`.mcp.json` など） | 名前だけで判断し、`@` と理由を表示する | [`aifiles.rs`](../crates/wfiler-core/src/aifiles.rs) |
 | コピー・移動・削除の途中でフォルダがシンボリックリンクやジャンクションにすり替えられる | フォルダのハンドルを使う。Unix は `openat`/`O_NOFOLLOW`、Windows は `FILE_SHARE_DELETE` なしで開き `FILE_FLAG_OPEN_REPARSE_POINT` で確かめる。リンクはリンクとしてコピー・削除する | [`fsat.rs`](../crates/wfiler-core/src/fsat.rs)、[`ops.rs`](../crates/wfiler-core/src/ops.rs) |
 | コピーで setuid のプログラムができる、FIFO やデバイスで固まる | setuid・setgid を落とし、パイプ・デバイス・ソケットはコピーから外して結果に数を出す | `ops.rs` |
+| ディスク用のごみ箱フォルダ（`.Trash-UID`。ディスクを作った人が作れる）がリンクで、「ごみ箱へ」がファイルを `~/.config/autostart` などに置く | 別のディスクのファイルをごみ箱へ送る前に、`.Trash-UID`・`.Trash/UID` とその `files` / `info` が本人のものの本物のフォルダか確かめ、違えば断る（Linux）。`trash` クレートは確かめない | `ops.rs` |
+| リンクを見るとリンク先に届く。Windows では `\\server\share` へのリンクでシステムが接続し、サインイン情報のハッシュ（NTLM）を送る | バックグラウンドの確認はリンクの先を読まない。一覧とプロパティ画面は別のコンピュータにある先を問い合わせない | `scan.rs`、[`entry.rs`](../crates/wfiler-core/src/entry.rs)、`properties.rs` |
+| 何千階層も深いフォルダで、コピー・移動・削除中にスタックが尽きて wfiler が落ちる | 選んだ項目から 2048 階層まで。処理スレッドのスタックは 16 MiB | `ops.rs`、`job.rs` |
 | コピーでダウンロードの出自が消える（wfiler は自分で中身をコピーする） | Mark of the Web、macOS の quarantine、XDG の出自属性をコピーする。失われたら報告する | [`origin.rs`](../crates/wfiler-core/src/origin.rs)、`job.rs` |
 | Windows が見た目と違う扱いをする名前の入力（`CON`、`nul.txt`、末尾の点、`a:stream`、`C:foo`、`../x`） | 理由を示して拒否する。Windows の規則は Windows で、`../x`・区切り文字・制御文字（C0・DEL・C1）と、名前の表示で指摘する見えない文字や文字方向の制御文字はどの OS でも拒否する | [`names.rs`](../crates/wfiler-core/src/names.rs)、[`sanitize.rs`](../crates/wfiler-core/src/sanitize.rs) |
 | クラウド上だけのファイルを見るとダウンロードされる（OneDrive、iCloud Drive、File Provider） | メタデータでプレースホルダを見分け、プレビュー・確認・grep・フォルダ比較・プロパティ画面では読まない。macOS では読み取るスレッドで実体化も止める | `content.rs`、`preview.rs`、`grep.rs`、`compare.rs`、`foldersync.rs`、`properties.rs` |
@@ -305,6 +309,7 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
 | 0.1.0 の後 | 安全対策のクロスチェック（文書・コード・テスト・悪いファイルでの実行の突き合わせ）: `PATH` の相対の要素はエディタ探しだけでなくプロセス全体から除く。フォルダのコピーでパイプやデバイスは止まらずに外して数を出す。入力する名前は C1 制御文字も拒否する。すり替えへの守り（`O_NOFOLLOW`、`O_EXCL`、`O_NONBLOCK`）にハンドル単位のテストを置く | 仕込んだ `./editor` や `./xdg-open` が OS 自身の `PATH` 探索で動いた。FIFO を含むフォルダが途中までしかコピーされなかった。これらの守りを外してもテストが通った。上の行のエディタだけの `PATH` の規則を置き換える |
 | 0.1.0 の後 | 入力する名前は見えない文字や文字方向の制御文字（`sanitize::is_suspicious` が指摘するもの）も拒否する。安全対策の点検を `tools/security-check/` に置く: 悪いファイル、tmux での実物の実行、対策を 1 つずつ壊してテストが失敗するかの確認 | wfiler が警告する名前を wfiler 自身で作れてしまっていた。点検で文書・コード・テスト・実際の振る舞いを揃えて保つ |
 | 0.1.0 の後 | `i` でプロパティ画面（両プリセット）。安全の欄は開くときの確認をそのまま使う。フォルダの合計サイズは出さない | 印が付いた理由を 1 か所で見られる。別の規則を作ると開くときの動作と食い違いうる。フォルダを数えると何分もかかることがある |
+| 0.1.0 の後 | ファイラ・展開ツール・端末で知られた攻撃 18 種と照合: 別ディスクのごみ箱フォルダを使う前に確かめる、見るだけではリンクの先を読まずネットワーク上の先も問い合わせない、コピー・移動・削除は 2048 階層まで、長い名前は拡張子を見せる、App Installer・テーマ・Excel の Web クエリ / SYLK・MHTML も確認する、`trash` 5.4.1 | USB メモリで「ごみ箱へ」がログイン時に動くプログラムを置けた（`trash` クレートがそこでリンクをたどる）。Windows で `\\server` へのリンクを見るとサインイン情報のハッシュが漏れる。深いフォルダで wfiler が落ちた。空白の詰め物で `.exe` が隠れた。5.4.1 はごみ箱に入らないものを黙って完全削除しない |
 
 新しい決定がこれらを変えるときは、古い行を書き換えずに行を足し、どれを
 置き換えるかを書きます。

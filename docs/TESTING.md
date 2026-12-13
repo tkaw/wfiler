@@ -74,8 +74,8 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Area | Modules (tests) | Main points |
 |---|---|---|
 | Whole filer | `filer.rs` (48) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, bookmarks, grep results, mouse, messages in Japanese |
-| Panes and listings | `pane.rs` (17), `entry.rs` (5), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
-| File operations | `ops.rs` (26), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
+| Panes and listings | `pane.rs` (17), `entry.rs` (6), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
+| File operations | `ops.rs` (28), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
 | Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (4) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
@@ -84,7 +84,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Settings and keys | `config.rs` (16), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
 | Saved lists | `recent.rs` (6), `bookmark.rs` (7) | private files, size caps, junk skipped, hand edits never overwritten |
 | Properties | `properties.rs` (12) | sizes and full times; files, folders, links (target shown, not followed), broken links; Unix permissions and owners; disguised and setuid files flagged; download address; hostile names made safe; keys scroll and close; Japanese labels |
-| Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (2), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
+| Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (3), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
 | Terminal front end | `ui.rs` (17), `input.rs` (8), `mouse.rs` (5) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
 
 The numbers are the test counts when this document was written; `cargo
@@ -130,6 +130,11 @@ download marks) are also checked end to end on each system.
 | Config and bookmarks trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used` | Unix fully; on Windows only `own_new_file_is_trusted` |
 | Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
 | Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
+| A disk's trash folder checked before use | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`, `trashing_is_refused_before_anything_moves`; `observe.py` check `trash` (a real second file system) | Linux |
+| Looking never reads through a link | `scan::tests::links_are_not_read_while_looking`; `entry::tests::network_paths_are_recognised` | all (the network-link rule applies on Windows) |
+| Deep folders are an error, not a crash | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`; `observe.py` check `deep` | Unix |
+| Long names keep their extension in sight | `ui::tests::truncation_respects_wide_chars`; `observe.py` check `padded` | all |
+| Formats from known attacks ask first | `safety::tests::known_attack_formats_ask_first` | all |
 | Folder sync copies only what was chosen | `foldersync::tests::walks_sub_folders_and_selects_what_to_copy`, `flip_and_toggle`, `links_are_not_followed`; `filer::tests::folder_sync_lists_sub_folders_and_copies_the_selection`, `folder_sync_asks_when_the_destination_changed`, `folder_sync_never_writes_through_a_link` | all (`links_are_not_followed` and `folder_sync_never_writes_through_a_link` are Unix only) |
 
 ## Manual checks before a release
@@ -188,6 +193,10 @@ off.
       readable bright blue, the frame lines are drawn, Japanese names line
       up.
 - [ ] Rename to `CON`, `nul.txt` or `a.` is refused with the reason.
+- [ ] [VIEW-4](SPEC.md#view-4-file-properties) A link to another computer (`mklink x.pdf \\192.0.2.1\share\x.pdf`
+      as administrator) in a folder: listing the folder and `i` on the link
+      do not wait for the network, and properties say "on another computer
+      (not looked at)".
 - [ ] Unzip the release zip from a browser download: SmartScreen behaves
       as described in the README
       ([Unsigned binaries](../README.md#unsigned-binaries)).

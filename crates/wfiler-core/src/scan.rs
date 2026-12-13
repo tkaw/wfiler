@@ -47,14 +47,16 @@ impl Checks {
         self.content
             && match e.kind {
                 EntryKind::File => e.size > 0,
-                EntryKind::Symlink => !e.points_to_dir,
+                // Looking never reads through a link: its target may be on
+                // another computer or disk. Opening a link still checks the
+                // target (`safety`), since then it is read anyway.
                 _ => false,
             }
     }
 
     fn wants_autorun(&self, e: &Entry) -> bool {
         self.autorun.enabled
-            && e.kind != EntryKind::Parent
+            && !matches!(e.kind, EntryKind::Parent | EntryKind::Symlink)
             && autorun::candidate(&e.path, e.is_dir_like())
     }
 }
@@ -446,6 +448,29 @@ mod tests {
         });
         off.request(&entries);
         assert!(!off.is_busy());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn links_are_not_read_while_looking() {
+        // A link's target may be on another computer (Windows connects and
+        // sends the sign-in hash) or another disk: the list never reads it.
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("real.exe"), pe()).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("real.exe"), tmp.path().join("cat.jpg"))
+            .unwrap();
+        fs::write(tmp.path().join("t.scf"), b"[Shell]").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("t.scf"), tmp.path().join("x.scf")).unwrap();
+        let entries =
+            crate::entry::read_dir(tmp.path(), false, &crate::sort::SortOrder::default()).unwrap();
+        let links: Vec<_> = entries
+            .iter()
+            .filter(|e| e.kind == EntryKind::Symlink)
+            .collect();
+        assert_eq!(links.len(), 2);
+        let mut s = Scanner::new(all_on());
+        s.request(links.iter().copied());
+        assert!(!s.is_busy());
     }
 
     #[test]

@@ -25,6 +25,13 @@ Checks (the systems they run on in brackets):
   copy     Copying the folder of hostile files finishes and copies every
            entry the system can copy; FIFOs are left out and reported
            [Linux, macOS]; the download mark is kept on the copy.
+  padded   A name padded with spaces before ".exe" still shows ".exe" in
+           the list.
+  deep     Copying a folder nested 3000 levels deep stops with an error
+           instead of crashing wfiler. [Linux, macOS]
+  trash    Moving a file to the trash refuses a disk trash folder whose
+           files/ is a link (here to a stand-in for ~/.config/autostart).
+           [Linux, when /dev/shm is another file system than the work folder]
 
 Usage: observe.py [path/to/wfiler]
 Without a path it builds the release binary first (cargo). Needs pyte, and
@@ -342,6 +349,80 @@ class Observer:
                        and mark(os.path.join(dest, "downloaded.txt")) == before)
         t.close()
 
+    def padded(self):
+        d = self.path("pad")
+        os.makedirs(d)
+        with open(os.path.join(d, "Invoice_December.pdf" + " " * 120 + ".exe"), "w") as f:
+            f.write("MZ")
+        t = self.start(self.path("start"), self.system_path(), [d])
+        time.sleep(0.5)
+        self.check("a name padded before .exe still shows .exe",
+                   "~.exe" in t.text(), t.text())
+        t.close()
+
+    def deep(self):
+        if WIN:
+            return
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = 8192 if hard == resource.RLIM_INFINITY else min(8192, hard)
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, want), hard))
+        except (ValueError, OSError):
+            pass
+        src, dst = self.path("deep", "src"), self.path("deep", "dst")
+        os.makedirs(src)
+        os.makedirs(dst)
+        here = os.getcwd()
+        try:
+            os.chdir(src)
+            for _ in range(3000):
+                os.mkdir("a")
+                os.chdir("a")
+        finally:
+            os.chdir(here)
+        t = self.start(self.path("start"), self.system_path(), [src, dst])
+        t.pick("a")
+        t.send("c")
+        stopped = t.wait_for("folders deep", 20) or "Too many open files" in t.text()
+        self.check("copying a folder 3000 levels deep stops with an error",
+                   stopped, t.text())
+        self.check("and wfiler keeps running", t.proc.poll() is None)
+        t.close()
+        for p in (src, dst):
+            # Remove from the bottom up: the full path is too long to name.
+            subprocess.run(["rm", "-rf", p], check=False)
+
+    def trash(self):
+        if WIN or MAC:
+            return
+        shm = "/dev/shm"
+        if not (os.path.isdir(shm) and os.access(shm, os.W_OK)
+                and os.stat(shm).st_dev != os.stat(self.work).st_dev):
+            print("skip the trash check: /dev/shm is not a separate file system here")
+            return
+        data = tempfile.mkdtemp(prefix="wfiler-observe-", dir=shm)
+        try:
+            uid = os.getuid()
+            vol, autostart = self.path("vol"), self.path("home", "autostart")
+            os.makedirs(os.path.join(vol, f".Trash-{uid}", "info"))
+            os.makedirs(autostart)
+            os.symlink(autostart, os.path.join(vol, f".Trash-{uid}", "files"))
+            with open(os.path.join(vol, "update.desktop"), "w") as f:
+                f.write("[Desktop Entry]\n")
+            t = self.start(self.path("start"), self.system_path(), [vol],
+                           {"XDG_DATA_HOME": data})
+            t.pick("update.desktop")
+            t.send("d", "y")
+            said = t.wait_for("not safe to use", 5)
+            self.check("the trash refuses a disk trash folder that is a link",
+                       not os.path.exists(os.path.join(autostart, "update.desktop"))
+                       and os.path.exists(os.path.join(vol, "update.desktop")))
+            self.check("and says why", said, t.text())
+            t.close()
+        finally:
+            shutil.rmtree(data, ignore_errors=True)
+
     def run(self):
         self.prepare()
         try:
@@ -350,6 +431,9 @@ class Observer:
             self.editor()
             self.typed()
             self.copy()
+            self.padded()
+            self.deep()
+            self.trash()
         finally:
             for t in self.terms:
                 try:

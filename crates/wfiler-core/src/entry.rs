@@ -78,7 +78,10 @@ impl Entry {
         let meta = de.metadata()?;
         let ft = meta.file_type();
         let (kind, points_to_dir) = if ft.is_symlink() {
-            let target_is_dir = fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+            // Asking whether the target is a folder reaches it; a link to
+            // another computer is not asked about (see `link_leaves_computer`).
+            let target_is_dir = !link_leaves_computer(&path)
+                && fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
             (EntryKind::Symlink, target_is_dir)
         } else if ft.is_dir() {
             (EntryKind::Dir, true)
@@ -359,8 +362,63 @@ mod linux {
     }
 }
 
+/// Whether following the link at `path` would reach another computer: its
+/// target is a network path (`\\server\share\...`). On Windows, merely
+/// looking at such a target connects to that computer and sends it the
+/// user's sign-in hash (NTLM), so a folder holding such a link must be
+/// safe to look at without following it. Only the link's own target is
+/// read. Elsewhere looking at a network path sends nothing: always false.
+pub fn link_leaves_computer(path: &Path) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    match fs::read_link(path) {
+        Ok(t) => is_network_path(&t.to_string_lossy()),
+        // Unreadable: do not follow it.
+        Err(_) => true,
+    }
+}
+
+/// Whether `target` names a path on another computer, in any of the
+/// spellings Windows accepts (`\\host\x`, `//host/x`, `\\?\UNC\host\x`,
+/// `\??\UNC\host\x`). `\\?\C:\x` and `\\.\C:\x` are local.
+pub fn is_network_path(target: &str) -> bool {
+    let t = target.replace('/', "\\");
+    let upper = t.to_ascii_uppercase();
+    if upper.starts_with(r"\\?\UNC\") || upper.starts_with(r"\??\UNC\") {
+        return true;
+    }
+    t.starts_with(r"\\") && !t.starts_with(r"\\?\") && !t.starts_with(r"\\.\")
+}
+
 #[cfg(test)]
 mod tests {
+    use super::is_network_path;
+
+    #[test]
+    fn network_paths_are_recognised() {
+        for t in [
+            r"\\host\share\x.pdf",
+            "//host/share",
+            r"\\?\UNC\host\share",
+            r"\??\UNC\host\s",
+            r"\\?\unc\h\s",
+        ] {
+            assert!(is_network_path(t), "{t}");
+        }
+        for t in [
+            r"C:\x",
+            r"\\?\C:\x",
+            r"\\.\C:\x",
+            r"\??\C:\x",
+            "x.pdf",
+            "../x",
+            "/etc/passwd",
+        ] {
+            assert!(!is_network_path(t), "{t}");
+        }
+    }
+
     use super::*;
 
     #[test]

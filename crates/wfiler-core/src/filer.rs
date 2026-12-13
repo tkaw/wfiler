@@ -2510,8 +2510,14 @@ fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path, lang: Lang) -> Dialo
         (Some(_), Some(_)) => lang.pick(" (same time)", "（同じ日時）"),
         _ => "",
     };
-    let both_dirs =
-        fs::metadata(src).is_ok_and(|m| m.is_dir()) && fs::metadata(dst).is_ok_and(|m| m.is_dir());
+    // The destination as it is, not what a link there points to: the copy
+    // never writes through a link (see `ops::copy_with`).
+    let src_dir = fs::metadata(src).is_ok_and(|m| m.is_dir());
+    let dst_meta = fs::symlink_metadata(dst).ok();
+    let dst_link = dst_meta
+        .as_ref()
+        .is_some_and(|m| m.file_type().is_symlink());
+    let both_dirs = src_dir && dst_meta.as_ref().is_some_and(|m| m.is_dir());
     let label = entry_label(src);
     let (src_desc, dst_desc) = (describe(src, lang), describe(dst, lang));
     let mut lines = vec![
@@ -2534,6 +2540,22 @@ fn conflict_dialog(src: &Path, dst: &Path, dest_dir: &Path, lang: Lang) -> Dialo
             lang.pick(
                 "Overwriting merges the directories.",
                 "上書きするとフォルダの中身が統合されます。",
+            )
+            .into(),
+        );
+    } else if dst_link && src_dir {
+        lines.push(
+            lang.pick(
+                "A folder cannot replace a link: overwriting fails for this item.",
+                "リンクをフォルダで置き換えることはできません。上書きを選ぶとこの項目は失敗します。",
+            )
+            .into(),
+        );
+    } else if dst_link {
+        lines.push(
+            lang.pick(
+                "Overwriting replaces the link itself; what it points to is not changed.",
+                "上書きするとリンクそのものを置き換えます。リンク先は変わりません。",
             )
             .into(),
         );

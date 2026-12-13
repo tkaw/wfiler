@@ -131,15 +131,16 @@ mouse = true
 # 外しています。設定すると組み込みの一覧を置き換えます。組み込みの一覧:
 # confirm_extensions = [
 #   "exe", "com", "scr", "pif", "cpl", "msi", "msp", "msc", "appx", "msix",
-#   "appref-ms", "application", "vsto", "msu", "diagcab", "xll", "bat", "cmd",
-#   "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta", "reg", "lnk",
-#   "url", "scf", "library-ms", "searchconnector-ms", "settingcontent-ms",
-#   "chm", "wsc", "sct", "rdp", "one", "inf", "jar", "py", "pyw", "pl", "rb",
-#   "sh", "bash", "zsh", "csh", "desktop", "run", "bin", "appimage", "deb",
-#   "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd", "applescript",
-#   "workflow", "terminal", "fileloc", "inetloc", "webloc", "iso", "img", "vhd",
-#   "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam", "xla", "pptm", "potm",
-#   "ppsm", "ppam", "sldm",
+#   "appinstaller", "appref-ms", "application", "vsto", "msu", "diagcab", "xll",
+#   "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "hta",
+#   "reg", "lnk", "url", "scf", "library-ms", "searchconnector-ms",
+#   "settingcontent-ms", "theme", "themepack", "deskthemepack", "chm", "wsc",
+#   "sct", "rdp", "one", "iqy", "slk", "mht", "mhtml", "inf", "jar", "py",
+#   "pyw", "pl", "rb", "sh", "bash", "zsh", "csh", "desktop", "run", "bin",
+#   "appimage", "deb", "rpm", "command", "tool", "pkg", "mpkg", "scpt", "scptd",
+#   "applescript", "workflow", "terminal", "fileloc", "inetloc", "webloc",
+#   "iso", "img", "vhd", "vhdx", "dmg", "docm", "dotm", "xlsm", "xltm", "xlam",
+#   "xla", "pptm", "potm", "ppsm", "ppam", "sldm",
 # ]
 # 実行権限ビットの付いたファイルも確認する（Linux、macOS）。すべてのファイルに
 # 実行権限が付くファイルシステム（一部の USB / NTFS のマウントなど）ではオフに。

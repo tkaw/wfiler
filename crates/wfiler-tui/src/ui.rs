@@ -1000,10 +1000,17 @@ fn draw_dialog(
     // The core already cleans dialog text; clean again in case a caller
     // filled the fields directly.
     let title = sanitize(&dialog.title);
+    // A line too wide for the screen loses its middle, not its end: the
+    // end of a file name is where ".exe" hides behind padding.
+    let line_max = (area.width as usize).saturating_sub(4);
     let mut lines: Vec<Line> = dialog
         .lines
         .iter()
-        .map(|l| Line::raw(sanitize(l).into_owned()))
+        .map(|l| {
+            let l = sanitize(l);
+            let tail = (line_max / 3).min(24);
+            Line::raw(truncate_middle(&l, line_max, tail))
+        })
         .collect();
     let input = dialog.input();
     // The last lines hold the answers: (text, choice) pairs, two spaces
@@ -1611,7 +1618,7 @@ fn format_row(
     }
     let lead = 1 + usize::from(flag.is_some());
     let name_w = width.saturating_sub(lead + columns::columns_width(columns));
-    let name = truncate(&name, name_w);
+    let name = truncate_name(&name, name_w);
     let pad = name_w.saturating_sub(display_width(&name));
     let mut rest = format!("{name}{}", " ".repeat(pad));
     for c in columns {
@@ -1669,6 +1676,49 @@ fn truncate(s: &str, max: usize) -> String {
     if max > 0 {
         out.push('~');
     }
+    out
+}
+
+/// [`truncate`] for a file name: the extension stays visible
+/// ("Invoice_Dec~.exe"), so padding a name with spaces or a long middle
+/// cannot push the real type out of sight. Names without a short
+/// extension are cut at the end as usual.
+fn truncate_name(s: &str, max: usize) -> String {
+    if display_width(s) <= max {
+        return s.to_string();
+    }
+    let body = s.trim_end_matches(std::path::MAIN_SEPARATOR);
+    let tail_w = match body.rfind('.') {
+        Some(i) if i > 0 => display_width(&s[i..]),
+        _ => 0,
+    };
+    if tail_w == 0 || tail_w > 16 || tail_w * 2 > max {
+        return truncate(s, max);
+    }
+    truncate_middle(s, max, tail_w)
+}
+
+/// Fit `s` in `max` columns by keeping its start and its last `tail`
+/// columns with "~" between them.
+fn truncate_middle(s: &str, max: usize, tail: usize) -> String {
+    if display_width(s) <= max {
+        return s.to_string();
+    }
+    if tail == 0 || tail + 2 > max {
+        return truncate(s, max);
+    }
+    let mut end: Vec<char> = Vec::new();
+    let mut w = 0;
+    for c in s.chars().rev() {
+        let cw = char_width(c);
+        if w + cw > tail {
+            break;
+        }
+        end.push(c);
+        w += cw;
+    }
+    let mut out = truncate(s, max - w);
+    out.extend(end.into_iter().rev());
     out
 }
 
@@ -1938,6 +1988,26 @@ mod tests {
     fn truncation_respects_wide_chars() {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abcdef", 4), "abc~");
+        // The extension survives, however much padding hides it.
+        let padded = format!("Invoice.pdf{}.exe", " ".repeat(120));
+        assert!(truncate_name(&padded, 20).ends_with("~.exe"));
+        assert_eq!(display_width(&truncate_name(&padded, 20)), 20);
+        assert_eq!(truncate_name("averylongfolder/", 8), "averylo~");
+        assert_eq!(truncate_name("noextension_long", 8), "noexten~");
+        assert_eq!(truncate_middle("0123456789abcdef", 10, 4), "01234~cdef");
+        // In the list itself.
+        let e = Entry {
+            name: padded.clone(),
+            path: std::path::PathBuf::from(&padded),
+            kind: EntryKind::File,
+            points_to_dir: false,
+            size: 2,
+            modified: None,
+            hidden: false,
+        };
+        let row = format_row(&e, false, None, &[], &Clock::now(), 30, Style::new());
+        let text: String = row.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.trim_end().ends_with("~.exe"), "{text:?}");
         assert_eq!(display_width(&truncate("日本語ファイル", 6)), 5);
         assert_eq!(truncate_start("abcdef", 4), "~def");
         assert_eq!(truncate_start("abc", 4), "abc");
