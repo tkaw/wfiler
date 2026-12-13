@@ -33,6 +33,7 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "msc",
     "appx",
     "msix",
+    "appinstaller", // App Installer: downloads and installs an app from a web address
     "appref-ms",
     "application", // ClickOnce
     "vsto",        // ClickOnce Office add-in
@@ -58,11 +59,18 @@ pub const DEFAULT_CONFIRM_EXTENSIONS: &[&str] = &[
     "library-ms",
     "searchconnector-ms",
     "settingcontent-ms",
+    "theme", // Windows themes: applying one can connect to another computer
+    "themepack",
+    "deskthemepack",
     "chm", // compiled help, runs scripts
     "wsc", // script components
     "sct",
     "rdp", // Remote Desktop: connects out and can share local drives
     "one", // OneNote: embedded files run on a click
+    "iqy", // Excel web query and SYLK: fetch or run content, common in mail attacks
+    "slk",
+    "mht", // web archives, opened by the old Internet Explorer engine
+    "mhtml",
     "inf", // cross-platform
     "jar",
     "py",
@@ -139,6 +147,26 @@ fn extension_reason(ext: &str, lang: Lang) -> String {
             lang,
             "It is a OneNote file (.{ext}): files embedded in it run when clicked.",
             "OneNote ファイル（.{ext}）です。埋め込まれたファイルはクリックで実行されます。"
+        ),
+        "appinstaller" => tr!(
+            lang,
+            "It is an App Installer file (.{ext}): opening it downloads and installs an app from the web address inside.",
+            "App Installer のファイル（.{ext}）です。開くと、中に書かれた Web アドレスからアプリをダウンロードしてインストールします。"
+        ),
+        "theme" | "themepack" | "deskthemepack" => tr!(
+            lang,
+            "It is a Windows theme (.{ext}): applying it can make Windows connect to another computer and send your sign-in hash.",
+            "Windows のテーマ（.{ext}）です。適用すると、Windows が別のコンピュータに接続してサインイン情報（ハッシュ）を送ることがあります。"
+        ),
+        "iqy" | "slk" => tr!(
+            lang,
+            "It is an Excel data file (.{ext}) that fetches or runs content when opened; such files are often sent in attacks by mail.",
+            "開くと内容を取得または実行する Excel のデータファイル（.{ext}）です。メールでの攻撃によく使われます。"
+        ),
+        "mht" | "mhtml" => tr!(
+            lang,
+            "It is a saved web page (.{ext}) that Windows may open with its old Internet Explorer engine, which attacks have used.",
+            "保存された Web ページ（.{ext}）です。Windows が古い Internet Explorer のエンジンで開くことがあり、攻撃に使われてきました。"
         ),
         "rdp" => tr!(
             lang,
@@ -489,6 +517,28 @@ fn display_path(p: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_attack_formats_ask_first() {
+        // Formats used in real attacks (App Installer CVE-2021-43890,
+        // theme files CVE-2024-21320, Excel web queries, MHTML).
+        for ext in [
+            "appinstaller",
+            "theme",
+            "themepack",
+            "deskthemepack",
+            "iqy",
+            "slk",
+            "mht",
+            "mhtml",
+        ] {
+            assert!(DEFAULT_CONFIRM_EXTENSIONS.contains(&ext), "{ext}");
+            assert!(
+                !extension_reason(ext, Lang::En).contains("program or script"),
+                "{ext}"
+            );
+        }
+    }
 
     fn check(dir: &Path, name: &str) -> Assessment {
         let p = dir.join(name);

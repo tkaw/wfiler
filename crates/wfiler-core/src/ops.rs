@@ -164,6 +164,27 @@ enum CannotCopy {
     Error,
 }
 
+/// How many folders deep copy, move and delete go. Each level holds an
+/// open directory and a stack frame; a folder nested deeper (made on
+/// purpose: 30,000 levels take seconds to create) would otherwise exhaust
+/// the thread's stack and abort wfiler. No path that deep can even be
+/// named on Linux (`PATH_MAX` is 4096 bytes).
+pub const MAX_DEPTH: usize = 2048;
+
+/// Fail once `depth` folders have been entered below the item chosen.
+fn check_depth(depth: usize, at: &Path) -> io::Result<()> {
+    if depth >= MAX_DEPTH {
+        return Err(err(
+            io::ErrorKind::Other,
+            format!(
+                "nested more than {MAX_DEPTH} folders deep: {}",
+                at.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Fail unless `src_kind` may be written to `name` in `dir`. Returns
 /// whether something is there.
 fn check_overwrite(src_kind: Kind, dir: &Dir, name: &OsStr, overwrite: bool) -> io::Result<bool> {
@@ -209,7 +230,7 @@ pub fn copy_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -
     check(m)?;
     let (sd, sn) = fsat::split(src)?;
     let (dd, dn) = fsat::split(dst)?;
-    copy_at(&sd, &sn, &dd, &dn, overwrite, CannotCopy::Skip, m)
+    copy_at(&sd, &sn, &dd, &dn, overwrite, CannotCopy::Skip, 0, m)
 }
 
 /// Open (making them as needed) the folders between `root` and `dst`, a
@@ -305,9 +326,10 @@ pub(crate) fn copy_file_into(
             ))
         }
     }
-    copy_at(&sd, &sn, dir, name, overwrite, CannotCopy::Skip, m)
+    copy_at(&sd, &sn, dir, name, overwrite, CannotCopy::Skip, 0, m)
 }
 
+#[allow(clippy::too_many_arguments)] // the walk state is passed down as is
 fn copy_at(
     sd: &Dir,
     sn: &OsStr,
@@ -315,6 +337,7 @@ fn copy_at(
     dn: &OsStr,
     overwrite: bool,
     cannot: CannotCopy,
+    depth: usize,
     m: &mut dyn Monitor,
 ) -> io::Result<()> {
     check(m)?;
@@ -336,13 +359,14 @@ fn copy_at(
             Ok(())
         }
         Kind::Dir => {
+            check_depth(depth, &sd.child(sn))?;
             let s = sd.open_dir(sn)?;
             if !dst_exists {
                 dd.mkdir(dn)?;
             }
             let d = dd.open_dir(dn)?;
             for name in s.entries()? {
-                copy_at(&s, &name, &d, &name, overwrite, cannot, m)?;
+                copy_at(&s, &name, &d, &name, overwrite, cannot, depth + 1, m)?;
             }
             // Permissions last so a read-only directory can still be filled.
             if let Ok(meta) = s.metadata() {
@@ -432,7 +456,7 @@ pub fn move_with(src: &Path, dst: &Path, overwrite: bool, m: &mut dyn Monitor) -
     check(m)?;
     let (sd, sn) = fsat::split(src)?;
     let (dd, dn) = fsat::split(dst)?;
-    move_at(&sd, &sn, &dd, &dn, overwrite, m)
+    move_at(&sd, &sn, &dd, &dn, overwrite, 0, m)
 }
 
 fn move_at(
@@ -441,13 +465,14 @@ fn move_at(
     dd: &Dir,
     dn: &OsStr,
     overwrite: bool,
+    depth: usize,
     m: &mut dyn Monitor,
 ) -> io::Result<()> {
     check(m)?;
     let kind = sd.stat(sn)?;
     let dst_exists = check_overwrite(kind, dd, dn, overwrite)?;
     if kind == Kind::Dir && dst_exists {
-        return move_children(sd, sn, dd, dn, overwrite, m);
+        return move_children(sd, sn, dd, dn, overwrite, depth, m);
     }
     if dst_exists {
         // rename() replaces files on both platforms, but not read-only ones
@@ -463,10 +488,11 @@ fn move_at(
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             // Different file system or drive: copy, then delete the source.
             if kind == Kind::Dir {
+                check_depth(depth, &sd.child(sn))?;
                 dd.mkdir(dn)?;
-                move_children(sd, sn, dd, dn, overwrite, m)
+                move_children(sd, sn, dd, dn, overwrite, depth, m)
             } else {
-                copy_at(sd, sn, dd, dn, overwrite, CannotCopy::Error, m)?;
+                copy_at(sd, sn, dd, dn, overwrite, CannotCopy::Error, depth, m)?;
                 sd.remove_file(sn)
             }
         }
@@ -482,13 +508,15 @@ fn move_children(
     dd: &Dir,
     dn: &OsStr,
     overwrite: bool,
+    depth: usize,
     m: &mut dyn Monitor,
 ) -> io::Result<()> {
+    check_depth(depth, &sd.child(sn))?;
     {
         let s = sd.open_dir(sn)?;
         let d = dd.open_dir(dn)?;
         for name in s.entries()? {
-            move_at(&s, &name, &d, &name, overwrite, m)?;
+            move_at(&s, &name, &d, &name, overwrite, depth + 1, m)?;
         }
         if let Ok(meta) = s.metadata() {
             let _ = d.set_permissions(fsat::copy_permissions(&meta));
@@ -510,16 +538,17 @@ pub fn remove_permanently(path: &Path) -> io::Result<()> {
 pub fn remove_with(path: &Path, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
     let (d, name) = fsat::split(path)?;
-    remove_at(&d, &name, m)
+    remove_at(&d, &name, 0, m)
 }
 
-fn remove_at(d: &Dir, name: &OsStr, m: &mut dyn Monitor) -> io::Result<()> {
+fn remove_at(d: &Dir, name: &OsStr, depth: usize, m: &mut dyn Monitor) -> io::Result<()> {
     check(m)?;
     if d.stat(name)? == Kind::Dir {
+        check_depth(depth, &d.child(name))?;
         {
             let sub = d.open_dir(name)?;
             for n in sub.entries()? {
-                remove_at(&sub, &n, m)?;
+                remove_at(&sub, &n, depth + 1, m)?;
             }
         }
         d.remove_dir(name)
@@ -533,8 +562,105 @@ fn remove_at(d: &Dir, name: &OsStr, m: &mut dyn Monitor) -> io::Result<()> {
 
 /// Send `paths` to the desktop trash (Recycle Bin on Windows, the
 /// freedesktop.org trash on Linux).
+///
+/// On Linux and the BSDs a file on another disk (a USB stick, a second
+/// drive) goes to that disk's own trash folder, `.Trash-UID` or
+/// `.Trash/UID` at the top of the disk. Whoever made the disk made those
+/// folders, and the trash library follows a link there: a stick whose
+/// `.Trash-1000/files` points to `~/.config/autostart` would turn
+/// "move to the trash" into "install this to run at the next login". So
+/// those folders are checked first, and a trash that is a link, or not
+/// owned by the user, is refused; deleting permanently still works.
 pub fn move_to_trash(paths: &[PathBuf]) -> io::Result<()> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    for p in paths {
+        volume_trash::check(p)?;
+    }
     trash::delete_all(paths).map_err(|e| io::Error::other(e.to_string()))
+}
+
+/// Checks on the per-disk trash folders of the freedesktop.org trash
+/// specification, which the `trash` crate uses without looking at links
+/// or owners (GLib checks both).
+#[cfg(all(unix, not(target_os = "macos")))]
+mod volume_trash {
+    use std::fs;
+    use std::io;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+
+    /// Fail if trashing `path` could use a per-disk trash folder that is a
+    /// link or belongs to someone else.
+    pub(super) fn check(path: &Path) -> io::Result<()> {
+        let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            return Ok(());
+        };
+        // As the trash library does: the folder holding the item, with
+        // links resolved, but not the item itself.
+        let parent = parent.canonicalize()?;
+        if home_trash_device()
+            .is_some_and(|dev| fs::metadata(&parent).is_ok_and(|m| m.dev() == dev))
+        {
+            return Ok(());
+        }
+        let uid = rustix::process::getuid().as_raw();
+        // Any folder above the item may be the top of a mount; check them
+        // all rather than guess which one the library picks.
+        for top in parent.ancestors() {
+            let admin = top.join(".Trash");
+            if fs::symlink_metadata(&admin).is_ok_and(|m| m.is_dir() && m.mode() & 0o1000 != 0) {
+                own_folder(&admin.join(uid.to_string()), uid)?;
+            }
+            own_folder(&top.join(format!(".Trash-{uid}")), uid)?;
+        }
+        Ok(())
+    }
+
+    /// `dir`, if it exists, and its `files` and `info`, if they exist,
+    /// must be real folders owned by `uid`.
+    pub(super) fn own_folder(dir: &Path, uid: u32) -> io::Result<()> {
+        for p in [dir.to_path_buf(), dir.join("files"), dir.join("info")] {
+            match fs::symlink_metadata(&p) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    if p == dir {
+                        return Ok(());
+                    }
+                }
+                Err(e) => return Err(e),
+                Ok(m) if m.file_type().is_dir() && m.uid() == uid => {}
+                Ok(m) => {
+                    let why = if m.file_type().is_symlink() {
+                        "is a link"
+                    } else if !m.file_type().is_dir() {
+                        "is not a folder"
+                    } else {
+                        "belongs to another user"
+                    };
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        format!(
+                            "the trash on this disk is not safe to use ({} {why}); delete permanently instead",
+                            p.display()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The device of the home trash (`$XDG_DATA_HOME/Trash`), or of the
+    /// nearest folder above it that exists.
+    fn home_trash_device() -> Option<u64> {
+        let data = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))?;
+        data.join("Trash")
+            .ancestors()
+            .find_map(|p| fs::metadata(p).ok())
+            .map(|m| m.dev())
+    }
 }
 
 /// Number of files (everything but directories) and bytes of regular files
@@ -643,6 +769,122 @@ pub fn make_dir(parent: &Path, name: &str) -> io::Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A folder nested `levels` deep under `root/name`, made relative to
+    /// each level (the full path is longer than the OS allows).
+    #[cfg(unix)]
+    fn nest(root: &Path, name: &str, levels: usize) {
+        use rustix::fs::{mkdirat, openat, Mode, OFlags, CWD};
+        let mut fd = openat(CWD, root, OFlags::DIRECTORY | OFlags::RDONLY, Mode::empty()).unwrap();
+        let mut n = name;
+        for _ in 0..levels {
+            mkdirat(&fd, n, Mode::from_raw_mode(0o755)).unwrap();
+            fd = openat(&fd, n, OFlags::DIRECTORY | OFlags::RDONLY, Mode::empty()).unwrap();
+            n = "a";
+        }
+    }
+
+    /// Raise the open-file limit enough to walk `levels` folders, or say
+    /// why not.
+    #[cfg(unix)]
+    fn enough_files(levels: u64) -> bool {
+        use rustix::process::{getrlimit, setrlimit, Resource, Rlimit};
+        let lim = getrlimit(Resource::Nofile);
+        let want = levels * 2 + 64;
+        if lim.current.is_some_and(|c| c >= want) {
+            return true;
+        }
+        if lim.maximum.is_some_and(|m| m < want) {
+            return false;
+        }
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(want),
+                maximum: lim.maximum,
+            },
+        )
+        .is_ok()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn too_deep_a_folder_is_an_error_not_a_crash() {
+        if !enough_files(MAX_DEPTH as u64 + 8) {
+            eprintln!("skipped: the open-file limit is too low");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().to_path_buf();
+        nest(&root, "deep", MAX_DEPTH + 5);
+        // As deep as the job thread allows: the same stack size.
+        let r = std::thread::Builder::new()
+            .stack_size(crate::job::JOB_STACK)
+            .spawn(move || {
+                let copied = copy(&root.join("deep"), &root.join("copy"), false);
+                let moved = move_path(&root.join("copy"), &root.join("moved"), false);
+                let removed = remove_permanently(&root.join("deep"));
+                (copied, moved, removed)
+            })
+            .unwrap()
+            .join()
+            .expect("no stack overflow");
+        for e in [r.0.unwrap_err(), r.2.unwrap_err()] {
+            assert!(e.to_string().contains("folders deep"), "{e}");
+        }
+        // The partial copy was within the limit, so moving it works.
+        r.1.unwrap();
+        // tempdir's own clean-up uses std's remove_dir_all, which copes.
+    }
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn a_disk_trash_that_is_a_link_or_someone_elses_is_refused() {
+        use super::volume_trash::own_folder;
+        let uid = rustix::process::getuid().as_raw();
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        // Missing: the library creates it, fine.
+        own_folder(&t.join(".Trash-1000"), uid).unwrap();
+        // A real folder of ours, with real files/ and info/.
+        fs::create_dir_all(t.join("ok/files")).unwrap();
+        fs::create_dir_all(t.join("ok/info")).unwrap();
+        own_folder(&t.join("ok"), uid).unwrap();
+        // files/ pointing elsewhere (the autostart attack).
+        fs::create_dir_all(t.join("bad/info")).unwrap();
+        fs::create_dir(t.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(t.join("elsewhere"), t.join("bad/files")).unwrap();
+        let e = own_folder(&t.join("bad"), uid).unwrap_err();
+        assert!(e.to_string().contains("is a link"), "{e}");
+        // The trash folder itself a link.
+        std::os::unix::fs::symlink(t.join("ok"), t.join("linked")).unwrap();
+        assert!(own_folder(&t.join("linked"), uid).is_err());
+        // Someone else's.
+        assert!(own_folder(&t.join("ok"), uid + 1).is_err());
+        // A file where the folder should be.
+        fs::write(t.join("file"), "").unwrap();
+        assert!(own_folder(&t.join("file"), uid).is_err());
+    }
+
+    #[test]
+    #[cfg(all(unix, not(target_os = "macos")))]
+    fn trashing_is_refused_before_anything_moves() {
+        // `check` looks at every folder above the item; plant a bad
+        // .Trash-UID next to it. When the temp folder is on the home
+        // trash's disk nothing is checked (the home trash is used), so the
+        // refusal is asserted only where it applies; observe.sh covers a
+        // real second disk.
+        let uid = rustix::process::getuid().as_raw();
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tmp.path();
+        fs::create_dir(t.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(t.join("elsewhere"), t.join(format!(".Trash-{uid}"))).unwrap();
+        fs::write(t.join("x.desktop"), "").unwrap();
+        if let Err(e) = super::volume_trash::check(&t.join("x.desktop")) {
+            assert!(e.to_string().contains("not safe"), "{e}");
+        }
+        assert!(t.join("x.desktop").exists());
+    }
     use super::*;
 
     fn tree(root: &Path) {

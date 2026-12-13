@@ -1774,9 +1774,9 @@ checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "trash"
-version = "5.4.0"
+version = "5.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7363f9516b65bd2e855f4e6c3338b1a98efc2773c25349c958908897e1170ded"
+checksum = "29864d81a3067d5e29eafc266c59115762e23bc535dc9146179e8fa15072c07f"
 dependencies = [
  "jiff",
  "libc",
@@ -1788,7 +1788,6 @@ dependencies = [
  "scopeguard",
  "urlencoding",
  "windows",
- "windows-core",
 ]
 
 [[package]]

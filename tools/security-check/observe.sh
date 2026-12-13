@@ -14,6 +14,12 @@
 #      with "." first in PATH and EDITOR naming it.
 #   4. Copying a folder that holds FIFOs finishes, leaves the FIFOs out and
 #      says so.
+#   5. A name padded with spaces before ".exe" still shows ".exe" in the list.
+#   6. Copying a folder nested thousands of levels deep stops with an error
+#      instead of crashing wfiler.
+#   7. Moving a file to the trash refuses a disk trash folder whose files/
+#      is a link (here to a stand-in for ~/.config/autostart). Needs /dev/shm
+#      on another file system than the work folder; skipped otherwise.
 #
 # Usage: tools/security-check/observe.sh [path/to/wfiler]
 # Without a path it builds the release binary first. Exit status 1 on any
@@ -123,6 +129,56 @@ got=$(ls -A "$work/dest/hostile" 2>/dev/null | wc -l)
 [ "$got" -eq "$want" ]
 check "everything else was copied ($got of $want)" $?
 tmux -L "$sock" kill-session -t copy
+
+# 5. A padded name keeps its extension in sight.
+mkdir -p "$work/pad"
+python3 -I -c "import sys; open(sys.argv[1] + '/Invoice_December.pdf' + ' ' * 120 + '.exe', 'w').write('MZ')" "$work/pad"
+start pad "$work/start" "$work/fakebin:/usr/bin:/bin" "" "$work/pad"
+screen pad | grep -q 'Invoice_December.pdf *~.exe'
+check "a name padded before .exe still shows .exe" $?
+tmux -L "$sock" kill-session -t pad
+
+# 6. A folder nested too deep for the stack.
+mkdir -p "$work/deep/src" "$work/deep/dst"
+python3 -I -c "
+import os, sys
+os.chdir(sys.argv[1])
+for _ in range(3000):
+    os.mkdir('a'); os.chdir('a')" "$work/deep/src"
+tmux -L "$sock" new-session -d -s deep -x 200 -y 60 -c "$work/start" \
+    "ulimit -n 8192 2>/dev/null; env -i HOME=$work/home TERM=xterm-256color LANG=C.UTF-8 PATH=/usr/bin:/bin $bin $work/deep/src $work/deep/dst 2>$work/deep.err; echo exited >> $work/deep.err"
+sleep 1.5
+pick deep a
+keys deep c
+sleep 5
+screen deep | tail -2 | grep -q -e 'folders deep' -e 'Too many open files'
+check "copying a folder 3000 levels deep stops with an error" $?
+! grep -q -e 'stack overflow' -e exited "$work/deep.err"
+check "and wfiler keeps running" $?
+tmux -L "$sock" kill-session -t deep
+rm -rf "$work/deep" 2>/dev/null
+
+# 7. A disk trash folder that is a link.
+if [ -d /dev/shm ] && [ -w /dev/shm ] && [ "$(stat -c %d /dev/shm 2>/dev/null)" != "$(stat -c %d "$work" 2>/dev/null)" ]; then
+    shm=$(mktemp -d /dev/shm/wfiler-observe.XXXXXX)
+    uid=$(id -u)
+    mkdir -p "$work/vol/.Trash-$uid/info" "$work/home/autostart"
+    ln -s "$work/home/autostart" "$work/vol/.Trash-$uid/files"
+    echo '[Desktop Entry]' > "$work/vol/update.desktop"
+    start trash "$work/start" "$work/fakebin:/usr/bin:/bin" "XDG_DATA_HOME=$shm" "$work/vol"
+    pick trash update.desktop
+    keys trash d
+    keys trash y
+    sleep 1
+    [ ! -e "$work/home/autostart/update.desktop" ] && [ -e "$work/vol/update.desktop" ]
+    check "the trash refuses a disk trash folder that is a link" $?
+    screen trash | tail -2 | grep -q 'not safe to use'
+    check "and says why" $?
+    tmux -L "$sock" kill-session -t trash
+    rm -rf "$shm"
+else
+    echo "skip the trash check: /dev/shm is not a separate file system here"
+fi
 
 if [ "$fails" -gt 0 ]; then
     echo "$fails check(s) failed"

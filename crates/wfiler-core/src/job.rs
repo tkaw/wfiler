@@ -18,6 +18,10 @@ use crate::lang::{Lang, Text};
 use crate::ops::{self, Monitor, Transfer};
 use crate::tr;
 
+/// Stack of the thread that copies, moves and deletes: they recurse once
+/// per folder level, up to [`crate::ops::MAX_DEPTH`] levels.
+pub(crate) const JOB_STACK: usize = 16 << 20;
+
 /// What a background job does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
@@ -328,6 +332,7 @@ impl Job {
         };
         let thread = thread::Builder::new()
             .name("wfiler-job".into())
+            .stack_size(JOB_STACK)
             .spawn(move || worker.run(items))
             .ok();
         let job = Job {

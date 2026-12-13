@@ -37,6 +37,28 @@ The section for a version is also the text of its GitHub release.
   override makes `xfdp.exe` read as `xexe.pdf`). Emoji sequences stay
   allowed.
 
+- Moving to the trash checks a disk's own trash folder first (Linux): a
+  USB stick or second drive whose `.Trash-UID` (or its `files` / `info`)
+  is a link or belongs to someone else is refused, with the reason. Such a
+  stick could make "move to the trash" put a file in
+  `~/.config/autostart`, to run at the next login. Deleting for good still
+  works.
+- Looking at a folder no longer reads files through links (the checks for
+  disguised programs and auto-run files), and on Windows the list and the
+  properties screen do not ask about a link that points to another computer
+  (`\\server\...`): asking would connect to it and send the sign-in hash.
+- Copy, move and delete stop with an error at 2048 folder levels instead of
+  crashing on a folder nested deeper.
+- A name too long for its column or a dialog loses its middle, not its end,
+  so spaces before `.exe` cannot hide it.
+- `.appinstaller`, Windows theme files (`.theme`, `.themepack`,
+  `.deskthemepack`), Excel web queries and SYLK files (`.iqy`, `.slk`) and
+  saved web pages (`.mht`, `.mhtml`) ask before opening.
+- The "Destination exists" dialog says when the destination is a link.
+- On Windows, a file that the Recycle Bin cannot hold (on a network share,
+  or too large) is no longer deleted for good when moved to the trash; it
+  stays and the reason is shown (`trash` 5.4.1).
+
 ### Documentation
 
 - `tools/security-check/` checks the safety measures from outside the unit

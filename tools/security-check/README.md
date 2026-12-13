@@ -12,7 +12,7 @@ look for the gaps between them. They run on Linux and macOS.
 | Tool | What it checks | Needs |
 |---|---|---|
 | `make_hostile_files.py DIR` | Makes about 65 hostile files to look at by hand: escape sequences, right-to-left overrides and invisible characters in names, disguised programs, links, set-user-ID programs, FIFOs, files that run when a folder is opened, AI instruction files with hidden text, Windows device names, invalid UTF-8 | python3 |
-| `observe.sh [WFILER]` | Runs the release binary in tmux on those files and checks the screen and every byte sent to the terminal, the question before opening a program, a planted editor in the start folder, and copying a folder with FIFOs | tmux, python3, cargo |
+| `observe.sh [WFILER]` | Runs the release binary in tmux on those files and checks the screen and every byte sent to the terminal, the question before opening a program, a planted editor in the start folder, copying a folder with FIFOs, a name padded before `.exe`, a folder nested 3000 levels deep, and a disk trash folder that is a link | tmux, python3, cargo |
 | `break_safeguards.py [ID ...]` | Removes each safeguard in turn from a copy of the code and checks that `cargo test --workspace` fails. A safeguard whose removal goes unnoticed has no real test | python3, cargo |
 
 Run them when a safety measure or its test changes, and before a release:

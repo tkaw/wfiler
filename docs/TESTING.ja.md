@@ -75,8 +75,8 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | 分野 | モジュール（件数） | 主な確認点 |
 |---|---|---|
 | ファイラ全体 | `filer.rs` (48) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、サブフォルダ込みの比較から選んだファイルのコピー、最近のフォルダ、ブックマーク、grep の結果、マウス、日本語のメッセージ |
-| ペインと一覧 | `pane.rs` (17)、`entry.rs` (5)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
-| ファイル操作 | `ops.rs` (26)、`job.rs` (3)、`fsat.rs` (4) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印。ハンドル単位の open がリンクを拒み、パイプで止まらない |
+| ペインと一覧 | `pane.rs` (17)、`entry.rs` (6)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
+| ファイル操作 | `ops.rs` (28)、`job.rs` (3)、`fsat.rs` (4) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印。ハンドル単位の open がリンクを拒み、パイプで止まらない |
 | 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (4) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
 | フォルダ比較 | `compare.rs` (10) | 名前・日時（2 秒の幅）・サイズ・内容の各方法、名前の同一視、ファイルとフォルダはマークしない、消えたファイルとすり替えたリンクを読まない、ペインの入れ替え |
 | サブフォルダ込みの比較 | `foldersync.rs` (7) | たどる順と相対パス、最初に選ぶもの、向きの切り替えと全選択、同じサイズのファイルの内容、隠しファイル、ファイルとフォルダ、リンクをたどらない、名前の同一視、ペインの入れ替え |
@@ -85,7 +85,7 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 | 設定とキー | `config.rs` (16)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
 | 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (7) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
 | プロパティ | `properties.rs` (12) | サイズと秒までの日時、ファイル・フォルダ・リンク（行き先を表示し、たどらない）・リンク切れ、Unix のアクセス権と所有者、偽装と setuid に印、ダウンロード元、危ない名前の無害化、キーでスクロールと閉じる、日本語の見出し |
-| その他のコア | `dialog.rs` (4)、`launch.rs` (6)、`scan.rs` (2)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
+| その他のコア | `dialog.rs` (4)、`launch.rs` (6)、`scan.rs` (3)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
 | 端末のフロントエンド | `wfiler-tui` の `ui.rs` (17)、`input.rs` (8)、`mouse.rs` (5) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
 
 件数はこの文書を書いた時点のものです。今の一覧は `cargo test -- --list`
@@ -127,6 +127,11 @@ crates/wfiler-core/src/<モジュール>.rs`（cargo-mutants）がこれを自�
 | 本人しか変えられない設定とブックマークだけを使う | `trust::tests::*`、`bookmark::tests::file_others_can_change_is_not_used` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
 | 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten`、`config::tests::huge_config_file_is_refused` | すべて |
 | 安全な削除 | `filer::tests::delete_asks_first`、`delete_uses_trash_setting` | すべて |
+| 別ディスクのごみ箱フォルダを使う前に確かめる | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`、`trashing_is_refused_before_anything_moves`。`observe.sh` の確認 7（本当に別のファイルシステム） | Linux |
+| 見るだけではリンクの先を読まない | `scan::tests::links_are_not_read_while_looking`。`entry::tests::network_paths_are_recognised` | すべて（ネットワーク上のリンクの規則は Windows で働く） |
+| 深いフォルダはエラーにし、落ちない | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`。`observe.sh` の確認 6 | Unix |
+| 長い名前でも拡張子を見せる | `ui::tests::truncation_respects_wide_chars`。`observe.sh` の確認 5 | すべて |
+| 既知の攻撃に使われた形式も確認する | `safety::tests::known_attack_formats_ask_first` | すべて |
 | フォルダ同期は選んだものだけをコピーする | `foldersync::tests::walks_sub_folders_and_selects_what_to_copy`、`flip_and_toggle`、`links_are_not_followed`、`filer::tests::folder_sync_lists_sub_folders_and_copies_the_selection`、`folder_sync_asks_when_the_destination_changed`、`folder_sync_never_writes_through_a_link` | すべて（`links_are_not_followed` と `folder_sync_never_writes_through_a_link` は Unix のみ） |
 
 ## リリース前の手動確認
@@ -182,6 +187,9 @@ CI ではテストできないものがあります。本物のダウンロー�
 - [ ] Windows Terminal と従来のコンソール（conhost）: フォルダが読みやすい
       明るい青で、枠線が描かれ、日本語の名前が揃う。
 - [ ] `CON`、`nul.txt`、`a.` への名前変更が理由付きで拒否される。
+- [ ] [VIEW-4](SPEC.ja.md#view-4-ファイルのプロパティ) 別のコンピュータを指すリンク（管理者で
+      `mklink x.pdf \\192.0.2.1\share\x.pdf`）があるフォルダ: 一覧を出しても、リンクで
+      `i` を押してもネットワークを待たず、プロパティに「別のコンピュータ上（見に行きません）」と出る。
 - [ ] ブラウザでダウンロードしたリリースの zip を展開する。SmartScreen が
       README の[署名のない実行ファイル](../README.ja.md#署名のない実行ファイル)の説明どおりに動く。
 

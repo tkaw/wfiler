@@ -718,7 +718,9 @@ it; the arrow and page keys scroll it.
 - **General**: name, location, kind (file, folder, link, pipe, device ...),
   size in bytes and in short form. For a link: what it points to, as
   written in the link, and whether that is a file, a folder or nothing
-  (a broken link). A folder's total size is not counted.
+  (a broken link). On Windows a link to another computer (`\\server\...`)
+  is not looked at: looking would connect to it and send it your sign-in
+  hash. A folder's total size is not counted.
 - **Times**: modified, created and last accessed, to the second.
 - **Attributes**: hidden or not. On Linux and macOS the permissions
   (`-rwxr-xr-x (0755)`), owner, group, setuid / setgid / sticky, hard
@@ -827,7 +829,19 @@ moving or deleting:
   link is left alone and reported.
 - A file at the destination is replaced, never written into, so an existing
   link there cannot redirect the copy to another file. A folder is never
-  merged into a link that points to a folder.
+  merged into a link that points to a folder. When the destination is a
+  link, the "Destination exists" dialog says so: overwriting replaces the
+  link itself, and a folder cannot replace a link.
+- **The trash on another disk** (Linux): a file on a USB stick or a second
+  drive goes to that disk's own trash folder, `.Trash-UID` or `.Trash/UID`
+  at its top. Whoever made the disk made those folders, so they are checked
+  first: when one of them, or its `files` / `info` folder, is a link or
+  belongs to another user, moving to the trash is refused with the reason,
+  and nothing is moved. Deleting for good (`D`) still works. Without this
+  check a disk whose `.Trash-1000/files` points to `~/.config/autostart`
+  would make "move to the trash" install the file to run at the next login.
+- **Folders nested very deep**: copy, move and delete go at most 2048
+  folders below the item chosen; deeper parts are an error, not a crash.
 - Copies on Linux and macOS drop the set-user-ID and set-group-ID bits, so a copied
   program never runs with its owner's rights. Devices, pipes and sockets are
   not copied (reading them could hang or never end): they are left out, the
@@ -1044,7 +1058,8 @@ honest name is never flagged: `setup.exe`, `tool.dll`, `run.sh`, an old
 Checking stays out of the way: only the files on screen are read, only
 their first 512 bytes, on a background thread (a slow network drive never
 freezes the screen), once per file version. Directories, FIFOs and devices
-are never opened, and cloud files that are not on this computer (OneDrive
+are never opened, links are not read through (their target may be on
+another disk or computer; opening a link still checks its target), and cloud files that are not on this computer (OneDrive
 "online-only" on Windows, iCloud Drive on macOS) are skipped so that
 looking never downloads them. Turn it off with
 `[open] check_content = false`.
@@ -1119,6 +1134,10 @@ operation, and the rename field starts with the real name (accepting it
 unchanged leaves the file alone, even when it is not valid text). Ordinary
 text is untouched, including Japanese and other wide characters, emoji
 sequences (👨‍👩‍👧, keycaps, flags) and a kanji with its variation selector.
+
+A name too long for its column, or for a dialog, loses its middle, not its
+end: `Invoice_December.pdf~.exe`. Padding a name with spaces before the
+real extension therefore cannot hide it.
 
 ## Dialogs and mouse
 
@@ -1307,6 +1326,7 @@ you copy, move or delete into:
 | Largest file the content search reads | 10 MiB | `grep.max_file_mib` (1 to 1024) |
 | Matching lines the content search lists | 10,000 | `grep.max_hits` (1 to 1,000,000) |
 | Files the sub-folder comparison walks | 100,000 | — |
+| Folder levels that copy, move and delete go below the item chosen | 2048 | — |
 | Times that count as the same when comparing | Up to 2 seconds apart | — |
 | Narrowest name column before detail columns are hidden | 16 columns | — |
 | Items named in the delete dialog | 8 | — |
