@@ -1,6 +1,7 @@
 //! A list of directories to pick from, narrowed as you type.
 //!
-//! Used for the recently used directories and for the bookmarks: the list
+//! Used for the recently used directories, the frequently used ones and
+//! the bookmarks: the list
 //! only knows paths (with optional names) and what kind of list it is; the
 //! [`Filer`](crate::Filer) decides what picking, removing or clearing does
 //! for each [`PickerKind`].
@@ -8,6 +9,14 @@
 //! Typing narrows the list with the same rules as the search and filter
 //! ([`Matcher`]: substring or wildcards, smart case, full / half width,
 //! hiragana / katakana), applied to the whole path and to the name.
+//!
+//! The frequent directories list ([`PickerKind::Frequent`]) works like
+//! `zoxide`: the words typed (separated by spaces) must each be found in
+//! the path, and the directories whose own name holds the last word come
+//! first, so `proj` puts `~/src/proj` above `~/proj/old/docs`. Within
+//! that, the order stays the ranking (often and recently visited first),
+//! and directories that cannot be found come last. The cursor always
+//! goes back to the top as you type, so Enter takes the best match.
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +31,8 @@ pub enum PickerKind {
     Recent,
     /// Bookmarked directories, in the user's order.
     Bookmarks,
+    /// Frequently used directories, best ranked first.
+    Frequent,
 }
 
 impl PickerKind {
@@ -29,6 +40,10 @@ impl PickerKind {
         match self {
             PickerKind::Recent => lang.pick("Recent directories", "最近使ったフォルダ"),
             PickerKind::Bookmarks => lang.pick("Bookmarks", "ブックマーク"),
+            PickerKind::Frequent => lang.pick(
+                "Jump: type part of a frequent directory",
+                "よく行くフォルダ: 名前の一部を入力",
+            ),
         }
     }
 
@@ -39,6 +54,10 @@ impl PickerKind {
             PickerKind::Bookmarks => lang.pick(
                 "(no bookmarks yet: Insert adds the current directory)",
                 "（まだありません。Insert で現在のフォルダを追加）",
+            ),
+            PickerKind::Frequent => lang.pick(
+                "(none yet: the directories you visit are added)",
+                "（まだありません。移動したフォルダが加わっていきます）",
             ),
         }
     }
@@ -64,6 +83,12 @@ impl PickerKind {
                 PickerCommand::MoveUp,
                 PickerCommand::MoveDown,
                 PickerCommand::Remove,
+                PickerCommand::Close,
+            ],
+            PickerKind::Frequent => &[
+                PickerCommand::Open,
+                PickerCommand::Remove,
+                PickerCommand::ClearAll,
                 PickerCommand::Close,
             ],
         }
@@ -243,6 +268,7 @@ impl Picker {
             let keep = self.shown.get(self.cursor).copied();
             self.refilter();
             self.cursor = keep
+                .filter(|_| self.kind != PickerKind::Frequent)
                 .and_then(|k| self.shown.iter().position(|&i| i == k))
                 .unwrap_or(0);
             self.scroll_into_view();
@@ -250,6 +276,10 @@ impl Picker {
     }
 
     fn refilter(&mut self) {
+        if self.kind == PickerKind::Frequent {
+            self.refilter_words();
+            return;
+        }
         let m = Matcher::new(&self.input.text());
         self.shown = self
             .items
@@ -263,6 +293,38 @@ impl Picker {
             })
             .map(|(i, _)| i)
             .collect();
+        self.cursor = self.cursor.min(self.shown.len().saturating_sub(1));
+    }
+
+    /// [`PickerKind::Frequent`]: every word must be in the path; those
+    /// whose last part holds the last word come first, missing ones last.
+    fn refilter_words(&mut self) {
+        let text = self.input.text();
+        let words: Vec<Matcher> = text.split_whitespace().filter_map(Matcher::new).collect();
+        let mut first = Vec::new();
+        let mut rest = Vec::new();
+        let mut missing = Vec::new();
+        for (i, it) in self.items.iter().enumerate() {
+            let path = it.path.to_string_lossy();
+            if !words.iter().all(|m| m.is_match(&path)) {
+                continue;
+            }
+            let leaf = it
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy())
+                .unwrap_or_else(|| path.clone());
+            if it.missing {
+                missing.push(i);
+            } else if words.last().is_none_or(|m| m.is_match(&leaf)) {
+                first.push(i);
+            } else {
+                rest.push(i);
+            }
+        }
+        first.extend(rest);
+        first.extend(missing);
+        self.shown = first;
         self.cursor = self.cursor.min(self.shown.len().saturating_sub(1));
     }
 
@@ -460,6 +522,68 @@ mod tests {
         assert_eq!(p.total_count(), 9);
         p.clear();
         assert!(p.current().is_none());
+    }
+
+    #[test]
+    fn frequent_puts_name_matches_first_and_missing_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // Ranked order as given: best first.
+        let paths: Vec<PathBuf> = [
+            "proj/old/docs",
+            "gone/proj",
+            "work/proj",
+            "work/projects/web",
+            "home",
+        ]
+        .iter()
+        .map(|p| root.join(p))
+        .collect();
+        for p in &paths {
+            if !p.starts_with(root.join("gone")) {
+                std::fs::create_dir_all(p).unwrap();
+            }
+        }
+        let mut p = Picker::new(PickerKind::Frequent, &paths, None);
+        let rel = |p: &Picker| -> Vec<String> {
+            p.shown()
+                .map(|it| {
+                    let r = it.path.strip_prefix(root).unwrap();
+                    r.to_string_lossy().replace('\\', "/")
+                })
+                .collect()
+        };
+        // Nothing typed: the ranking, but missing ones last.
+        assert_eq!(
+            rel(&p),
+            [
+                "proj/old/docs",
+                "work/proj",
+                "work/projects/web",
+                "home",
+                "gone/proj"
+            ]
+        );
+        // "proj": its own name first, then the rest that hold it.
+        p.move_cursor(2);
+        p.edit(|i| "proj".chars().for_each(|c| i.insert(c)));
+        assert_eq!(
+            rel(&p),
+            [
+                "work/proj",
+                "proj/old/docs",
+                "work/projects/web",
+                "gone/proj"
+            ]
+        );
+        assert_eq!(p.cursor(), 0, "back to the best match");
+        // Several words: each must be in the path; the last one decides
+        // what comes first.
+        p.edit(LineInput::clear_to_start);
+        p.edit(|i| "wo pro".chars().for_each(|c| i.insert(c)));
+        assert_eq!(rel(&p), ["work/proj", "work/projects/web"]);
+        p.edit(|i| " web".chars().for_each(|c| i.insert(c)));
+        assert_eq!(rel(&p), ["work/projects/web"]);
     }
 
     #[test]

@@ -15,9 +15,16 @@ The section for a version is also the text of its GitHub release.
   safety checks say about it (whether opening asks first and why, download
   address, files that run by themselves, files AI tools read, cloud-only
   files). Links are not followed and cloud-only files are not read.
+- `z` (`Z` in the vim preset) jumps to a folder you go to often: type a
+  few letters of its name and press `Enter`. Folders are ranked by how
+  often and how recently you visited them, like `zoxide`. Set with
+  `[jump]` in the config; the list is kept in `jump.txt`.
 
 ### Safety
 
+- The recent folders list (`recent.txt`) and the new `jump.txt` are not
+  read or written while someone else could change them, as the
+  specification already said.
 - `bookmarks.toml` is checked like the config file: it is not used while
   someone else could change it. Settings files over 1 MiB are not read.
 - Looking for the editor skips relative `PATH` entries such as `.`, so a

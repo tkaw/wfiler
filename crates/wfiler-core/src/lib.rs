@@ -23,6 +23,7 @@ mod fsat;
 pub mod grep;
 pub mod help;
 pub mod job;
+pub mod jump;
 pub mod keymap;
 pub mod lang;
 pub mod launch;
@@ -61,6 +62,7 @@ pub use foldersync::{
 pub use grep::{Grep, GrepCommand, GrepHit, GrepSettings};
 pub use help::{HelpEntry, HelpLine, HelpOutcome, HelpSection, HelpView};
 pub use job::{JobKind, Progress};
+pub use jump::FrequentDirs;
 pub use keymap::{Key, KeyChord, Keymap, Preset};
 pub use lang::{Lang, Text};
 pub use mouse::ClickTracker;

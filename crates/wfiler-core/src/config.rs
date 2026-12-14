@@ -22,6 +22,10 @@
 //! max = 50               # how many to keep; 0 turns the list off
 //! save = true            # false: keep them for this session only
 //!
+//! [jump]                 # frequently used directories (z)
+//! max = 200              # how many to keep; 0 turns the list off
+//! save = true            # false: keep them for this session only
+//!
 //! # Bookmarks live in their own file, bookmarks.toml (see bookmark.rs).
 //!
 //! [open]                 # checks before opening a file with its app
@@ -93,6 +97,10 @@ pub struct Config {
     pub recent_max: usize,
     /// Whether the recent directories are saved across runs.
     pub recent_save: bool,
+    /// How many frequently used directories to keep (0 = off).
+    pub jump_max: usize,
+    /// Whether the frequent directories are saved across runs.
+    pub jump_save: bool,
     /// How much the preview reads, and which hidden-text checks it runs.
     pub preview: PreviewSettings,
     /// Whether files that AI assistants obey are marked in the list.
@@ -117,6 +125,8 @@ impl Default for Config {
             mouse: true,
             recent_max: crate::recent::DEFAULT_MAX,
             recent_save: true,
+            jump_max: crate::jump::DEFAULT_MAX,
+            jump_save: true,
             preview: PreviewSettings::default(),
             mark_ai_files: true,
             grep: GrepSettings::default(),
@@ -142,6 +152,8 @@ struct RawConfig {
     view: RawView,
     #[serde(default)]
     recent: RawRecent,
+    #[serde(default)]
+    jump: RawJump,
     #[serde(default)]
     preview: RawPreview,
     #[serde(default)]
@@ -205,6 +217,26 @@ impl RawRecent {
             Some(n) if (0..=MAX_LIMIT as i64).contains(&n) => Ok(n as usize),
             Some(n) => Err(format!(
                 "[recent] max = {n} is out of range (0 to {MAX_LIMIT})"
+            )),
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct RawJump {
+    max: Option<i64>,
+    save: Option<bool>,
+}
+
+impl RawJump {
+    fn max(&self) -> Result<usize, String> {
+        use crate::jump::{DEFAULT_MAX, MAX_LIMIT};
+        match self.max {
+            None => Ok(DEFAULT_MAX),
+            Some(n) if (0..=MAX_LIMIT as i64).contains(&n) => Ok(n as usize),
+            Some(n) => Err(format!(
+                "[jump] max = {n} is out of range (0 to {MAX_LIMIT})"
             )),
         }
     }
@@ -422,6 +454,7 @@ impl Config {
         let sort = raw.sort.resolve()?;
         let columns = raw.view.columns()?;
         let recent_max = raw.recent.max()?;
+        let jump_max = raw.jump.max()?;
         let preview = raw.preview.settings()?;
         let grep = raw.grep.settings()?;
         let colors = raw.colors.colors()?;
@@ -442,6 +475,8 @@ impl Config {
             mouse: raw.mouse.unwrap_or(true),
             recent_max,
             recent_save: raw.recent.save.unwrap_or(true),
+            jump_max,
+            jump_save: raw.jump.save.unwrap_or(true),
             preview,
             mark_ai_files: raw.preview.mark_ai_files.unwrap_or(true),
             grep,
@@ -636,6 +671,21 @@ mod tests {
         assert!(Config::from_toml("[recent]\nmax = 1001").is_err());
         assert!(Config::from_toml("[recent]\nmax = -1").is_err());
         assert!(Config::from_toml("[recent]\nfile = \"x\"").is_err());
+    }
+
+    #[test]
+    fn jump_settings() {
+        let cfg = Config::from_toml("").unwrap();
+        assert_eq!((cfg.jump_max, cfg.jump_save), (200, true));
+        let cfg = Config::from_toml("[jump]\nmax = 0\nsave = false").unwrap();
+        assert_eq!((cfg.jump_max, cfg.jump_save), (0, false));
+        assert_eq!(
+            Config::from_toml("[jump]\nmax = 1000").unwrap().jump_max,
+            1000
+        );
+        assert!(Config::from_toml("[jump]\nmax = 1001").is_err());
+        assert!(Config::from_toml("[jump]\nmax = -1").is_err());
+        assert!(Config::from_toml("[jump]\nfile = \"x\"").is_err());
     }
 
     #[test]

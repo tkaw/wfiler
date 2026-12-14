@@ -51,6 +51,7 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::HistoryBack,
             Action::HistoryForward,
             Action::RecentDirs,
+            Action::JumpDirs,
             Action::SwitchPane,
             Action::SyncOtherPane,
             Action::SyncFromOtherPane,

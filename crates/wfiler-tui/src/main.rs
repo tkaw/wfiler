@@ -16,8 +16,8 @@ use ratatui::crossterm::{cursor, execute, terminal};
 use ratatui::DefaultTerminal;
 use wfiler_core::{
     config::{self, ReadError},
-    launch, sanitize, tr, Action, Bookmarks, Config, Filer, HelpOutcome, HelpView, Lang, Outcome,
-    RecentDirs,
+    launch, sanitize, tr, Action, Bookmarks, Config, Filer, FrequentDirs, HelpOutcome, HelpView,
+    Lang, Outcome, RecentDirs,
 };
 
 const USAGE: &str = "\
@@ -71,9 +71,15 @@ fn main() -> Result<()> {
     filer.set_mark_ai_files(config.mark_ai_files);
     filer.set_grep_settings(config.grep);
     filer.set_colors(config.colors);
+    // Before the recent list, so the directories shown at start count.
+    let jump_error = load_frequent(&mut filer, &config);
     let recent_error = load_recent(&mut filer, &config);
     let bookmarks_error = load_bookmarks(&mut filer);
-    if let Some(err) = config_error.or(recent_error).or(bookmarks_error) {
+    if let Some(err) = config_error
+        .or(recent_error)
+        .or(jump_error)
+        .or(bookmarks_error)
+    {
         filer.set_status(err);
     }
 
@@ -327,10 +333,52 @@ fn load_recent(filer: &mut Filer, config: &Config) -> Option<String> {
     filer.set_recent(recent);
     err.map(|e| {
         let file = file.display();
+        let e = wfiler_core::recent::error_message(&e, lang);
         tr!(
             lang,
             "cannot read recent directories from {file}: {e}",
             "最近使ったフォルダを {file} から読めません: {e}"
+        )
+    })
+}
+
+/// Where the frequent directories are saved: `wfiler/jump.txt` next to
+/// `recent.txt`.
+fn jump_file() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("wfiler").join("jump.txt"))
+}
+
+/// Give the filer its frequent directories, as configured, like
+/// [`load_recent`].
+fn load_frequent(filer: &mut Filer, config: &Config) -> Option<String> {
+    let lang = filer.lang();
+    let Some(file) = jump_file() else {
+        filer.set_frequent(FrequentDirs::in_memory(config.jump_max));
+        return None;
+    };
+    if !config.jump_save || config.jump_max == 0 {
+        filer.set_frequent(FrequentDirs::in_memory(config.jump_max));
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                let file = file.display();
+                Some(tr!(
+                    lang,
+                    "cannot delete {file}: {e}",
+                    "{file} を削除できません: {e}"
+                ))
+            }
+            _ => None,
+        };
+    }
+    let (frequent, err) = FrequentDirs::load(&file, config.jump_max);
+    filer.set_frequent(frequent);
+    err.map(|e| {
+        let file = file.display();
+        let e = wfiler_core::recent::error_message(&e, lang);
+        tr!(
+            lang,
+            "cannot read frequent directories from {file}: {e}",
+            "よく行くフォルダを {file} から読めません: {e}"
         )
     })
 }

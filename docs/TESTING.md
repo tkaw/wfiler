@@ -73,16 +73,16 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 
 | Area | Modules (tests) | Main points |
 |---|---|---|
-| Whole filer | `filer.rs` (48) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, bookmarks, grep results, mouse, messages in Japanese |
+| Whole filer | `filer.rs` (50) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, frequent folders (count, rank, jump), bookmarks, grep results, mouse, messages in Japanese |
 | Panes and listings | `pane.rs` (17), `entry.rs` (6), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
 | File operations | `ops.rs` (28), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
-| Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (4) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
+| Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (5) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
 | Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
 | Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (3), `trust.rs` (5), `volume.rs` (3) | see the next table |
-| Settings and keys | `config.rs` (16), `keymap.rs` (6), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
-| Saved lists | `recent.rs` (6), `bookmark.rs` (7) | private files, size caps, junk skipped, hand edits never overwritten |
+| Settings and keys | `config.rs` (17), `keymap.rs` (7), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
+| Saved lists | `recent.rs` (7), `jump.rs` (8), `bookmark.rs` (7) | private files, size caps, junk skipped, files others can change left alone, hand edits never overwritten; frequent folders ranked by count and recency, capped and aged |
 | Properties | `properties.rs` (12) | sizes and full times; files, folders, links (target shown, not followed), broken links; Unix permissions and owners; disguised and setuid files flagged; download address; hostile names made safe; keys scroll and close; Japanese labels |
 | Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (3), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
 | Terminal front end | `ui.rs` (17), `input.rs` (8), `mouse.rs` (5) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
@@ -127,8 +127,8 @@ download marks) are also checked end to end on each system.
 | Programs started by name never come from a relative `PATH` entry | `launch::tests::relative_path_entries_are_skipped`, `relative_entries_are_removed_from_path_var`, `missing_editor_is_an_error_not_a_path_search` | all |
 | Cloud-only files not read | `content::tests::dataless_flag`, `local_files_are_not_cloud_placeholders`, `reading_works_with_downloads_off`; CI's macOS constant check | logic only; a real cloud file needs the [manual check](#manual-checks-before-a-release) |
 | Grep stays on its disk | `grep::tests::stays_on_the_disk_it_started_on`, `skips_mounts_inside_the_folder`, `never_searches_proc_and_sys`; `volume::tests::*` | mostly Linux |
-| Config and bookmarks trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used` | Unix fully; on Windows only `own_new_file_is_trusted` |
-| Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
+| Config, bookmarks and saved lists trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used`, `recent::tests::file_others_can_change_is_not_read_or_written`, `jump::tests::file_others_can_change_is_not_read_or_written` | Unix fully; on Windows only `own_new_file_is_trusted` |
+| Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `jump::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
 | Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
 | A disk's trash folder checked before use | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`, `trashing_is_refused_before_anything_moves`; `observe.py` check `trash` (a real second file system) | Linux |
 | Looking never reads through a link | `scan::tests::links_are_not_read_while_looking`; `entry::tests::network_paths_are_recognised` | all (the network-link rule applies on Windows) |
@@ -177,6 +177,8 @@ off.
       are fully in that language.
 - [ ] [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message
       (Linux: `chmod o+w config.toml`).
+- [ ] [NAV-5](SPEC.md#nav-5-jumping-to-frequent-directories) Visit a folder a few times, quit and start again: `z`, a few
+      letters of its name and `Enter` go there.
 
 ### Windows
 

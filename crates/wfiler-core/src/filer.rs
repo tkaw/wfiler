@@ -16,6 +16,7 @@ use crate::entry::{Entry, EntryKind};
 use crate::foldersync::{FolderSync, SyncCommand};
 use crate::grep::{Grep, GrepCommand, GrepSettings};
 use crate::job::{file_name, items, Event, Job, JobKind, Progress, SyncCopy};
+use crate::jump::{self, FrequentDirs};
 use crate::keymap::{KeyChord, Keymap};
 use crate::lang::Lang;
 use crate::launch;
@@ -100,6 +101,8 @@ enum Pending {
     Compare,
     /// "Clear the list of recent directories?"
     ClearRecent,
+    /// "Clear the list of frequent directories?"
+    ClearFrequent,
     /// The name for a new bookmark of `path`.
     AddBookmark {
         path: PathBuf,
@@ -160,6 +163,11 @@ pub struct Filer {
     /// A failure to save `recent` was reported; do not repeat it on every
     /// directory change.
     recent_error_shown: bool,
+    /// Frequently used directories, ranked (empty and off until
+    /// [`Filer::set_frequent`]). Recorded along with `recent`.
+    frequent: FrequentDirs,
+    /// A failure to save `frequent` was reported.
+    frequent_error_shown: bool,
     /// The open directory list (recent directories or bookmarks), if any.
     picker: Option<Picker>,
     /// The open properties screen, if any.
@@ -234,6 +242,8 @@ impl Filer {
             recent: RecentDirs::in_memory(0),
             recorded: [None, None],
             recent_error_shown: false,
+            frequent: FrequentDirs::in_memory(0),
+            frequent_error_shown: false,
             picker: None,
             properties: None,
             bookmarks: Bookmarks::in_memory(),
@@ -262,6 +272,18 @@ impl Filer {
         &self.recent
     }
 
+    /// Use `frequent` for the frequently used directories. Visits are
+    /// counted from the next directory change; call this before
+    /// [`Filer::set_recent`] so the directories shown at start count too.
+    pub fn set_frequent(&mut self, frequent: FrequentDirs) {
+        self.frequent = frequent;
+        self.frequent_error_shown = false;
+    }
+
+    pub fn frequent(&self) -> &FrequentDirs {
+        &self.frequent
+    }
+
     /// Record the panes' directories in the recent list when they changed
     /// since last time. Called after everything that can change a
     /// directory.
@@ -275,8 +297,28 @@ impl Filer {
             }
             let cwd = cwd.to_path_buf();
             let r = self.recent.touch(&cwd);
+            let f = self.frequent.visit(&cwd);
             self.recorded[i] = Some(cwd);
             self.report_recent_error(r.map(|_| ()));
+            self.report_frequent_error(f.map(|_| ()));
+        }
+    }
+
+    fn report_frequent_error(&mut self, r: io::Result<()>) {
+        if let Err(e) = r {
+            if !self.frequent_error_shown {
+                self.frequent_error_shown = true;
+                let file = self
+                    .frequent
+                    .file()
+                    .map(|f| f.display().to_string())
+                    .unwrap_or_default();
+                self.set_status(tr!(
+                    self.lang,
+                    "cannot save frequent directories to {file}: {e}",
+                    "よく行くフォルダを {file} に保存できません: {e}"
+                ));
+            }
         }
     }
 
@@ -366,6 +408,27 @@ impl Filer {
             self.recent.dirs(),
             Some(&current),
         ));
+    }
+
+    /// Open the frequent directories list, best ranked first, leaving out
+    /// the directory the active pane shows.
+    fn open_frequent(&mut self) {
+        if !self.frequent.is_enabled() {
+            self.info(self.lang.pick(
+                "Frequent directories are turned off ([jump] max = 0 in the config)",
+                "よく行くフォルダは無効です（設定の [jump] max = 0）",
+            ));
+            return;
+        }
+        self.track_dirs();
+        let current = self.active_pane().cwd().to_path_buf();
+        let dirs: Vec<PathBuf> = self
+            .frequent
+            .ranked(jump::now_secs())
+            .into_iter()
+            .filter(|d| *d != current)
+            .collect();
+        self.picker = Some(Picker::new(PickerKind::Frequent, &dirs, None));
     }
 
     /// Use `bookmarks` (loaded by the front end, which knows where the
@@ -814,10 +877,11 @@ impl Filer {
                 };
                 let r = match kind {
                     PickerKind::Recent => self.recent.remove(&dir),
+                    PickerKind::Frequent => self.frequent.remove(&dir),
                     PickerKind::Bookmarks => self.bookmarks.remove(&dir),
                 };
                 match kind {
-                    PickerKind::Recent => {
+                    PickerKind::Recent | PickerKind::Frequent => {
                         if let Some(p) = self.picker.as_mut() {
                             p.remove(&dir);
                         }
@@ -837,9 +901,35 @@ impl Filer {
                     }
                     Err(e) => match kind {
                         PickerKind::Recent => self.set_status(format!("recent: {e}")),
+                        PickerKind::Frequent => self.set_status(format!("jump: {e}")),
                         PickerKind::Bookmarks => self.bookmark_error(e),
                     },
                 }
+            }
+            PickerCommand::ClearAll if kind == PickerKind::Frequent => {
+                let n = self.frequent.entries().len();
+                if n == 0 {
+                    return Outcome::Continue;
+                }
+                let mut lines = vec![lang
+                    .pick(
+                        "The list and its visit counts are emptied, and its saved file deleted.",
+                        "一覧と訪問回数を空にし、保存ファイルも削除します。",
+                    )
+                    .to_string()];
+                if let Some(f) = self.frequent.file() {
+                    lines.push(f.display().to_string());
+                }
+                self.dialog = Some(Dialog::confirm(
+                    tr!(
+                        lang,
+                        "Clear all {n} frequent directories?",
+                        "よく行くフォルダ {n} 件をすべて消去しますか？"
+                    ),
+                    lines,
+                    true,
+                ));
+                self.pending = Some(Pending::ClearFrequent);
             }
             PickerCommand::ClearAll => {
                 let n = self.recent.dirs().len();
@@ -904,6 +994,20 @@ impl Filer {
                 "最近使ったフォルダを消去しました",
             )),
             Err(e) => self.set_status(format!("recent: {e}")),
+        }
+    }
+
+    fn clear_frequent(&mut self) {
+        let r = self.frequent.clear();
+        if let Some(p) = self.picker.as_mut() {
+            p.clear();
+        }
+        match r {
+            Ok(()) => self.info(self.lang.pick(
+                "Frequent directories cleared",
+                "よく行くフォルダを消去しました",
+            )),
+            Err(e) => self.set_status(format!("jump: {e}")),
         }
     }
 
@@ -1653,6 +1757,10 @@ impl Filer {
                 self.open_recent();
                 Ok(())
             }
+            Action::JumpDirs => {
+                self.open_frequent();
+                Ok(())
+            }
             Action::Bookmarks => {
                 self.open_bookmarks();
                 Ok(())
@@ -1866,6 +1974,11 @@ impl Filer {
             Pending::ClearRecent => {
                 if choice == Choice::Yes {
                     self.clear_recent();
+                }
+            }
+            Pending::ClearFrequent => {
+                if choice == Choice::Yes {
+                    self.clear_frequent();
                 }
             }
             Pending::AddBookmark { path } => {
@@ -4058,6 +4171,97 @@ mod tests {
         f.apply(Action::SyncOtherPane, 10);
         // The left pane now shows the right one's directory.
         assert_eq!(f.recent().dirs(), std::slice::from_ref(&cb));
+    }
+
+    #[test]
+    fn frequent_dirs_count_rank_jump_remove_and_clear() {
+        let (a, _b, mut f) = setup();
+        // Off by default (max = 0) until the front end sets a list.
+        f.apply(Action::JumpDirs, 10);
+        assert!(f.picker().is_none());
+        assert!(f.status().unwrap().contains("turned off"));
+        let store = tempfile::tempdir().unwrap();
+        let file = store.path().join("jump.txt");
+        let (frequent, err) = FrequentDirs::load(&file, 10);
+        assert!(err.is_none());
+        f.set_frequent(frequent);
+        f.set_recent(RecentDirs::in_memory(0));
+        let ca = f.pane(Side::Left).cwd().to_path_buf();
+        let cb = f.pane(Side::Right).cwd().to_path_buf();
+        assert_eq!(f.frequent().entries().len(), 2, "start dirs count");
+        // Into "dir" three times.
+        for _ in 0..3 {
+            select(&mut f, "dir");
+            f.apply(Action::Open, 10);
+            f.apply(Action::Parent, 10);
+        }
+        let rank = |f: &Filer, p: &Path| {
+            f.frequent()
+                .entries()
+                .iter()
+                .find(|d| d.path == p)
+                .unwrap()
+                .rank
+        };
+        assert_eq!(rank(&f, &ca.join("dir")), 3.0);
+        assert_eq!(rank(&f, &ca), 4.0);
+        // Saved across runs.
+        let (again, _) = FrequentDirs::load(&file, 10);
+        assert_eq!(again.entries(), f.frequent().entries());
+
+        // The list leaves out where you are, best ranked first; keys
+        // are blocked meanwhile.
+        f.apply(Action::JumpDirs, 10);
+        let dir_name = ca
+            .join("dir")
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let cb_name = cb.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(picker_names(&f), [dir_name.clone(), cb_name]);
+        f.apply(Action::Quit, 10);
+        assert!(f.picker().is_some());
+        // The other pane's directory, typed by part of its name, goes
+        // to the top and Enter goes there.
+        let part: String = cb
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .chars()
+            .skip(3)
+            .collect();
+        f.picker_mut()
+            .unwrap()
+            .edit(|i| part.chars().for_each(|c| i.insert(c)));
+        assert_eq!(f.picker().unwrap().current().unwrap().path, cb);
+        f.picker_command(PickerCommand::Open);
+        assert!(f.picker().is_none());
+        assert_eq!(f.active_pane().cwd(), cb);
+        assert_eq!(rank(&f, &cb), 2.0);
+
+        // A directory that is gone is listed last, marked, and can be
+        // removed from the list.
+        fs::remove_dir_all(a.path().join("dir")).unwrap();
+        f.apply(Action::JumpDirs, 10);
+        assert_eq!(picker_names(&f).last(), Some(&dir_name));
+        f.picker_mut().unwrap().cursor_bottom();
+        assert!(f.picker().unwrap().current().unwrap().missing);
+        f.picker_command(PickerCommand::Remove);
+        assert_eq!(f.frequent().entries().len(), 2);
+        assert_eq!(FrequentDirs::load(&file, 10).0.entries().len(), 2);
+
+        // Clear all asks first, then empties the list and deletes the file.
+        f.picker_command(PickerCommand::ClearAll);
+        assert!(f.dialog().unwrap().danger);
+        f.choose(Choice::No);
+        assert_eq!(f.frequent().entries().len(), 2);
+        f.picker_command(PickerCommand::ClearAll);
+        f.choose(Choice::Yes);
+        assert!(f.frequent().entries().is_empty());
+        assert!(!file.exists());
+        f.picker_command(PickerCommand::Close);
+        assert!(f.picker().is_none());
     }
 
     #[test]

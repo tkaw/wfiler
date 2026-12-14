@@ -8,8 +8,10 @@
 //! The file is private data: on Unix it is created readable by the owner
 //! only (0600, its directory 0700), and it is replaced atomically (written
 //! to a temporary file next to it, then renamed). Reading is defensive:
-//! the file is size-capped, and lines that are not absolute paths are
-//! skipped. Paths with a line break, or (on Unix) names that are not valid
+//! the file is size-capped, it is not read when someone else could have
+//! changed it (the rule of the config file, see [`crate::trust`]: they
+//! could slip in a directory of their choosing), and lines that are not
+//! absolute paths are skipped. Paths with a line break, or (on Unix) names that are not valid
 //! UTF-8, are not recorded.
 //!
 //! The front end decides where the file lives (it knows the OS data
@@ -18,6 +20,9 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+
+use crate::lang::Lang;
+use crate::trust;
 
 /// The default number of directories kept.
 pub const DEFAULT_MAX: usize = 50;
@@ -62,7 +67,10 @@ impl RecentDirs {
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => Some(e),
         };
-        list.file = Some(file);
+        // A file others can change is left alone, also when saving.
+        if !err.as_ref().is_some_and(is_untrusted) {
+            list.file = Some(file);
+        }
         (list, err)
     }
 
@@ -141,14 +149,33 @@ impl RecentDirs {
 }
 
 /// Only absolute paths that fit on one line of the file.
-fn recordable(dir: &Path) -> bool {
+pub(crate) fn recordable(dir: &Path) -> bool {
     dir.is_absolute() && dir.to_str().is_some_and(|s| !s.contains(['\n', '\r']))
 }
 
+/// Whether `e` says the file could be changed by someone else (see
+/// [`read_capped`]).
+pub(crate) fn is_untrusted(e: &io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<trust::Problem>())
+}
+
+/// `e` from loading a list, in `lang`, with how to fix it when the file
+/// could be changed by someone else.
+pub fn error_message(e: &io::Error, lang: Lang) -> String {
+    match e.get_ref().and_then(|i| i.downcast_ref::<trust::Problem>()) {
+        Some(p) => format!("{} ({})", p.message(lang), p.hint(lang)),
+        None => e.to_string(),
+    }
+}
+
 /// Read a small text file of ours (at most 1 MiB; invalid UTF-8 is
-/// replaced, not an error).
-fn read_capped(file: &Path) -> io::Result<String> {
+/// replaced, not an error). A file that someone else could have changed
+/// is not read: the error holds the [`trust::Problem`].
+pub(crate) fn read_capped(file: &Path) -> io::Result<String> {
     let f = fs::File::open(file)?;
+    if let Some(problem) = trust::check(&f, file)? {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, problem));
+    }
     if f.metadata()?.len() > MAX_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -324,6 +351,24 @@ mod tests {
         let (r, err) = RecentDirs::load(&file, 10);
         assert!(err.is_none());
         assert_eq!(r.dirs(), [a]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_others_can_change_is_not_read_or_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("recent.txt");
+        fs::write(&file, format!("{HEADER}\n{}\n", abs("a").display())).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+        let (mut r, err) = RecentDirs::load(&file, 10);
+        let err = err.unwrap();
+        assert!(is_untrusted(&err));
+        assert!(error_message(&err, Lang::Ja).contains("chmod go-w"));
+        assert!(r.dirs().is_empty());
+        assert!(r.file().is_none());
+        r.touch(&abs("b")).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("/a"));
     }
 
     #[test]

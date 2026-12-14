@@ -90,6 +90,8 @@ impl fmt::Display for Problem {
     }
 }
 
+impl std::error::Error for Problem {}
+
 /// Check an opened settings file (`path` is the name it was opened by).
 /// The file's own permissions are read from `file`, so they are those of
 /// the file actually read even if `path` is swapped meanwhile.
