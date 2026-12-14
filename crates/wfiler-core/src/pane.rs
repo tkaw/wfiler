@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::ops::{Index, Range};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,9 @@ pub struct Pane {
     back: Vec<Visit>,
     /// Directories gone back from, newest last ("forward").
     forward: Vec<Visit>,
+    /// Where the cursor was in directories left before, oldest first, so
+    /// coming back to one (by any route) puts the cursor where it was.
+    places: VecDeque<Place>,
     /// Counts directory reads, so watchers can tell the listing changed.
     generation: u64,
 }
@@ -147,6 +150,18 @@ struct Visit {
     name: Option<String>,
 }
 
+/// Where the cursor was when a directory was left.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Place {
+    dir: PathBuf,
+    name: String,
+    offset: usize,
+}
+
+/// How many directories [`Pane`] remembers the cursor position of. Kept in
+/// memory only, for this session; never written to disk.
+const PLACES_MAX: usize = 200;
+
 /// How many directories each history direction keeps.
 const HISTORY_MAX: usize = 100;
 
@@ -207,6 +222,7 @@ impl Pane {
             sort,
             back: Vec::new(),
             forward: Vec::new(),
+            places: VecDeque::new(),
             generation: 0,
         }
     }
@@ -543,13 +559,15 @@ impl Pane {
 
     /// Show `all` as the listing of `dir`.
     fn install(&mut self, dir: PathBuf, all: Arc<Vec<Entry>>, select: Option<&str>, record: bool) {
-        if dir != self.cwd {
+        let moved = dir != self.cwd;
+        if moved {
             self.filter = None;
             if record {
                 let here = self.visit();
                 push_capped(&mut self.back, here);
                 self.forward.clear();
             }
+            self.remember_place();
         }
         self.cwd = dir;
         self.all = all;
@@ -558,7 +576,46 @@ impl Pane {
         self.shown = None;
         self.apply_filter(None);
         self.offset = 0;
-        self.cursor = select.and_then(|n| self.position_of(n)).unwrap_or(0);
+        if !moved {
+            self.cursor = select.and_then(|n| self.position_of(n)).unwrap_or(0);
+            return;
+        }
+        // Coming back to a directory: unless told where to go, put the
+        // cursor where it was when we left, and the view scrolled as it was
+        // when the cursor ends up on that same entry.
+        let place = self.take_place();
+        let name = select.or(place.as_ref().map(|p| p.name.as_str()));
+        self.cursor = name.and_then(|n| self.position_of(n)).unwrap_or(0);
+        if let Some(p) = place {
+            if self.current().is_some_and(|e| e.name == p.name) {
+                self.offset = p.offset.min(self.cursor);
+            }
+        }
+    }
+
+    /// Note where the cursor is in the current directory, for
+    /// [`Pane::take_place`] when we come back.
+    fn remember_place(&mut self) {
+        let Some(name) = self.current().map(|e| e.name.clone()) else {
+            return;
+        };
+        let cwd = self.cwd.clone();
+        self.places.retain(|p| p.dir != cwd);
+        if self.places.len() >= PLACES_MAX {
+            self.places.pop_front();
+        }
+        self.places.push_back(Place {
+            dir: cwd,
+            name,
+            offset: self.offset,
+        });
+    }
+
+    /// The remembered place in the current directory, if any. Taken out of
+    /// the memory: it is noted again when we leave.
+    fn take_place(&mut self) -> Option<Place> {
+        let i = self.places.iter().position(|p| p.dir == self.cwd)?;
+        self.places.remove(i)
     }
 
     fn visit(&self) -> Visit {
@@ -1190,6 +1247,81 @@ mod tests {
         assert_eq!(p.cwd(), normalize(tmp.path().to_path_buf()).unwrap());
         // The dead entry is gone.
         assert!(!p.can_go_back());
+    }
+
+    #[test]
+    fn revisiting_a_dir_restores_its_cursor() {
+        let tmp = setup();
+        fs::create_dir(tmp.path().join("other")).unwrap();
+        fs::write(tmp.path().join("sub").join("a.txt"), "x").unwrap();
+        fs::write(tmp.path().join("sub").join("z.txt"), "x").unwrap();
+        let sub = tmp.path().join("sub");
+        let other = tmp.path().join("other");
+        let mut p = Pane::new(&sub, false).unwrap();
+        p.select("z.txt");
+        // Leave by a jump (not up or back), wander, and come back the same way.
+        p.chdir(&other, None).unwrap();
+        assert_eq!(name(&p), "..", "a new directory starts at the top");
+        p.chdir(tmp.path(), None).unwrap();
+        p.chdir(&sub, None).unwrap();
+        assert_eq!(name(&p), "z.txt");
+        // Entering from the parent also restores it.
+        p.go_parent().unwrap();
+        assert_eq!(name(&p), "sub");
+        p.enter().unwrap();
+        assert_eq!(name(&p), "z.txt");
+        // An explicit choice wins over the remembered place.
+        p.chdir(&other, None).unwrap();
+        p.chdir(&sub, Some("a.txt")).unwrap();
+        assert_eq!(name(&p), "a.txt");
+    }
+
+    #[test]
+    fn revisiting_a_dir_whose_entry_is_gone_starts_at_top() {
+        let tmp = setup();
+        let sub = tmp.path().join("sub");
+        let mut p = Pane::new(&sub, false).unwrap();
+        p.select("inner.txt");
+        p.go_parent().unwrap();
+        fs::remove_file(sub.join("inner.txt")).unwrap();
+        p.enter().unwrap();
+        assert_eq!(p.cursor(), 0);
+    }
+
+    #[test]
+    fn revisiting_a_dir_restores_its_scroll() {
+        let tmp = setup();
+        let big = tmp.path().join("big");
+        fs::create_dir(&big).unwrap();
+        for i in 0..50 {
+            fs::write(big.join(format!("f{i:02}")), "x").unwrap();
+        }
+        let mut p = Pane::new(&big, false).unwrap();
+        p.select("f40");
+        p.scroll_into_view(10);
+        // Scroll so the cursor sits mid-screen, as a user paging would.
+        p.offset = p.cursor() - 5;
+        let (offset, cursor) = (p.offset(), p.cursor());
+        p.go_parent().unwrap();
+        p.select("big");
+        p.enter().unwrap();
+        assert_eq!((p.offset(), p.cursor()), (offset, cursor));
+        // When the cursor lands elsewhere, the view is not restored.
+        p.go_parent().unwrap();
+        p.chdir(&big, Some("f45")).unwrap();
+        assert_eq!(p.offset(), 0);
+    }
+
+    #[test]
+    fn remembered_places_are_capped() {
+        let tmp = setup();
+        let mut p = Pane::new(tmp.path(), false).unwrap();
+        for i in 0..(PLACES_MAX + 20) {
+            let d = tmp.path().join(format!("d{i}"));
+            fs::create_dir(&d).unwrap();
+            p.chdir(&d, None).unwrap();
+        }
+        assert_eq!(p.places.len(), PLACES_MAX);
     }
 
     #[test]

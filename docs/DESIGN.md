@@ -98,6 +98,10 @@ history.
   200,000 entries at about 0.4 s. Other systems use `std::fs::read_dir`.
 - Filtering and sorting keep the cursor, the marks and the filter where the
   user expects them; a change of directory clears the filter.
+- When a pane leaves a directory it notes the entry under the cursor and
+  the scroll offset (the last 200 directories, in memory only), and puts
+  them back when it returns there by any route. A name the move asks for
+  (the folder come from, a history entry) wins over the note.
 
 ### Keys and settings ([`keymap.rs`](../crates/wfiler-core/src/keymap.rs), [`config.rs`](../crates/wfiler-core/src/config.rs), [`action.rs`](../crates/wfiler-core/src/action.rs))
 
@@ -323,6 +327,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | After 0.1.0 | Typed names also refuse invisible and text-direction characters (the ones `sanitize::is_suspicious` flags). The security checks live in `tools/security-check/`: hostile files, a run of the real binary in tmux, and breaking each safeguard to see a test fail | wfiler warned about such names but let the user create them. The checks keep the documents, code, tests and real behaviour in step |
 | After 0.1.0 | Properties screen on `i` (both presets): its safety section reuses the open check; no folder sizes | One place to see why a file is flagged; a second set of rules could disagree with what opening does, and counting a folder could take minutes |
 | After 0.1.0 | Checked against known attacks on file managers, archivers and terminals (18 kinds): a disk's trash folder is checked before use, looking never reads through a link nor asks a network link target, copy / move / delete stop at 2048 levels, long names keep their extension in sight, App Installer, theme, Excel web query / SYLK and MHTML files ask first, `trash` 5.4.1 | A stick could make "move to the trash" install a program to run at login (the `trash` crate follows links there); on Windows looking at a link to `\\server` leaks the sign-in hash; a deep folder crashed wfiler; padding hid `.exe`; 5.4.1 no longer deletes for good what the Recycle Bin cannot hold |
+| After 0.1.0 | Each pane remembers the cursor and scroll position of the last 200 folders it left, in memory only, and restores them on any return | Going in and out of folders should not lose your place; writing the list to disk would leave a record of where you looked |
 | After 0.1.0 | Jump to frequent folders on `z` (`Z` in vim): a ranked list like `zoxide`, narrowed in the same picker as the recent folders, saved in its own `jump.txt`. The recent and frequent lists are now read only when no other user can change them, as `bookmarks.toml` already was | Typing a few letters beats scrolling a list of 50; a separate file keeps `recent.txt` a plain list. The specification already said both lists were checked, but `recent.txt` was not |
 
 When a new decision changes one of these, add a row rather than editing the

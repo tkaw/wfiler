@@ -74,7 +74,7 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Area | Modules (tests) | Main points |
 |---|---|---|
 | Whole filer | `filer.rs` (50) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, frequent folders (count, rank, jump), bookmarks, grep results, mouse, messages in Japanese |
-| Panes and listings | `pane.rs` (17), `entry.rs` (6), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; shared listings; natural order; size and time cells; large folders read whole |
+| Panes and listings | `pane.rs` (21), `entry.rs` (6), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; cursor and scroll restored on coming back to a folder; shared listings; natural order; size and time cells; large folders read whole |
 | File operations | `ops.rs` (28), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
 | Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (5) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
