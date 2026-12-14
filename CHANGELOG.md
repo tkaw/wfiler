@@ -15,6 +15,10 @@ The section for a version is also the text of its GitHub release.
   safety checks say about it (whether opening asks first and why, download
   address, files that run by themselves, files AI tools read, cloud-only
   files). Links are not followed and cloud-only files are not read.
+- Coming back to a folder puts the cursor where it was when you left, and
+  the view scrolled as it was, however you return (going in again, a
+  bookmark, the recent list). Each pane remembers its last 200 folders for
+  the session only.
 
 ### Safety
 
