@@ -394,6 +394,12 @@ grep = []                # no key at all
   ([OPEN-1](#open-1-opening-and-editing-files)). `Right` only ever goes into a folder.
 - `Backspace` / `Left` go to the parent folder, with the cursor on the
   folder you came from. At the top of a drive or of `/` nothing happens.
+- Coming back to a folder visited before, by any route (going in again,
+  up, a bookmark, the recent list), puts the cursor on the entry it was on
+  when you left, and scrolls the view as it was. If that entry is gone, or
+  the move names an entry to land on (up, back, a grep result), the cursor
+  goes there or to the top instead. Each pane remembers this for its last
+  200 folders, for the session only; nothing is written to disk.
 - Changing folder clears the marks and the filter of that pane; the sort
   order stays.
 - If a folder cannot be read (no permission, removed), the pane stays where
