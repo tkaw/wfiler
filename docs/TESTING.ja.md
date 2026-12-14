@@ -74,16 +74,16 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 
 | 分野 | モジュール（件数） | 主な確認点 |
 |---|---|---|
-| ファイラ全体 | `filer.rs` (48) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、サブフォルダ込みの比較から選んだファイルのコピー、最近のフォルダ、ブックマーク、grep の結果、マウス、日本語のメッセージ |
+| ファイラ全体 | `filer.rs` (50) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、サブフォルダ込みの比較から選んだファイルのコピー、最近のフォルダ、よく行くフォルダ（回数、順位、移動）、ブックマーク、grep の結果、マウス、日本語のメッセージ |
 | ペインと一覧 | `pane.rs` (21)、`entry.rs` (6)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、フォルダへ戻るとカーソルとスクロールが戻る、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
 | ファイル操作 | `ops.rs` (28)、`job.rs` (3)、`fsat.rs` (4) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印。ハンドル単位の open がリンクを拒み、パイプで止まらない |
-| 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (4) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
+| 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (5) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
 | フォルダ比較 | `compare.rs` (10) | 名前・日時（2 秒の幅）・サイズ・内容の各方法、名前の同一視、ファイルとフォルダはマークしない、消えたファイルとすり替えたリンクを読まない、ペインの入れ替え |
 | サブフォルダ込みの比較 | `foldersync.rs` (7) | たどる順と相対パス、最初に選ぶもの、向きの切り替えと全選択、同じサイズのファイルの内容、隠しファイル、ファイルとフォルダ、リンクをたどらない、名前の同一視、ペインの入れ替え |
 | プレビューと文字 | `preview.rs` (7)、`textcheck.rs` (11)、`sanitize.rs` (10) | 文字コード、バイナリの判定、エスケープ、種類ごとの検出、ふつうの文章では何も出ない |
 | 安全確認 | `safety.rs` (14)、`content.rs` (11)、`autorun.rs` (9)、`aifiles.rs` (5)、`names.rs` (7)、`origin.rs` (3)、`trust.rs` (5)、`volume.rs` (3) | 次の表を参照 |
-| 設定とキー | `config.rs` (16)、`keymap.rs` (6)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
-| 保存する一覧 | `recent.rs` (6)、`bookmark.rs` (7) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、手で書いた内容を上書きしない |
+| 設定とキー | `config.rs` (17)、`keymap.rs` (7)、`help.rs` (8)、`colors.rs` (4)、`lang.rs` (2)、`action.rs` (1) | すべての設定が読めてエラーを報告する、英日の設定例がどちらも読めて互いに一致する、プリセットが重複なく揃っている、ヘルプがキーマップに従う |
+| 保存する一覧 | `recent.rs` (7)、`jump.rs` (8)、`bookmark.rs` (7) | 本人だけが読めるファイル、大きさの上限、壊れた行を飛ばす、他人が変えられるファイルには触れない、手で書いた内容を上書きしない。よく行くフォルダの回数と最近さでの順位、上限と減衰 |
 | プロパティ | `properties.rs` (12) | サイズと秒までの日時、ファイル・フォルダ・リンク（行き先を表示し、たどらない）・リンク切れ、Unix のアクセス権と所有者、偽装と setuid に印、ダウンロード元、危ない名前の無害化、キーでスクロールと閉じる、日本語の見出し |
 | その他のコア | `dialog.rs` (4)、`launch.rs` (6)、`scan.rs` (3)、`mouse.rs` (1) | 危ない確認の既定は「いいえ」、比較メニューのキーは大文字と小文字を区別、エディタのコマンドライン、バックグラウンドの確認 |
 | 端末のフロントエンド | `wfiler-tui` の `ui.rs` (17)、`input.rs` (8)、`mouse.rs` (5) | `TestBackend` に描いた画面: 危ない名前が無害に描かれる、印と色、日本語の画面、ヘルプ。キーとマウスの対応 |
@@ -128,8 +128,8 @@ CI はプルリクエストのたびに `observe.py` を Linux・macOS・Windows
 | 名前で起動するプログラムを `PATH` の相対の要素から探さない | `launch::tests::relative_path_entries_are_skipped`、`relative_entries_are_removed_from_path_var`、`missing_editor_is_an_error_not_a_path_search` | すべて |
 | クラウド上だけのファイルを読まない | `content::tests::dataless_flag`、`local_files_are_not_cloud_placeholders`、`reading_works_with_downloads_off`、CI の macOS 定数の確認 | 判定のみ。本物のクラウドのファイルは[手動確認](#リリース前の手動確認)が必要 |
 | grep が始めたディスクにとどまる | `grep::tests::stays_on_the_disk_it_started_on`、`skips_mounts_inside_the_folder`、`never_searches_proc_and_sys`、`volume::tests::*` | 主に Linux |
-| 本人しか変えられない設定とブックマークだけを使う | `trust::tests::*`、`bookmark::tests::file_others_can_change_is_not_used` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
-| 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten`、`config::tests::huge_config_file_is_refused` | すべて |
+| 本人しか変えられない設定・ブックマーク・保存する一覧だけを使う | `trust::tests::*`、`bookmark::tests::file_others_can_change_is_not_used`、`recent::tests::file_others_can_change_is_not_read_or_written`、`jump::tests::file_others_can_change_is_not_read_or_written` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
+| 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`jump::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten`、`config::tests::huge_config_file_is_refused` | すべて |
 | 安全な削除 | `filer::tests::delete_asks_first`、`delete_uses_trash_setting` | すべて |
 | 別ディスクのごみ箱フォルダを使う前に確かめる | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`、`trashing_is_refused_before_anything_moves`。`observe.py` の確認 `trash`（本当に別のファイルシステム） | Linux |
 | 見るだけではリンクの先を読まない | `scan::tests::links_are_not_read_while_looking`。`entry::tests::network_paths_are_recognised` | すべて（ネットワーク上のリンクの規則は Windows で働く） |
@@ -177,6 +177,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       すべてその言語になる。
 - [ ] [CFG-1](SPEC.ja.md#cfg-1-設定ファイルの読み方) 他の利用者が書き込める設定ファイルは、メッセージを出して使われない
       （Linux: `chmod o+w config.toml`）。
+- [ ] [NAV-5](SPEC.ja.md#nav-5-よく行くフォルダへ数文字で飛ぶ) あるフォルダに何度か移動し、終了して起動し直す。`z` を押して
+      名前を数文字打ち `Enter` でそこへ移動する。
 
 ### Windows
 

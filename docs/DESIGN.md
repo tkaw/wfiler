@@ -192,11 +192,18 @@ visible stand-ins, and each segment says which finding it belongs to so the
 front end can highlight it. Nothing from a file reaches the terminal
 unescaped.
 
-### Directory lists ([`picker.rs`](../crates/wfiler-core/src/picker.rs), [`recent.rs`](../crates/wfiler-core/src/recent.rs), [`bookmark.rs`](../crates/wfiler-core/src/bookmark.rs))
+### Directory lists ([`picker.rs`](../crates/wfiler-core/src/picker.rs), [`recent.rs`](../crates/wfiler-core/src/recent.rs), [`jump.rs`](../crates/wfiler-core/src/jump.rs), [`bookmark.rs`](../crates/wfiler-core/src/bookmark.rs))
 
-The recent folders and the bookmarks share one list screen (`Picker`). Both
-files are private (0600 in a 0700 folder on Unix), replaced atomically and
-read with a size cap. The bookmarks file can be edited by hand: it is read
+The recent folders, the frequent folders and the bookmarks share one list
+screen (`Picker`). The frequent folders (`FrequentDirs`) keep a visit count
+and the last visit time per path and rank them like `zoxide` (count times
+a weight for how recent; aging when the counts add up past 10,000); the
+picker narrows them by space-separated words and puts those whose own name
+holds the last word first. All three files are private (0600 in a 0700
+folder on Unix), replaced atomically and read with a size cap, and only if
+no other user can change them (`trust.rs`): a planted entry could send you
+somewhere else. A recent or frequent list that fails that check is used for
+the session only and its file is left alone. The bookmarks file can be edited by hand: it is read
 again when it changed on disk, and never written while it has an error, so
 a hand edit is never lost.
 
@@ -268,7 +275,7 @@ tree on the UI thread.
 | Looking at a cloud-only file downloads it (OneDrive, iCloud Drive, File Provider) | Placeholders are recognised from metadata and never read by preview, checks, grep, folder comparison or the properties screen; on macOS the reading threads also turn off materialization | `content.rs`, `preview.rs`, `grep.rs`, `compare.rs`, `foldersync.rs`, `properties.rs` |
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
-| Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs` |
+| Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`, `recent.txt` and `jump.txt`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs`, `recent.rs` |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
 | A program planted in the folder wfiler is started from runs as the editor or as the default-app launcher (`xdg-open`) | wfiler drops relative `PATH` entries (`.`, empty) from its own environment at start, so nothing it starts by name, nor their children, is found there; an editor that is not found is an error, not a second search by the OS | `launch.rs`, `main.rs` |
 | A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
@@ -321,6 +328,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | After 0.1.0 | Properties screen on `i` (both presets): its safety section reuses the open check; no folder sizes | One place to see why a file is flagged; a second set of rules could disagree with what opening does, and counting a folder could take minutes |
 | After 0.1.0 | Checked against known attacks on file managers, archivers and terminals (18 kinds): a disk's trash folder is checked before use, looking never reads through a link nor asks a network link target, copy / move / delete stop at 2048 levels, long names keep their extension in sight, App Installer, theme, Excel web query / SYLK and MHTML files ask first, `trash` 5.4.1 | A stick could make "move to the trash" install a program to run at login (the `trash` crate follows links there); on Windows looking at a link to `\\server` leaks the sign-in hash; a deep folder crashed wfiler; padding hid `.exe`; 5.4.1 no longer deletes for good what the Recycle Bin cannot hold |
 | After 0.1.0 | Each pane remembers the cursor and scroll position of the last 200 folders it left, in memory only, and restores them on any return | Going in and out of folders should not lose your place; writing the list to disk would leave a record of where you looked |
+| After 0.1.0 | Jump to frequent folders on `z` (`Z` in vim): a ranked list like `zoxide`, narrowed in the same picker as the recent folders, saved in its own `jump.txt`. The recent and frequent lists are now read only when no other user can change them, as `bookmarks.toml` already was | Typing a few letters beats scrolling a list of 50; a separate file keeps `recent.txt` a plain list. The specification already said both lists were checked, but `recent.txt` was not |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.

@@ -33,6 +33,7 @@ and why is in [DESIGN.md](DESIGN.md); how it is tested is in
   - [NAV-2 Lining up and swapping the panes](#nav-2-lining-up-and-swapping-the-panes)
   - [NAV-3 Recent directories](#nav-3-recent-directories)
   - [NAV-4 Bookmarks](#nav-4-bookmarks)
+  - [NAV-5 Jumping to frequent directories](#nav-5-jumping-to-frequent-directories)
 - [Finding files](#finding-files)
   - [FIND-1 Search and filter](#find-1-search-and-filter)
   - [FIND-2 Searching file contents (grep)](#find-2-searching-file-contents-grep)
@@ -101,7 +102,7 @@ wfiler -V | --version  # print "wfiler X.Y.Z" and exit
   permission): wfiler prints `cannot open LEFT / RIGHT` with the reason and
   exits with an error.
 - At start wfiler reads the config file ([CFG-1](#cfg-1-how-the-config-file-is-read)), then the
-  recent directories and the bookmarks ([CFG-3](#cfg-3-files-wfiler-writes)). If any of them
+  recent and frequent directories and the bookmarks ([CFG-3](#cfg-3-files-wfiler-writes)). If any of them
   has a problem, wfiler still starts and the status line shows the first
   problem.
 - The left pane is active at start. Both panes start with the order set in
@@ -144,8 +145,8 @@ From top to bottom the screen holds:
    ([FIND-1](#find-1-search-and-filter)).
 
 Lists and screens that open over the panes: the help ([SCR-5](#scr-5-help-screen)),
-the properties ([VIEW-4](#view-4-file-properties)), the recent directories and bookmarks
-([NAV-3](#nav-3-recent-directories), [NAV-4](#nav-4-bookmarks)), the content search results
+the properties ([VIEW-4](#view-4-file-properties)), the recent directories, bookmarks and frequent directories
+([NAV-3](#nav-3-recent-directories), [NAV-4](#nav-4-bookmarks), [NAV-5](#nav-5-jumping-to-frequent-directories)), the content search results
 ([FIND-2](#find-2-searching-file-contents-grep)) and the sub-folder comparison ([CMP-2](#cmp-2-comparing-with-sub-folders-and-copying-the-differences)).
 Dialogs ([DLG-1](#dlg-1-dialogs)) open on top of everything. While one of these is
 open, keys go to it and not to the panes.
@@ -272,6 +273,7 @@ their sections.
 | `history_back` | `[`, `Alt+Left` | `[`, `Ctrl+o`, `Alt+Left` | Back to the previous directory | [NAV-1](#nav-1-moving-and-the-history) |
 | `history_forward` | `]`, `Alt+Right` | `]`, `Alt+Right` | Forward again | [NAV-1](#nav-1-moving-and-the-history) |
 | `recent_dirs` | `h` | `H` | Recent directories: pick one to go there | [NAV-3](#nav-3-recent-directories) |
+| `jump` | `z` | `Z` | Jump to a frequent directory: type a few letters | [NAV-5](#nav-5-jumping-to-frequent-directories) |
 | `switch_pane` | `Tab` | `Tab` | Switch pane | [NAV-2](#nav-2-lining-up-and-swapping-the-panes) |
 | `sync_other_pane` | `o` | `=` | Show this directory in the other pane | [NAV-2](#nav-2-lining-up-and-swapping-the-panes) |
 | `sync_from_other_pane` | `O` | `O` | Go to the other pane's directory | [NAV-2](#nav-2-lining-up-and-swapping-the-panes) |
@@ -505,6 +507,45 @@ another wfiler window), before showing the list and before each change, so
 your edit is not overwritten. If the file has a mistake, wfiler shows it in
 the status bar and does not save bookmarks until the file is fixed.
 Comments in the file are not kept when wfiler rewrites it.
+
+### NAV-5 Jumping to frequent directories
+
+`z` (`Z` in the vim preset) opens the list of directories you go to often,
+best first, and you type a few letters of the one you want: `proj`
+`Enter` takes you to `~/work/proj` if that is where you usually go. The
+ranking counts every visit and favors recent ones, the way the `zoxide`
+and `z` shell tools do: a directory's visit count is multiplied by 4 if
+the last visit was within the hour, by 2 within the day, by 1/2 within
+the week and by 1/4 after that. The directory you are in is left out.
+
+Typing narrows the list with the search rules (part of the path or
+wildcards, smart case, full / half width, hiragana = katakana). Words
+separated by spaces must each be in the path, in any order: `wo pro`
+finds `~/work/proj`. Directories whose own name holds the last word come
+first (`proj` puts `~/work/proj` above `~/proj/old/docs`), keeping the
+ranking within each group. The cursor goes back to the top as you type,
+so `Enter` always takes the best match. Directories that cannot be found
+any more stay listed last, marked `(not found)`; `Delete` removes the
+selected one, and `Shift+Delete` clears the whole list and the visit
+counts after asking. Moving with the keys and the mouse works as in the
+recent directories list ([NAV-3](#nav-3-recent-directories)).
+
+A visit is counted each time a pane shows a directory, as for the recent
+directories. When the counts add up to more than 10,000 they all shrink
+by a tenth and directories left under one visit are forgotten, so places
+you stopped using fade away. The list is saved to `jump.txt` next to
+`recent.txt` (readable by you only, mode 600), with only the paths, the
+counts and the time of the last visit: the directories themselves are
+not read to rank them. Settings:
+
+```toml
+[jump]
+max = 200       # how many to keep (0 to 1000); 0 turns the list off
+save = true     # false: keep the list for this session only
+```
+
+With `save = false` (or `max = 0`) nothing is written, and a list saved by
+an earlier run is deleted when wfiler starts.
 
 ## Finding files
 
@@ -1158,7 +1199,7 @@ highlighted answer, `Esc` cancels.
 | Dialog | Answers | `Enter` picks |
 | --- | --- | --- |
 | Question: delete to the trash, stop an operation, a sub-folder copy that replaces no file | `y` Yes, `n` No | Yes |
-| Question that cannot be undone or may be risky: delete for good, open a file that may run something, quit during an operation, clear the recent list, a sub-folder copy that replaces files | `y` Yes, `n` No | No |
+| Question that cannot be undone or may be risky: delete for good, open a file that may run something, quit during an operation, clear the recent or frequent list, a sub-folder copy that replaces files | `y` Yes, `n` No | No |
 | The name exists at the destination | `o` overwrite, `s` skip, `a` overwrite all, `k` skip all, `c` cancel | Skip |
 | Sort menu ([VIEW-2](#view-2-sorting)) | `n` `e` `s` `t` `r` `d` | Closes it unchanged |
 | Compare menu ([CMP-1](#cmp-1-comparing-the-two-folders)) | `n` `t` `s` `c`, `T` `S` `C`, `r` (last list) | Time (`t`) |
@@ -1182,7 +1223,7 @@ The keyboard is the main way to use wfiler, but the mouse works too:
 | Wheel | Move the cursor in the pane under the pointer |
 | Click in a dialog | Pick that answer (`[y] Yes`, `Enter: OK`, ...); clicks elsewhere do nothing |
 | Click outside the help | Close the help |
-| In the recent directories or bookmarks list | Click to select, double-click to go there, wheel to move, click a key hint to run it, click outside to close |
+| In the recent directories, bookmarks or frequent directories list | Click to select, double-click to go there, wheel to move, click a key hint to run it, click outside to close |
 
 The mouse's back / forward (side) buttons cannot be used for the history
 yet: the terminal library wfiler uses (crossterm 0.29) does not report
@@ -1274,6 +1315,8 @@ same settings with comments.
 | `mouse` | `true`, `false` | `true` | Take the mouse; `false` leaves it to the terminal | [MOUSE-1](#mouse-1-mouse) |
 | `recent.max` | 0 to 1000 | 50 | Recent directories kept; 0 turns the list off | [NAV-3](#nav-3-recent-directories) |
 | `recent.save` | `true`, `false` | `true` | Save the list to `recent.txt`; `false` deletes a saved one at start | [NAV-3](#nav-3-recent-directories) |
+| `jump.max` | 0 to 1000 | 200 | Frequent directories kept; 0 turns the list off | [NAV-5](#nav-5-jumping-to-frequent-directories) |
+| `jump.save` | `true`, `false` | `true` | Save the list to `jump.txt`; `false` deletes a saved one at start | [NAV-5](#nav-5-jumping-to-frequent-directories) |
 | `keys.<name>` | a key, or a list of keys | the preset's | Keys of one command | [KEY-3](#key-3-changing-keys) |
 | `sort.by` | `"name"`, `"ext"`, `"size"`, `"time"` | `"name"` | Order both panes start with | [VIEW-2](#view-2-sorting) |
 | `sort.order` | `"asc"`, `"desc"` | `asc` for name and ext, `desc` for size and time | Direction | [VIEW-2](#view-2-sorting) |
@@ -1297,16 +1340,17 @@ same settings with comments.
 
 ### CFG-3 Files wfiler writes
 
-wfiler writes only these two files, and nothing else outside the folders
+wfiler writes only these three files, and nothing else outside the folders
 you copy, move or delete into:
 
 | File | Where | Written when |
 | --- | --- | --- |
 | `recent.txt` | `~/.local/share/wfiler/` (or `$XDG_DATA_HOME/wfiler/`); `%LOCALAPPDATA%\wfiler\` on Windows | A pane shows a new directory, or an entry is removed; deleted when the list is cleared, or at start when `recent.save = false` or `recent.max = 0` |
+| `jump.txt` | Next to `recent.txt` | A pane shows a new directory, or an entry is removed; deleted when the list is cleared, or at start when `jump.save = false` or `jump.max = 0` |
 | `bookmarks.toml` | The config folder of [CFG-1](#cfg-1-how-the-config-file-is-read), also when `WFILER_CONFIG` points elsewhere | A bookmark is added, renamed, moved or removed |
 
-- On Linux and macOS both are created readable by you only (mode 600).
-- Both are read only if no one else can change them (the rule of
+- On Linux and macOS all are created readable by you only (mode 600).
+- All are read only if no one else can change them (the rule of
   [CFG-1](#cfg-1-how-the-config-file-is-read)) and only up to 1 MiB. Otherwise they are neither read
   nor written, and the status line says why.
 - `bookmarks.toml` is read again before each change and before the list is
@@ -1323,8 +1367,10 @@ you copy, move or delete into:
 | What | Value | Can be changed with |
 | --- | --- | --- |
 | Recent directories kept | 50 | `recent.max` (0 to 1000) |
+| Frequent directories kept | 200 | `jump.max` (0 to 1000) |
+| Visit counts added up before they all shrink by a tenth | 10,000 | — |
 | Bookmarks reachable with `1` … `9` | The first 9 in the list | — |
-| Size of `config.toml`, `bookmarks.toml`, `recent.txt` | 1 MiB | — |
+| Size of `config.toml`, `bookmarks.toml`, `recent.txt`, `jump.txt` | 1 MiB | — |
 | Bytes read to recognize a disguised program | First 512 | — |
 | Size of a file read to find files that run when a folder is opened | 64 KiB | — |
 | Bytes the preview reads | 256 KiB | `preview.max_kib` (1 to 16384) |

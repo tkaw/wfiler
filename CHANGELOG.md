@@ -19,9 +19,16 @@ The section for a version is also the text of its GitHub release.
   the view scrolled as it was, however you return (going in again, a
   bookmark, the recent list). Each pane remembers its last 200 folders for
   the session only.
+- `z` (`Z` in the vim preset) jumps to a folder you go to often: type a
+  few letters of its name and press `Enter`. Folders are ranked by how
+  often and how recently you visited them, like `zoxide`. Set with
+  `[jump]` in the config; the list is kept in `jump.txt`.
 
 ### Safety
 
+- The recent folders list (`recent.txt`) and the new `jump.txt` are not
+  read or written while someone else could change them, as the
+  specification already said.
 - `bookmarks.toml` is checked like the config file: it is not used while
   someone else could change it. Settings files over 1 MiB are not read.
 - Looking for the editor skips relative `PATH` entries such as `.`, so a

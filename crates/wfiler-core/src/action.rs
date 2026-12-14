@@ -27,6 +27,9 @@ pub enum Action {
     HistoryForward,
     /// Pick a recently used directory from a list.
     RecentDirs,
+    /// Go to a frequently used directory: type a few letters of it and
+    /// pick from the list, best ranked (often and recently visited) first.
+    JumpDirs,
     /// Bookmark the active pane's directory (asks for an optional name).
     AddBookmark,
     /// Pick a bookmarked directory from a list (also rename, reorder,
@@ -110,6 +113,7 @@ impl Action {
         (Action::HistoryBack, "history_back"),
         (Action::HistoryForward, "history_forward"),
         (Action::RecentDirs, "recent_dirs"),
+        (Action::JumpDirs, "jump"),
         (Action::AddBookmark, "add_bookmark"),
         (Action::Bookmarks, "bookmarks"),
         (Action::GoBookmark(1), "bookmark_1"),
@@ -189,6 +193,10 @@ impl Action {
             Action::RecentDirs => Text::new(
                 "Recent directories: pick one to go there",
                 "最近使ったフォルダの一覧から選んで移動",
+            ),
+            Action::JumpDirs => Text::new(
+                "Jump to a frequent directory: type a few letters",
+                "よく行くフォルダへ数文字で移動",
             ),
             Action::AddBookmark => Text::new(
                 "Bookmark this directory (name optional)",

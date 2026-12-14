@@ -1940,6 +1940,7 @@ const STATUS_HINTS: &[(Action, Text)] = &[
     (Action::Search, Text::new("search", "検索")),
     (Action::Filter, Text::new("filter", "絞込")),
     (Action::RecentDirs, Text::new("recent", "履歴")),
+    (Action::JumpDirs, Text::new("jump", "よく行く")),
     (Action::Bookmarks, Text::new("bookmarks", "ブックマーク")),
     (Action::Sort, Text::new("sort", "並替")),
     (Action::TogglePreview, Text::new("preview", "プレビュー")),

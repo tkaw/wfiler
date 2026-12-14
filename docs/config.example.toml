@@ -53,6 +53,16 @@ mouse = true
 # max = 50       # how many to keep, 0 to 1000; 0 turns the list off
 # save = true    # false: keep it for this session only, nothing on disk
 
+# Frequently used directories ("jump": z in the fd preset, Z in vim).
+# Type a few letters of a directory you often go to and press Enter. Each
+# visit counts, recent ones more; the list is saved to jump.txt next to
+# recent.txt. In the list, Delete removes one entry and Shift+Delete clears
+# it all (also deleting the file). With save = false (or max = 0) nothing
+# is written, and a list saved by an earlier run is deleted at startup.
+[jump]
+# max = 200      # how many to keep, 0 to 1000; 0 turns the list off
+# save = true    # false: keep it for this session only, nothing on disk
+
 # Bookmarks (b: list, B: add the current directory, 1-9: go to that one)
 # are not set here: they are kept in bookmarks.toml in this file's folder,
 # which wfiler rewrites on each change (so your comments here stay intact).
@@ -73,6 +83,7 @@ mouse = true
 # history_back = ["Alt+Left", "["]     # previous directory of this pane
 # history_forward = ["Alt+Right", "]"]
 # recent_dirs = ["h"]       # list of recently used directories
+# jump = ["z"]              # jump to a frequent directory by a few letters
 # bookmarks = ["b"]         # list of bookmarks
 # add_bookmark = ["B"]      # bookmark the current directory
 # bookmark_1 = ["1"]        # go to bookmark 1 (bookmark_1 .. bookmark_9)

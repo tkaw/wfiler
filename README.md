@@ -10,7 +10,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 > or in your text editor. Incremental search and a name filter find files
 > quickly, a content search (grep) finds lines inside them, and each pane can be sorted by name, extension, size or time.
 > The list shows each file's size and modification time. Recent
-> directories and bookmarks take you back to folders quickly.
+> directories, bookmarks and a jump to frequent folders by a few typed
+> letters take you back to folders quickly.
 > Control and invisible characters in file names are shown safely, and
 > opening a program asks first. Messages, dialogs and the help screen are
 > in English or Japanese.
@@ -437,7 +438,7 @@ you install it again. Delete them by hand if you no longer want them:
 | | Linux, macOS | Windows |
 | --- | --- | --- |
 | Config file and bookmarks | `~/.config/wfiler/` | `%APPDATA%\wfiler\` |
-| Recent directories | `~/.local/share/wfiler/` | `%LOCALAPPDATA%\wfiler\` |
+| Recent and frequent directories | `~/.local/share/wfiler/` | `%LOCALAPPDATA%\wfiler\` |
 
 ## Build and run
 
@@ -470,6 +471,7 @@ The keys used most, in the default FD preset:
 | `v` | Preview the file in the other pane |
 | `C` | Compare the two folders |
 | `h` / `b` | Recent directories / bookmarks |
+| `z` | Jump to a frequent directory by typing a few letters |
 | `i` | Properties |
 | `?` | Every key |
 | `q` | Quit |
@@ -484,7 +486,8 @@ every setting with its default, and the limits. For example:
 - [Keys](docs/SPEC.md#keys): presets, key notation, all commands, changing keys
 - [Moving around](docs/SPEC.md#moving-around): history, lining up the panes,
   [recent directories](docs/SPEC.md#nav-3-recent-directories),
-  [bookmarks](docs/SPEC.md#nav-4-bookmarks)
+  [bookmarks](docs/SPEC.md#nav-4-bookmarks),
+  [frequent directories](docs/SPEC.md#nav-5-jumping-to-frequent-directories)
 - [Finding files](docs/SPEC.md#finding-files): search, filter and
   [content search (grep)](docs/SPEC.md#find-2-searching-file-contents-grep)
 - [Viewing](docs/SPEC.md#viewing): marks, sorting,
@@ -606,6 +609,10 @@ mouse = true             # false: leave the mouse to the terminal (plain-drag te
 [recent]
 max = 50             # recent directories to keep; 0 turns them off
 save = true          # false: this session only, nothing on disk
+
+[jump]
+max = 200            # frequent directories to keep (z); 0 turns them off
+save = true          # false: this session only, nothing on disk
 # Bookmarks are kept in bookmarks.toml next to this file (see above).
 
 [sort]
@@ -663,7 +670,8 @@ crates/
   wfiler-core/   UI-independent model: directory listing, panes, cursor,
                  marks, actions, file operations, dialogs, search and
                  filter matching, sorting, size / time columns, key notation and keymap config,
-                 recent directories (recent.rs), bookmarks (bookmark.rs)
+                 recent directories (recent.rs), frequent directories
+                 (jump.rs), bookmarks (bookmark.rs)
                  and the directory list they share (picker.rs),
                  messages in English and Japanese (lang.rs), double-click
                  detection (mouse.rs), safe display of names (sanitize.rs),
@@ -689,8 +697,8 @@ input goes to `Filer::click`, `Filer::click_mark` and `Filer::scroll`; a
 double click is `Filer::click` followed by `Action::Open`. While a
 directory list is open (`Filer::picker`), move and type in it with
 `Filer::picker_mut` and act with `Filer::picker_command`; the front end
-decides where the recent list and the bookmarks are saved
-(`RecentDirs::load`, `Bookmarks::load`). The content search results work
+decides where the recent and frequent lists and the bookmarks are saved
+(`RecentDirs::load`, `FrequentDirs::load`, `Bookmarks::load`). The content search results work
 the same way: `Filer::grep`, `Filer::grep_mut` and `Filer::grep_command`;
 poll `Filer::is_grepping` to redraw while it runs. A folder comparison is
 `Filer::compare(mode)`, `Filer::comparison` (counts, progress) and
