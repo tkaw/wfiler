@@ -30,7 +30,8 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
   [変更履歴](CHANGELOG.ja.md)
 - 開発する人向け: [設計書](docs/DESIGN.ja.md)（構成、安全方針、決定の記録）と
   [テスト設計書](docs/TESTING.ja.md)（テストが守るもの、リリース前の手動確認）、
-  [テストの記録](docs/test-records/)（リリースごとに確かめたこと）
+  [テストの記録](docs/test-records/)（リリースごとに確かめたこと）、
+  [開発の手引き](CONTRIBUTING.ja.md)（準備、文書とテストの決まり、コマンドの足し方）
 
 ## 速さと大きさ
 
@@ -684,7 +685,12 @@ crates/
                  引き継ぐダウンロード印 (origin.rs)、入力された名前の
                  検査 (names.rs)、左右のフォルダの比較 (compare.rs)、
                  サブフォルダ込みの比較と違いのコピー (foldersync.rs)、
-                 1 項目のプロパティ (properties.rs)
+                 1 項目のプロパティ (properties.rs)、並べ替え (sort.rs)、
+                 サイズと日時の列 (columns.rs)、一覧の色 (colors.rs)、
+                 ヘルプ画面 (help.rs)、直前の操作の取り消し (undo.rs)、
+                 設定ファイルを読んでよいかの確認 (trust.rs)、リンクを
+                 たどらないフォルダの扱い (fsat.rs)、どのディスクに
+                 あるかの判定 (volume.rs)
   wfiler-tui/    端末用フロントエンド（ratatui + crossterm）。`wfiler`
                  バイナリを作る
 ```
@@ -715,7 +721,8 @@ crates/
 守るか、リリース前に何を手で確かめるかは [docs/TESTING.ja.md](docs/TESTING.ja.md)
 にあります。リリースごとに確かめたことは
 [docs/test-records/](docs/test-records/) にあります。wfiler が何をするかは、キーごと・設定ごとに
-[docs/SPEC.ja.md](docs/SPEC.ja.md) にあります。コードと一緒に更新してください。
+[docs/SPEC.ja.md](docs/SPEC.ja.md) にあります。コードと一緒に更新してください。何をいつ更新するか、
+コマンドの足し方は [CONTRIBUTING.ja.md](CONTRIBUTING.ja.md) にまとめてあります。
 
 ### 速度の計測
 
