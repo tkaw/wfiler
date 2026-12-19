@@ -7,6 +7,11 @@ The section for a version is also the text of its GitHub release.
 
 ## Unreleased
 
+## 0.2.0
+
+Undo, frequent folders, a properties screen, and many safety fixes found by
+checking wfiler against known attacks.
+
 ### Features
 
 - `i` shows the properties of the entry under the cursor: size, times
