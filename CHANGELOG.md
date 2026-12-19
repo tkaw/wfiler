@@ -86,6 +86,10 @@ The section for a version is also the text of its GitHub release.
 - New specification, `docs/SPEC.md`: what every key does in
   both presets, how each screen and dialog behaves, every setting with its
   default, and the limits. The README now gives an overview and links to it.
+- Test records, `docs/test-records/`: for each release, what the CI and
+  release runs showed, the security-check results and the manual checks
+  done, with their results. The manual checks in `docs/TESTING.md` now have
+  IDs (`M-1`, ...), and ★ marks the ones done for every release.
 
 ## 0.1.0
 
