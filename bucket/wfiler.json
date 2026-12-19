@@ -1,18 +1,18 @@
 {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "Fast, lightweight two-pane TUI file manager",
     "homepage": "https://github.com/tkaw/wfiler",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/tkaw/wfiler/releases/download/v0.1.0/wfiler-v0.1.0-x86_64-pc-windows-msvc.zip",
-            "hash": "b58f3d63730c6132649e65e82f71f3f295297548b2a57cfb7726f37daf911447",
-            "extract_dir": "wfiler-v0.1.0-x86_64-pc-windows-msvc"
+            "url": "https://github.com/tkaw/wfiler/releases/download/v0.2.0/wfiler-v0.2.0-x86_64-pc-windows-msvc.zip",
+            "hash": "5fdfe62a784f70139ce3a229f38d1ed49c95d9a4e53c96bf9b7d5d1dace8ac01",
+            "extract_dir": "wfiler-v0.2.0-x86_64-pc-windows-msvc"
         },
         "arm64": {
-            "url": "https://github.com/tkaw/wfiler/releases/download/v0.1.0/wfiler-v0.1.0-aarch64-pc-windows-msvc.zip",
-            "hash": "34154f9bf8c22ce6abc6199934307fac3acc8e5ab6e1ae91d202deabda2b9ee2",
-            "extract_dir": "wfiler-v0.1.0-aarch64-pc-windows-msvc"
+            "url": "https://github.com/tkaw/wfiler/releases/download/v0.2.0/wfiler-v0.2.0-aarch64-pc-windows-msvc.zip",
+            "hash": "57b7516788b8f4f1111d623d6be1d468becf43e3fac0ba12c6046d0ab350b67a",
+            "extract_dir": "wfiler-v0.2.0-aarch64-pc-windows-msvc"
         }
     },
     "bin": "wfiler.exe"
