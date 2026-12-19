@@ -40,24 +40,24 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 wfiler is meant to stay quick in folders with hundreds of thousands of
 files and to be a single small program.
 
-These numbers were measured on 2026-12-05 with the Linux release build
-(static, x86-64 musl) on a cloud virtual machine: 4 vCPUs of an Intel Xeon at
+These numbers were measured on 2026-12-19 with the Linux release build of
+v0.2.0 (static, x86-64 musl) on a cloud virtual machine: 4 vCPUs of an Intel Xeon at
 2.3 GHz, a local disk, and the folder already in the OS file cache (second
-and later runs). The folders held empty files with names like `file1.jpg`
-and `ファイル2.txt`. The tool is `examples/bench`
+and later runs). The folders held empty files with names like `file1.jpg`,
+`ファイル2.txt` and `doc3.md`, a third of each. The tool is `examples/bench`
 ([Measuring speed](#measuring-speed)); it times wfiler's core, not drawing
 on the terminal. Your numbers will differ with the machine and the disk; a
 network drive or a folder not yet in the cache is slower.
 
 | | 10,000 entries | 200,000 entries |
 | --- | --- | --- |
-| Open a folder in both panes | 17-23 ms | 0.36-0.37 s |
-| Refresh both panes | 14-18 ms | 0.40-0.45 s |
-| Filter (`f`), per key typed | under 0.5 ms | 2-6 ms when few names match, 60-90 ms when a third of them still match |
-| Sort (`s`) | 1-2 ms | 18-75 ms |
+| Open a folder in both panes | 16-19 ms | 0.34-0.37 s |
+| Refresh both panes | 18-19 ms | 0.36-0.38 s |
+| Filter (`f`), per key typed | under 0.1 ms when few names match, 3 ms when a third of them still match | 2 ms when few names match, 60-69 ms when a third of them still match |
+| Sort (`s`) | 1-2 ms | 19-56 ms |
 | Memory of the whole process after opening | 2 MB | 30 MB |
 
-- **Program size**: 2.2 MiB (2,352,680 bytes) for Linux x86-64, as one file.
+- **Program size**: 2.5 MiB (2,668,968 bytes) for Linux x86-64 (v0.2.0), as one file.
   There is no runtime, service or background process to install, and
   wfiler has no network code.
 - **Moving the cursor and scrolling** do not depend on the size of the
@@ -68,7 +68,9 @@ network drive or a folder not yet in the cache is slower.
 - **Reading a folder** on Linux uses large `getdents64` calls and gets the
   file details on several threads at once.
 - **The content search (`g`)** reads one file at a time. On large trees
-  [ripgrep](https://github.com/BurntSushi/ripgrep) is several times faster;
+  [ripgrep](https://github.com/BurntSushi/ripgrep) is much faster: in 7,800
+  source files (123 MB) on the machine above, wfiler took 0.24-0.48 s,
+  GNU `grep -r` 0.04-0.08 s and ripgrep 0.02 s;
   wfiler's search is for finding a line without leaving the file manager,
   with the [safety rules](docs/SPEC.md#find-2-searching-file-contents-grep) of the rest of
   wfiler.
