@@ -101,6 +101,7 @@ mouse = true
 # delete = ["d", "Delete", "F8"]
 # delete_permanently = ["D", "Shift+Delete"]
 # rename = ["r", "F2"]
+# undo = ["u", "Ctrl+z"]       # 直前のコピー / 移動 / ごみ箱 / 名前の変更 / フォルダ作成を元に戻す
 # cancel_job = ["Esc", "Ctrl+c"]  # 実行中の処理がなければ絞り込みを解除
 # help = ["?", "F1"]
 # search = ["/", "Ctrl+s"]   # インクリメンタル検索

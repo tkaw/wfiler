@@ -74,9 +74,10 @@ musl のターゲットでも測ります（README の[速度の計測](../READM
 
 | 分野 | モジュール（件数） | 主な確認点 |
 |---|---|---|
-| ファイラ全体 | `filer.rs` (50) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、サブフォルダ込みの比較から選んだファイルのコピー、最近のフォルダ、よく行くフォルダ（回数、順位、移動）、ブックマーク、grep の結果、マウス、日本語のメッセージ |
+| ファイラ全体 | `filer.rs` (56) | 操作を通しで: ダイアログ付きのコピー・移動・削除、衝突、中止、処理中の終了、名前変更とフォルダ作成、それぞれを元に戻す、検索と絞り込み、並べ替えメニュー、履歴、ペインの同期と入れ替え、フォルダ比較からのコピー、サブフォルダ込みの比較から選んだファイルのコピー、最近のフォルダ、よく行くフォルダ（回数、順位、移動）、ブックマーク、grep の結果、マウス、日本語のメッセージ |
 | ペインと一覧 | `pane.rs` (21)、`entry.rs` (6)、`sort.rs` (5)、`columns.rs` (5) | 再読み込み・絞り込み・並べ替えでカーソルと印が残る、履歴、フォルダへ戻るとカーソルとスクロールが戻る、一覧の共有、自然順、サイズと日時の列、大きなフォルダを全部読む |
 | ファイル操作 | `ops.rs` (28)、`job.rs` (3)、`fsat.rs` (4) | コピー、移動、統合、上書きの規則、進捗、途中のファイルを残さない中止、リンク、setuid、パイプ、ダウンロードの印。ハンドル単位の open がリンクを拒み、パイプで止まらない |
+| 元に戻す | `undo.rs` (5)、`tests/undo_trash.rs` (1) | 指紋が変更に気づく。名前を戻すこととフォルダの削除は安全なときだけ。本物のごみ箱で（Linux は一時的なもの、Windows はごみ箱）: 項目が戻る、名前が使われていればそのまま、コピーがごみ箱へ行く、置かれた偽の項目は戻さない |
 | 検索 | `search.rs` (6)、`grep.rs` (13)、`picker.rs` (5) | スマートケース、ワイルドカード、全角半角とかなの同一視、速い経路が通常の照合と一致する。grep の文字コード、上限、ディスク、リンク |
 | フォルダ比較 | `compare.rs` (10) | 名前・日時（2 秒の幅）・サイズ・内容の各方法、名前の同一視、ファイルとフォルダはマークしない、消えたファイルとすり替えたリンクを読まない、ペインの入れ替え |
 | サブフォルダ込みの比較 | `foldersync.rs` (7) | たどる順と相対パス、最初に選ぶもの、向きの切り替えと全選択、同じサイズのファイルの内容、隠しファイル、ファイルとフォルダ、リンクをたどらない、名前の同一視、ペインの入れ替え |
@@ -131,6 +132,7 @@ CI はプルリクエストのたびに `observe.py` を Linux・macOS・Windows
 | 本人しか変えられない設定・ブックマーク・保存する一覧だけを使う | `trust::tests::*`、`bookmark::tests::file_others_can_change_is_not_used`、`recent::tests::file_others_can_change_is_not_read_or_written`、`jump::tests::file_others_can_change_is_not_read_or_written` | Unix はすべて。Windows は `own_new_file_is_trusted` のみ |
 | 保存する一覧を本人だけのものにする | `recent::tests::file_is_private`、`huge_file_is_not_read`、`jump::tests::file_is_private`、`huge_file_is_not_read`、`bookmark::tests::file_is_private`、`hand_edits_are_read_and_never_overwritten`、`config::tests::huge_config_file_is_refused` | すべて |
 | 安全な削除 | `filer::tests::delete_asks_first`、`delete_uses_trash_setting` | すべて |
+| 元に戻す操作は何も消さず上書きしない | `filer::tests::undo_move_moves_back_without_overwriting`、`undo_copy_keeps_copies_changed_since`、`copies_that_replaced_files_are_not_undone`、`undo_rename_and_make_dir`、`permanent_delete_cannot_be_undone`。`undo::tests::*`。`tests/undo_trash.rs` の `trash_and_copies_can_be_undone`（置かれた項目の部分は Linux だけ） | すべて（ごみ箱から戻すのは Windows と Linux） |
 | 別ディスクのごみ箱フォルダを使う前に確かめる | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`、`trashing_is_refused_before_anything_moves`。`observe.py` の確認 `trash`（本当に別のファイルシステム） | Linux |
 | 見るだけではリンクの先を読まない | `scan::tests::links_are_not_read_while_looking`。`entry::tests::network_paths_are_recognised` | すべて（ネットワーク上のリンクの規則は Windows で働く） |
 | 深いフォルダはエラーにし、落ちない | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`。`observe.py` の確認 `deep` | Unix |
@@ -162,6 +164,8 @@ CI ではテストできないものがあります。本物のダウンロー�
       コピー先の方が新しいファイルは残り、何も削除されず、もう一度 `T` を
       押すと残したものだけが出る。
 - [ ] [OPS-1](SPEC.ja.md#ops-1-コピー移動削除名前の変更フォルダ作成) 削除はごみ箱（Recycle Bin、Trash）へ行き、元に戻せる。
+- [ ] [OPS-6](SPEC.ja.md#ops-6-直前の操作を元に戻す) ごみ箱への削除の後の `u` で項目が戻る（Windows、Linux）。コピーの後は
+      コピーがごみ箱にあり、移動の後は項目が戻っている。FD プリセットでは `Ctrl+z` も効く。
 - [ ] [OPEN-2](SPEC.ja.md#open-2-ファイルを開くときの安全確認) スクリプトやプログラムで `Enter` を押すと先に確認され、「いいえ」が
       選ばれている。
 - [ ] [OPEN-5](SPEC.ja.md#open-5-ファイル名の安全な表示) エスケープシーケンスを含む名前のファイル（Linux・macOS で

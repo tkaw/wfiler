@@ -76,6 +76,8 @@ pub enum Action {
     DeletePermanently,
     Rename,
     MakeDir,
+    /// Undo the last copy, move, move to the trash, rename or new folder.
+    Undo,
     /// Stop the copy, move or delete running in the background.
     CancelJob,
     /// Show the file under the cursor as text in the other pane (on /
@@ -146,6 +148,7 @@ impl Action {
         (Action::DeletePermanently, "delete_permanently"),
         (Action::Rename, "rename"),
         (Action::MakeDir, "make_dir"),
+        (Action::Undo, "undo"),
         (Action::CancelJob, "cancel_job"),
         (Action::TogglePreview, "preview"),
         (Action::PreviewDown, "preview_down"),
@@ -260,6 +263,10 @@ impl Action {
             Action::DeletePermanently => Text::new("Delete permanently", "完全に削除"),
             Action::Rename => Text::new("Rename", "名前の変更"),
             Action::MakeDir => Text::new("Make directory", "フォルダを作成"),
+            Action::Undo => Text::new(
+                "Undo the last copy / move / move to trash / rename / new folder",
+                "直前のコピー / 移動 / ごみ箱への削除 / 名前の変更 / フォルダ作成を元に戻す",
+            ),
             Action::CancelJob => Text::new(
                 "Cancel the running copy / move / delete or comparison, or clear the filter",
                 "実行中のコピー / 移動 / 削除 / 比較を中止、または絞り込みを解除",

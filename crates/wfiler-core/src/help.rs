@@ -123,6 +123,7 @@ const GROUPS: &[(Text, &[Action])] = &[
             Action::DeletePermanently,
             Action::Rename,
             Action::MakeDir,
+            Action::Undo,
             Action::CancelJob,
         ],
     ),

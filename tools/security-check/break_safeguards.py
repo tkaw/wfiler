@@ -113,6 +113,21 @@ BREAKS = [
     ("S32", "attack formats left out of the confirm list", C + "safety.rs",
      "    \"appinstaller\", // App Installer",
      "    // App Installer"),
+    ("S33", "undo sends copies changed since to the trash", "crates/wfiler-core/src/job.rs",
+     "Some(Some(fp)) => undo::fingerprint(src).as_ref() != Some(fp),",
+     "Some(Some(_)) => false,"),
+    ("S34", "undoing a move overwrites", "crates/wfiler-core/src/job.rs",
+     "policy: matches!(undo, Some(UndoCheck::MoveBack)).then_some(false),",
+     "policy: matches!(undo, Some(UndoCheck::MoveBack)).then_some(true),"),
+    ("S35", "undo removes folders that are not empty", C + "undo.rs",
+     "Ok(true) => fs::remove_dir(dir),\n                Ok(false) => Err(io::Error::other(\"it is not empty any more\")),",
+     "Ok(_) => fs::remove_dir_all(dir),"),
+    ("S36", "undo restores a trash entry that holds another file", C + "undo.rs",
+     ".filter(|i| t.id.is_none() || stored_id(i) == t.id)",
+     ".filter(|i| t.id.is_none() || stored_id(i).is_some())"),
+    ("S37", "copies that replaced a file are undone", "crates/wfiler-core/src/job.rs",
+     "            if overwrite {\n                s.replaced += 1;\n            } else {",
+     "            if overwrite {\n                s.replaced += 1;\n            }\n            {"),
 ]
 
 

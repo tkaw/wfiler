@@ -99,6 +99,7 @@ mouse = true
 # delete = ["d", "Delete", "F8"]
 # delete_permanently = ["D", "Shift+Delete"]
 # rename = ["r", "F2"]
+# undo = ["u", "Ctrl+z"]       # undo the last copy / move / trash / rename / new folder
 # cancel_job = ["Esc", "Ctrl+c"]  # with nothing running: clears the filter
 # help = ["?", "F1"]
 # search = ["/", "Ctrl+s"]   # incremental search

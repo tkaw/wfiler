@@ -43,6 +43,7 @@ pub mod search;
 pub mod sort;
 pub mod textcheck;
 pub mod trust;
+mod undo;
 mod volume;
 
 pub use action::Action;

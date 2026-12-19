@@ -48,6 +48,7 @@ and why is in [DESIGN.md](DESIGN.md); how it is tested is in
   - [OPS-3 Names you type for rename and new folders](#ops-3-names-you-type-for-rename-and-new-folders)
   - [OPS-4 Links in copy, move and delete](#ops-4-links-in-copy-move-and-delete)
   - [OPS-5 Download marks in copies](#ops-5-download-marks-in-copies)
+  - [OPS-6 Undoing the last operation](#ops-6-undoing-the-last-operation)
 - [Comparing folders](#comparing-folders)
   - [CMP-1 Comparing the two folders](#cmp-1-comparing-the-two-folders)
   - [CMP-2 Comparing with sub-folders and copying the differences](#cmp-2-comparing-with-sub-folders-and-copying-the-differences)
@@ -351,6 +352,7 @@ their sections.
 | `delete_permanently` | `D`, `Shift+Delete` | `X`, `Shift+Delete` | Delete permanently | [OPS-1](#ops-1-copy-move-delete-rename-and-new-folders) |
 | `rename` | `r` | `r` | Rename | [OPS-1](#ops-1-copy-move-delete-rename-and-new-folders) |
 | `make_dir` | `k` | `K` | Make directory | [OPS-1](#ops-1-copy-move-delete-rename-and-new-folders) |
+| `undo` | `u`, `Ctrl+z` | `u` | Undo the last copy / move / move to trash / rename / new folder | [OPS-6](#ops-6-undoing-the-last-operation) |
 | `cancel_job` | `Esc` | `Esc` | Cancel the running copy / move / delete or comparison, or clear the filter | [OPS-2](#ops-2-background-operations) |
 
 #### Other
@@ -816,7 +818,7 @@ service are shown by number.
   Accepting a rename unchanged does nothing. On Windows a change of
   case only (`a.txt` → `A.txt`) works.
 - Only one copy, move or delete runs at a time. Starting another, or a
-  rename or new folder, meanwhile says `busy, wait for the current
+  rename, new folder or undo, meanwhile says `busy, wait for the current
   operation or cancel it`.
 - After the operation both panes are read again, and the status line says
   what was done, what was skipped and why.
@@ -917,6 +919,42 @@ When the destination cannot store the mark, such as a FAT or exFAT USB
 drive on Windows, the file is still copied and the status line says how
 many copies lost the mark and that they will open without the download
 warning.
+
+### OPS-6 Undoing the last operation
+
+`u` (FD preset also `Ctrl+z`, vim preset `u`) undoes the last copy, move,
+move to the trash, rename or new folder. It always shows what it will do
+and asks first (default answer: Yes). Undoing never destroys anything:
+
+| Last operation | Undo does | Left as it is |
+| --- | --- | --- |
+| Copy | Moves the copies to the trash | Copies changed since (size, time or the files in a folder) |
+| Move | Moves the items back to the folder they came from | Items whose old name is taken there now |
+| Move to the trash | Takes the items back out of the trash to where they were (Windows, Linux) | Items whose old name is taken now, and items no longer in the trash |
+| Rename | Gives the old name back | When something has the old name now, or the old name is refused now ([OPS-3](#ops-3-names-you-type-for-rename-and-new-folders)) |
+| New folder | Removes the folders it made, innermost first | Folders that are not empty any more |
+
+- Only the last operation is kept, until wfiler quits. Undoing it clears
+  it; there is no redo. An operation that changed nothing (all skipped,
+  or cancelled before anything was done) leaves the one before as the
+  last operation.
+- Items that a copy or move put in place of an existing item cannot be
+  brought back (the replaced item is gone): undo leaves them as they are
+  and the dialog says how many. When every item replaced one, undo says it
+  cannot be undone.
+- Deleting permanently and copying from a folder comparison
+  ([CMP-2](#cmp-2-comparing-with-sub-folders-and-copying-the-differences)) cannot be undone; undo says so.
+- Undoing a copy or move runs in the background like the operation itself
+  ([OPS-2](#ops-2-background-operations)). The status line says what was undone and how many items were
+  left as they were, and why.
+- An item is taken out of the trash only if it is the very item wfiler sent
+  there: the same place, sent at that time, and on Linux the same file. An
+  entry that claims that place but holds another file, such as one put in
+  the trash folder of a USB stick by someone else, is not restored. The
+  folder it goes back to must still be the same folder, not reached
+  through a link.
+- **macOS**: the system gives no way to take items back out of the trash,
+  so undoing a move to the trash says to use the Finder's Put Back.
 
 ## Comparing folders
 
@@ -1382,6 +1420,8 @@ you copy, move or delete into:
 | Times that count as the same when comparing | Up to 2 seconds apart | — |
 | Narrowest name column before detail columns are hidden | 16 columns | — |
 | Items named in the delete dialog | 8 | — |
+| Items named in the undo dialog | 8 | — |
+| Operations that can be undone | The last one, until wfiler quits | — |
 | Entries looked at to count links for the delete dialog | 20,000 (then shown as `n+`) | — |
 | Directories kept in each pane's back / forward history | 100 each | — |
 | Double-click interval / rows per wheel step | 0.5 s / 3 | — |
