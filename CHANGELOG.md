@@ -23,6 +23,12 @@ The section for a version is also the text of its GitHub release.
   few letters of its name and press `Enter`. Folders are ranked by how
   often and how recently you visited them, like `zoxide`. Set with
   `[jump]` in the config; the list is kept in `jump.txt`.
+- `u` (also `Ctrl+z` in the FD preset) undoes the last copy, move, delete
+  to the trash, rename or new folder, after showing what it will do.
+  Nothing is lost by undoing: copies go to the trash, and only if they were
+  not changed since; items move back only where their name is free; new
+  folders are removed only while empty. Taking items back out of the trash
+  works on Windows and Linux.
 
 ### Safety
 

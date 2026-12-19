@@ -73,9 +73,10 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 
 | Area | Modules (tests) | Main points |
 |---|---|---|
-| Whole filer | `filer.rs` (50) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, frequent folders (count, rank, jump), bookmarks, grep results, mouse, messages in Japanese |
+| Whole filer | `filer.rs` (56) | key actions end to end: copy / move / delete with dialogs, conflicts, cancel, quit while busy, rename and make directory, undo of each, search and filter, sort menu, history, sync and swap panes, folder comparison then copy, sub-folder comparison then copy of the selection, recent folders, frequent folders (count, rank, jump), bookmarks, grep results, mouse, messages in Japanese |
 | Panes and listings | `pane.rs` (21), `entry.rs` (6), `sort.rs` (5), `columns.rs` (5) | cursor and marks kept across refresh, filter and sort; history; cursor and scroll restored on coming back to a folder; shared listings; natural order; size and time cells; large folders read whole |
 | File operations | `ops.rs` (28), `job.rs` (3), `fsat.rs` (4) | copy, move, merge, overwrite rules, progress, cancel without partial files, links, setuid, pipes, download marks; the handle-level opens refuse links and never block on a pipe |
+| Undo | `undo.rs` (5), `tests/undo_trash.rs` (1) | fingerprints notice changes; rename back and new folders removed only when that is safe; with the real trash (a temporary one on Linux, the Recycle Bin on Windows): items restored, a taken name left alone, copies sent to the trash, a planted trash entry not restored |
 | Search | `search.rs` (6), `grep.rs` (13), `picker.rs` (5) | smart case, wildcards, width and kana folding, fast paths agree with the full matcher; grep encodings, limits, disks, links |
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
@@ -130,6 +131,7 @@ download marks) are also checked end to end on each system.
 | Config, bookmarks and saved lists trusted only if private | `trust::tests::*`, `bookmark::tests::file_others_can_change_is_not_used`, `recent::tests::file_others_can_change_is_not_read_or_written`, `jump::tests::file_others_can_change_is_not_read_or_written` | Unix fully; on Windows only `own_new_file_is_trusted` |
 | Private saved lists | `recent::tests::file_is_private`, `huge_file_is_not_read`; `jump::tests::file_is_private`, `huge_file_is_not_read`; `bookmark::tests::file_is_private`, `hand_edits_are_read_and_never_overwritten`; `config::tests::huge_config_file_is_refused` | all |
 | Safe delete | `filer::tests::delete_asks_first`, `delete_uses_trash_setting` | all |
+| Undo never destroys or overwrites | `filer::tests::undo_move_moves_back_without_overwriting`, `undo_copy_keeps_copies_changed_since`, `copies_that_replaced_files_are_not_undone`, `undo_rename_and_make_dir`, `permanent_delete_cannot_be_undone`; `undo::tests::*`; `tests/undo_trash.rs` `trash_and_copies_can_be_undone` (the planted entry part is Linux only) | all (restoring from the trash: Windows and Linux) |
 | A disk's trash folder checked before use | `ops::tests::a_disk_trash_that_is_a_link_or_someone_elses_is_refused`, `trashing_is_refused_before_anything_moves`; `observe.py` check `trash` (a real second file system) | Linux |
 | Looking never reads through a link | `scan::tests::links_are_not_read_while_looking`; `entry::tests::network_paths_are_recognised` | all (the network-link rule applies on Windows) |
 | Deep folders are an error, not a crash | `ops::tests::too_deep_a_folder_is_an_error_not_a_crash`; `observe.py` check `deep` | Unix |
@@ -163,6 +165,9 @@ off.
       is deleted, and `T` again lists only what was left out.
 - [ ] [OPS-1](SPEC.md#ops-1-copy-move-delete-rename-and-new-folders) Delete goes to the trash (Recycle Bin, Trash), and the item can be
       put back.
+- [ ] [OPS-6](SPEC.md#ops-6-undoing-the-last-operation) `u` after a delete to the trash puts the items back (Windows,
+      Linux); after a copy the copies are in the trash; after a move the
+      items are back; `Ctrl+z` works in the FD preset.
 - [ ] [OPEN-2](SPEC.md#open-2-safety-when-opening-files) `Enter` on a script or program asks first, with "No" selected.
 - [ ] [OPEN-5](SPEC.md#open-5-safe-display-of-file-names) A file named with an escape sequence (create it with
       `touch "$(printf 'a\033[2Jb')"` on Linux / macOS) shows `␛` and a

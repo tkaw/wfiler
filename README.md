@@ -5,7 +5,7 @@
 Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows, Ubuntu and macOS.
 
 > Status: early development. Browsing, copy / move / delete (to the trash) /
-> rename / make directory work. Copy, move and delete run in the background
+> rename / make directory work, and the last of them can be undone. Copy, move and delete run in the background
 > with a progress bar and can be cancelled. Files open in their default app
 > or in your text editor. Incremental search and a name filter find files
 > quickly, a content search (grep) finds lines inside them, and each pane can be sorted by name, extension, size or time.
@@ -111,6 +111,9 @@ the details.
 **File operations do only what they say**
 
 - Delete goes to the trash (Recycle Bin) by default, after a confirmation.
+- Undo never destroys anything: copies go to the trash, items move back
+  only where the name is free, and a copy edited since is kept.
+  ([Undoing the last operation](docs/SPEC.md#ops-6-undoing-the-last-operation))
 - Copy, move and delete never follow symbolic links or junctions, even if
   a folder is swapped for a link while they run.
   ([Links in copy, move and delete](docs/SPEC.md#ops-4-links-in-copy-move-and-delete))
@@ -466,6 +469,7 @@ The keys used most, in the default FD preset:
 | `c` / `m` | Copy / move to the other pane |
 | `d` / `D` | Delete to the trash / delete for good (both ask first) |
 | `r` / `k` | Rename / make directory |
+| `u` | Undo the last copy / move / delete to the trash / rename / new folder (asks first) |
 | `/` / `f` / `g` | Search names / filter names / search file contents |
 | `s` | Sort |
 | `v` | Preview the file in the other pane |

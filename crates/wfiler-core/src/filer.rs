@@ -15,7 +15,7 @@ use crate::dialog::{Choice, Dialog, LineInput};
 use crate::entry::{Entry, EntryKind};
 use crate::foldersync::{FolderSync, SyncCommand};
 use crate::grep::{Grep, GrepCommand, GrepSettings};
-use crate::job::{file_name, items, Event, Job, JobKind, Progress, SyncCopy};
+use crate::job::{file_name, items, Event, Job, JobKind, Progress, Summary, SyncCopy, UndoCheck};
 use crate::jump::{self, FrequentDirs};
 use crate::keymap::{KeyChord, Keymap};
 use crate::lang::Lang;
@@ -32,6 +32,7 @@ use crate::scan::{Checks, Scanner};
 use crate::search::{Matcher, Prompt, PromptKind};
 use crate::sort::{SortKey, SortOrder};
 use crate::tr;
+use crate::undo::{self, Irreversible, Record};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
@@ -116,6 +117,8 @@ enum Pending {
         copies: Vec<SyncCopy>,
         dest_root: PathBuf,
     },
+    /// "Undo the last operation?"
+    Undo,
     /// The text to search the contents of `roots` for.
     Grep {
         roots: Vec<PathBuf>,
@@ -196,6 +199,8 @@ pub struct Filer {
     sync: Option<FolderSync>,
     /// Whether its list is open.
     sync_shown: bool,
+    /// The last file operation, for undo.
+    last_op: Option<Record>,
 }
 
 /// How many target names a confirmation dialog lists.
@@ -255,6 +260,7 @@ impl Filer {
             compare: None,
             sync: None,
             sync_shown: false,
+            last_op: None,
             grep_settings: GrepSettings::default(),
         })
     }
@@ -1305,7 +1311,8 @@ impl Filer {
                         break;
                     };
                     let (msg, failed) =
-                        summary.message(job.kind, job.dest_dir.as_deref(), self.lang);
+                        summary.message_for(job.kind, job.dest_dir.as_deref(), job.undo, self.lang);
+                    self.record_job(&job, summary);
                     drop(job);
                     self.ask = None;
                     if matches!(self.pending, Some(Pending::CancelJob | Pending::Conflict)) {
@@ -1610,7 +1617,8 @@ impl Filer {
                 | Action::Delete
                 | Action::DeletePermanently
                 | Action::Rename
-                | Action::MakeDir => {
+                | Action::MakeDir
+                | Action::Undo => {
                     self.set_status(tr!(
                         self.lang,
                         "{action}: busy, wait for the current operation or cancel it",
@@ -1813,6 +1821,10 @@ impl Filer {
                 self.ask_rename();
                 Ok(())
             }
+            Action::Undo => {
+                self.ask_undo();
+                Ok(())
+            }
             Action::MakeDir => {
                 self.dialog = Some(Dialog::text_input(
                     lang.pick("Make directory", "フォルダを作成"),
@@ -1989,6 +2001,11 @@ impl Filer {
             Pending::RenameBookmark { path } => {
                 if let (Choice::Yes, Some(name)) = (choice, text) {
                     self.rename_bookmark(&path, &name);
+                }
+            }
+            Pending::Undo => {
+                if choice == Choice::Yes {
+                    self.undo();
                 }
             }
             Pending::Grep {
@@ -2315,6 +2332,7 @@ impl Filer {
         self.sync = None;
         self.sync_shown = false;
         self.job = Some(Job::start_sync(copies, dest_root));
+        self.last_op = Some(Record::Irreversible(Irreversible::FolderSync));
         self.tick();
     }
 
@@ -2531,7 +2549,13 @@ impl Filer {
             return;
         }
         match ops::rename(path, name) {
-            Ok(_) => {
+            Ok(new) => {
+                if let Some(old) = path.file_name() {
+                    self.last_op = Some(Record::Rename {
+                        path: new,
+                        old: old.to_os_string(),
+                    });
+                }
                 let r = self.active_pane_mut().reload(Some(name));
                 let other = self.refresh_other();
                 match r.and(other) {
@@ -2549,8 +2573,18 @@ impl Filer {
 
     fn make_dir(&mut self, name: &str) {
         let parent = self.active_pane().cwd().to_path_buf();
+        // The folders on the way that do not exist yet: those are made.
+        let mut created = Vec::new();
+        let mut at = parent.clone();
+        for c in Path::new(name).components() {
+            at.push(c);
+            if fs::symlink_metadata(&at).is_err() {
+                created.push(at.clone());
+            }
+        }
         match ops::make_dir(&parent, name) {
             Ok(made) => {
+                self.last_op = Some(Record::MakeDir { created });
                 let select = made.file_name().map(|n| n.to_string_lossy().into_owned());
                 let r = self.active_pane_mut().reload(select.as_deref());
                 let other = self.refresh_other();
@@ -2560,6 +2594,289 @@ impl Filer {
                 }
             }
             Err(e) => self.set_status(format!("make_dir: {e}")),
+        }
+    }
+
+    /// Remember what a finished job did, for undo.
+    fn record_job(&mut self, job: &Job, summary: Summary) {
+        if job.undo {
+            // Undone: there is nothing left to undo (no redo).
+            self.last_op = None;
+            return;
+        }
+        if job.sync {
+            return;
+        }
+        let Summary {
+            made,
+            replaced,
+            trashed,
+            done,
+            ..
+        } = summary;
+        let record = match job.kind {
+            JobKind::Delete if done > 0 => Record::Irreversible(Irreversible::DeletedPermanently),
+            JobKind::Trash if !trashed.is_empty() && !undo::CAN_RESTORE => {
+                Record::Irreversible(Irreversible::TrashUnsupported)
+            }
+            JobKind::Trash if !trashed.is_empty() => Record::Trash { items: trashed },
+            JobKind::Copy | JobKind::Move if made.is_empty() && replaced > 0 => {
+                Record::Irreversible(Irreversible::AllReplaced)
+            }
+            JobKind::Copy | JobKind::Move if !made.is_empty() => {
+                let dest_dir = job.dest_dir.clone().unwrap_or_default();
+                if job.kind == JobKind::Copy {
+                    Record::Copy {
+                        dest_dir,
+                        items: made,
+                        replaced,
+                    }
+                } else {
+                    let src_dir = made[0].src.parent().unwrap_or(Path::new("")).to_path_buf();
+                    Record::Move {
+                        src_dir,
+                        dest_dir,
+                        items: made,
+                        replaced,
+                    }
+                }
+            }
+            // Nothing was changed: the operation before stays the last one.
+            _ => return,
+        };
+        self.last_op = Some(record);
+    }
+
+    /// Show what undoing the last operation would do, and ask.
+    fn ask_undo(&mut self) {
+        let lang = self.lang;
+        let Some(record) = &self.last_op else {
+            self.set_status(lang.pick(
+                "undo: there is no operation to undo",
+                "元に戻す: 元に戻せる操作はありません",
+            ));
+            return;
+        };
+        let list = |paths: &mut dyn Iterator<Item = &Path>, n: usize| {
+            let mut lines: Vec<String> = paths.take(LIST_MAX).map(entry_label).collect();
+            if n > LIST_MAX {
+                let more = n - LIST_MAX;
+                lines.push(tr!(lang, "... and {more} more", "ほか {more} 個"));
+            }
+            lines
+        };
+        let replaced_note = |k: usize| {
+            tr!(
+                lang,
+                "{k} item(s) replaced one that was there: those stay as they are (what they replaced is gone).",
+                "{k} 個は既存の項目を上書きしたので、そのままにします（上書きされた元の中身は戻せません）。"
+            )
+        };
+        let (title, lines) = match record {
+            Record::Irreversible(k) => {
+                let msg = k.message(lang);
+                self.set_status(msg);
+                return;
+            }
+            Record::Copy {
+                dest_dir,
+                items: made,
+                replaced,
+            } => {
+                let n = items(made.len(), lang);
+                let mut lines = vec![tr!(
+                    lang,
+                    "Moves the {n} copied to {} to the trash:",
+                    "{} にコピーした {n}をごみ箱へ移動します:",
+                    dest_dir.display()
+                )];
+                lines.extend(list(&mut made.iter().map(|m| m.dst.as_path()), made.len()));
+                lines.push(String::new());
+                lines.push(
+                    lang.pick(
+                        "Copies changed since are kept.",
+                        "その後変更されたコピーは残します。",
+                    )
+                    .into(),
+                );
+                if *replaced > 0 {
+                    lines.push(replaced_note(*replaced));
+                }
+                (
+                    lang.pick("Undo the copy?", "コピーを取り消しますか？"),
+                    lines,
+                )
+            }
+            Record::Move {
+                src_dir,
+                dest_dir,
+                items: made,
+                replaced,
+            } => {
+                let n = items(made.len(), lang);
+                let mut lines = vec![tr!(
+                    lang,
+                    "Moves {n} from {} back to {}:",
+                    "{n}を {} から {} へ戻します:",
+                    dest_dir.display(),
+                    src_dir.display()
+                )];
+                lines.extend(list(&mut made.iter().map(|m| m.dst.as_path()), made.len()));
+                lines.push(String::new());
+                lines.push(
+                    lang.pick(
+                        "Nothing is overwritten: an item whose name is taken there stays where it is.",
+                        "上書きはしません。戻し先に同じ名前があるものは、そのままにします。",
+                    )
+                    .into(),
+                );
+                if *replaced > 0 {
+                    lines.push(replaced_note(*replaced));
+                }
+                (lang.pick("Undo the move?", "移動を取り消しますか？"), lines)
+            }
+            Record::Trash { items: trashed } => {
+                let n = items(trashed.len(), lang);
+                let mut lines = vec![tr!(
+                    lang,
+                    "Puts {n} back where they were:",
+                    "{n}を元の場所へ戻します:"
+                )];
+                lines.extend(list(
+                    &mut trashed.iter().map(|t| t.path.as_path()),
+                    trashed.len(),
+                ));
+                lines.push(String::new());
+                lines.push(
+                    lang.pick(
+                        "Nothing is overwritten: an item whose name is taken now stays in the trash.",
+                        "上書きはしません。同じ名前が今あるものは、ごみ箱に残します。",
+                    )
+                    .into(),
+                );
+                (
+                    lang.pick("Restore from the trash?", "ごみ箱から元に戻しますか？"),
+                    lines,
+                )
+            }
+            Record::Rename { path, old } => {
+                let now = file_name(path);
+                let before = crate::sanitize::file_name(Path::new(old));
+                (
+                    lang.pick("Undo the rename?", "名前の変更を取り消しますか？"),
+                    vec![tr!(lang, "{now} → {before}", "{now} → {before}")],
+                )
+            }
+            Record::MakeDir { created } => {
+                let mut lines = vec![lang
+                    .pick(
+                        "Removes the folder(s) made, if they are still empty:",
+                        "作成したフォルダを、空のままなら削除します:",
+                    )
+                    .to_string()];
+                lines.extend(list(
+                    &mut created.iter().map(PathBuf::as_path),
+                    created.len(),
+                ));
+                (
+                    lang.pick(
+                        "Undo making the folder?",
+                        "フォルダの作成を取り消しますか？",
+                    ),
+                    lines,
+                )
+            }
+        };
+        self.dialog = Some(Dialog::confirm(title, lines, false));
+        self.pending = Some(Pending::Undo);
+    }
+
+    /// Undo the last operation (the user agreed).
+    fn undo(&mut self) {
+        let Some(record) = self.last_op.take() else {
+            return;
+        };
+        let lang = self.lang;
+        match record {
+            Record::Irreversible(_) => {}
+            Record::Copy { items: made, .. } => {
+                let (paths, fps) = made.into_iter().map(|m| (m.dst, m.fingerprint)).unzip();
+                self.job = Some(Job::start_undo(
+                    JobKind::Trash,
+                    paths,
+                    None,
+                    UndoCheck::Copies(fps),
+                ));
+                self.tick();
+            }
+            Record::Move {
+                src_dir,
+                items: made,
+                ..
+            } => {
+                let paths = made.into_iter().map(|m| m.dst).collect();
+                self.job = Some(Job::start_undo(
+                    JobKind::Move,
+                    paths,
+                    Some(src_dir),
+                    UndoCheck::MoveBack,
+                ));
+                self.tick();
+            }
+            Record::Trash { items: trashed } => {
+                let r = undo::restore(&trashed);
+                let (msg, failed) = r.message(lang);
+                self.after_undo(msg, failed);
+            }
+            Record::Rename { path, old } => match undo::undo_rename(&path, &old) {
+                Ok(back) => {
+                    let name = file_name(&back);
+                    let r = self.refresh_all();
+                    let _ = self.go_to_path(&back);
+                    self.after_undo(
+                        tr!(
+                            lang,
+                            "Undo: renamed back to {name}",
+                            "元に戻す: 名前を {name} に戻しました"
+                        ),
+                        r.is_err(),
+                    );
+                }
+                Err(e) => self.set_status(tr!(lang, "undo: {e}", "元に戻す: {e}")),
+            },
+            Record::MakeDir { created } => {
+                let (n, err) = undo::undo_make_dir(&created);
+                let mut msg = tr!(
+                    lang,
+                    "Undo: removed {n} folder(s)",
+                    "元に戻す: フォルダ {n} 個を削除しました"
+                );
+                if let Some(e) = &err {
+                    let first = created
+                        .iter()
+                        .rev()
+                        .nth(n)
+                        .map(|p| file_name(p))
+                        .unwrap_or_default();
+                    msg.push_str(&tr!(
+                        lang,
+                        "; kept {first}: {e}",
+                        "。{first} は残しました: {e}"
+                    ));
+                }
+                self.after_undo(msg, err.is_some());
+            }
+        }
+    }
+
+    fn after_undo(&mut self, msg: String, failed: bool) {
+        let refresh = self.refresh_all();
+        if failed {
+            self.set_status(msg);
+        } else if let Err(e) = refresh {
+            self.set_status(format!("refresh: {e}"));
+        } else {
+            self.info(msg);
         }
     }
 }
@@ -3305,6 +3622,138 @@ mod tests {
         f.choose(Choice::Cancel);
         f.wait_for_job();
         assert!(!a.path().join("z").exists());
+    }
+
+    fn undo(f: &mut Filer) -> String {
+        f.apply(Action::Undo, 10);
+        let title = f.dialog().map(|d| d.title.clone()).unwrap_or_default();
+        if f.dialog().is_some() {
+            f.choose(Choice::Yes);
+        }
+        f.wait_for_job();
+        title
+    }
+
+    #[test]
+    fn undo_with_nothing_done_says_so() {
+        let (_a, _b, mut f) = setup();
+        f.apply(Action::Undo, 10);
+        assert!(f.dialog().is_none());
+        assert!(f.status().unwrap().contains("no operation to undo"));
+    }
+
+    #[test]
+    fn undo_move_moves_back_without_overwriting() {
+        let (a, b, mut f) = setup();
+        f.apply(Action::MarkAll, 10);
+        f.apply(Action::Move, 10);
+        f.wait_for_job();
+        assert!(b.path().join("one.txt").exists());
+        // Something new took one of the old names meanwhile.
+        fs::write(a.path().join("two.txt"), "new").unwrap();
+
+        f.apply(Action::Undo, 10);
+        let d = f.dialog().expect("asks first");
+        assert_eq!(d.title, "Undo the move?");
+        assert!(!d.danger);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert_eq!(fs::read_to_string(a.path().join("one.txt")).unwrap(), "1");
+        assert!(a.path().join("dir/in.txt").exists());
+        assert_eq!(fs::read_to_string(a.path().join("two.txt")).unwrap(), "new");
+        assert_eq!(fs::read_to_string(b.path().join("two.txt")).unwrap(), "2");
+        let msg = f.status().unwrap();
+        assert!(
+            msg.contains("moved 2 items back") && msg.contains("1 left where"),
+            "{msg}"
+        );
+        // Undone: nothing more to undo.
+        f.apply(Action::Undo, 10);
+        assert!(f.dialog().is_none());
+    }
+
+    #[test]
+    fn undo_copy_keeps_copies_changed_since() {
+        let (_a, b, mut f) = setup();
+        select(&mut f, "one.txt");
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        fs::write(b.path().join("one.txt"), "edited").unwrap();
+        assert_eq!(undo(&mut f), "Undo the copy?");
+        assert_eq!(
+            fs::read_to_string(b.path().join("one.txt")).unwrap(),
+            "edited"
+        );
+        let msg = f.status().unwrap();
+        assert!(msg.contains("1 kept because they changed"), "{msg}");
+        assert!(f.status_is_error());
+    }
+
+    #[test]
+    fn copies_that_replaced_files_are_not_undone() {
+        let (_a, b, mut f) = setup();
+        fs::write(b.path().join("one.txt"), "old").unwrap();
+        select(&mut f, "one.txt");
+        f.apply(Action::Copy, 10);
+        f.wait_for_job();
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        assert_eq!(fs::read_to_string(b.path().join("one.txt")).unwrap(), "1");
+        f.apply(Action::Undo, 10);
+        assert!(f.dialog().is_none());
+        assert!(f.status().unwrap().contains("replaced an existing one"));
+        assert!(b.path().join("one.txt").exists());
+    }
+
+    #[test]
+    fn undo_rename_and_make_dir() {
+        let (a, _b, mut f) = setup();
+        f.set_lang(Lang::Ja);
+        select(&mut f, "one.txt");
+        f.apply(Action::Rename, 10);
+        let input = f.dialog_input_mut().unwrap();
+        input.clear_to_start();
+        input.insert('x');
+        f.choose(Choice::Yes);
+        assert!(a.path().join("x.txt").exists());
+        assert_eq!(undo(&mut f), "名前の変更を取り消しますか？");
+        assert!(a.path().join("one.txt").exists());
+        assert!(!a.path().join("x.txt").exists());
+        assert!(f.status().unwrap().contains("one.txt に戻しました"));
+
+        // A nested new folder under one that was already there.
+        f.apply(Action::MakeDir, 10);
+        for c in "dir/new/deep".chars() {
+            f.dialog_input_mut().unwrap().insert(c);
+        }
+        f.choose(Choice::Yes);
+        assert!(a.path().join("dir/new/deep").is_dir());
+        fs::write(a.path().join("dir/new/deep/work.txt"), "w").unwrap();
+        undo(&mut f);
+        assert!(a.path().join("dir/new/deep/work.txt").exists());
+        assert!(f.status_is_error());
+
+        f.apply(Action::MakeDir, 10);
+        for c in "empty/inner".chars() {
+            f.dialog_input_mut().unwrap().insert(c);
+        }
+        f.choose(Choice::Yes);
+        undo(&mut f);
+        assert!(!a.path().join("empty").exists());
+        assert!(a.path().join("dir/in.txt").exists());
+        assert!(f.status().unwrap().contains("フォルダ 2 個を削除しました"));
+    }
+
+    #[test]
+    fn permanent_delete_cannot_be_undone() {
+        let (_a, _b, mut f) = setup();
+        select(&mut f, "one.txt");
+        f.apply(Action::DeletePermanently, 10);
+        f.choose(Choice::Yes);
+        f.wait_for_job();
+        f.apply(Action::Undo, 10);
+        assert!(f.dialog().is_none());
+        assert!(f.status().unwrap().contains("cannot be undone"));
     }
 
     #[test]

@@ -17,6 +17,7 @@ use crate::dialog::Choice;
 use crate::lang::{Lang, Text};
 use crate::ops::{self, Monitor, Transfer};
 use crate::tr;
+use crate::undo::{self, Fingerprint, Made, Trashed};
 
 /// Stack of the thread that copies, moves and deletes: they recurse once
 /// per folder level, up to [`crate::ops::MAX_DEPTH`] levels.
@@ -143,11 +144,39 @@ pub(crate) struct Summary {
     pub cancelled: bool,
     /// The worker thread went away without reporting.
     pub lost: bool,
+    /// What was copied or moved, for undo (not for folder syncs).
+    pub made: Vec<Made>,
+    /// Copies and moves that replaced an existing item.
+    pub replaced: usize,
+    /// What went to the trash, for undo.
+    pub trashed: Vec<Trashed>,
+    /// Undo: items left alone because they changed since.
+    pub changed: usize,
+    /// Undo: items not there any more.
+    pub gone: usize,
+    /// Undo: items not moved back because their old name is taken.
+    pub in_the_way: usize,
 }
 
 impl Summary {
     /// The status-bar message, and whether it reports a failure.
+    #[cfg(test)]
     pub fn message(&self, kind: JobKind, dest_dir: Option<&Path>, lang: Lang) -> (String, bool) {
+        self.message_for(kind, dest_dir, false, lang)
+    }
+
+    /// Like [`Summary::message`], for a job that undoes the last
+    /// operation when `undo` is set.
+    pub fn message_for(
+        &self,
+        kind: JobKind,
+        dest_dir: Option<&Path>,
+        undo: bool,
+        lang: Lang,
+    ) -> (String, bool) {
+        if undo {
+            return self.undo_message(kind, dest_dir, lang);
+        }
         if self.lost {
             let msg = tr!(
                 lang,
@@ -242,6 +271,52 @@ impl Summary {
     }
 }
 
+impl Summary {
+    fn undo_message(&self, kind: JobKind, dest_dir: Option<&Path>, lang: Lang) -> (String, bool) {
+        if self.lost {
+            let msg = lang.pick(
+                "Undo: the operation stopped unexpectedly",
+                "元に戻す: 処理が途中で止まりました",
+            );
+            return (msg.into(), true);
+        }
+        let mut msg = String::new();
+        if self.cancelled {
+            msg.push_str(lang.pick("Cancelled. ", "中止しました。"));
+        }
+        let n = items(self.done, lang);
+        msg.push_str(&match (kind, dest_dir) {
+            (JobKind::Move, Some(d)) => tr!(
+                lang,
+                "Undo: moved {n} back to {}",
+                "元に戻す: {n}を {} へ戻しました",
+                d.display()
+            ),
+            (JobKind::Move, None) => tr!(lang, "Undo: moved {n} back", "元に戻す: {n}を戻しました"),
+            _ => tr!(
+                lang,
+                "Undo: moved {n} of the copies to the trash",
+                "元に戻す: コピー {n}をごみ箱へ移動しました"
+            ),
+        });
+        undo::push_kept(&mut msg, self.changed, self.gone, self.in_the_way, lang);
+        let left = self.changed + self.gone + self.in_the_way;
+        let Some(first) = self.errors.first() else {
+            return (msg, left > 0);
+        };
+        let more = match self.errors.len() {
+            1 => String::new(),
+            n => tr!(lang, " (+{} more errors)", "（ほか {} 件のエラー）", n - 1),
+        };
+        msg.push_str(&tr!(
+            lang,
+            "; failed: {first}{more}",
+            "。失敗: {first}{more}"
+        ));
+        (msg, true)
+    }
+}
+
 /// "1 item", "3 items", "3 個".
 pub(crate) fn items(n: usize, lang: Lang) -> String {
     match lang {
@@ -273,6 +348,15 @@ pub(crate) enum Event {
     Done(Summary),
 }
 
+/// What a job that undoes the last operation checks before each item.
+#[derive(Debug)]
+pub(crate) enum UndoCheck {
+    /// Moving copies to the trash: each must still be as it was made.
+    Copies(Vec<Option<Fingerprint>>),
+    /// Moving back: never over an item that has the name now.
+    MoveBack,
+}
+
 type Shared = Arc<Mutex<Progress>>;
 
 fn lock(p: &Shared) -> MutexGuard<'_, Progress> {
@@ -285,6 +369,10 @@ fn lock(p: &Shared) -> MutexGuard<'_, Progress> {
 pub(crate) struct Job {
     pub kind: JobKind,
     pub dest_dir: Option<PathBuf>,
+    /// This job undoes the last operation.
+    pub undo: bool,
+    /// A folder sync (not recorded for undo).
+    pub sync: bool,
     progress: Shared,
     cancel: Arc<AtomicBool>,
     events: Receiver<Event>,
@@ -295,14 +383,25 @@ pub(crate) struct Job {
 impl Job {
     /// Start processing `items`. `dest_dir` is required for copy and move.
     pub fn start(kind: JobKind, items: Vec<PathBuf>, dest_dir: Option<PathBuf>) -> Job {
-        Self::spawn(kind, items, dest_dir, None)
+        Self::spawn(kind, items, dest_dir, None, None)
+    }
+
+    /// Undo a copy (`kind` [`JobKind::Trash`], the copies as `items`) or
+    /// a move ([`JobKind::Move`] back to `dest_dir`).
+    pub fn start_undo(
+        kind: JobKind,
+        items: Vec<PathBuf>,
+        dest_dir: Option<PathBuf>,
+        check: UndoCheck,
+    ) -> Job {
+        Self::spawn(kind, items, dest_dir, None, Some(check))
     }
 
     /// Copy single files into the same places below `dest_root` (see
     /// [`SyncCopy`]).
     pub fn start_sync(copies: Vec<SyncCopy>, dest_root: PathBuf) -> Job {
         let items = copies.iter().map(|c| c.src.clone()).collect();
-        Self::spawn(JobKind::Copy, items, Some(dest_root), Some(copies))
+        Self::spawn(JobKind::Copy, items, Some(dest_root), Some(copies), None)
     }
 
     fn spawn(
@@ -310,7 +409,10 @@ impl Job {
         items: Vec<PathBuf>,
         dest_dir: Option<PathBuf>,
         sync: Option<Vec<SyncCopy>>,
+        undo: Option<UndoCheck>,
     ) -> Job {
+        let is_sync = sync.is_some();
+        let is_undo = undo.is_some();
         let progress = Arc::new(Mutex::new(Progress::new(kind)));
         let cancel = Arc::new(AtomicBool::new(false));
         let (event_tx, events) = mpsc::channel();
@@ -327,8 +429,10 @@ impl Job {
             },
             events: event_tx,
             answers: answer_rx,
-            policy: None,
+            // Undoing a move never replaces anything.
+            policy: matches!(undo, Some(UndoCheck::MoveBack)).then_some(false),
             sync,
+            undo,
         };
         let thread = thread::Builder::new()
             .name("wfiler-job".into())
@@ -338,6 +442,8 @@ impl Job {
         let job = Job {
             kind,
             dest_dir,
+            undo: is_undo,
+            sync: is_sync,
             progress,
             cancel,
             events,
@@ -454,6 +560,9 @@ impl Monitor for Mon {
 enum ItemResult {
     Done,
     Skipped,
+    /// Undo: left alone (see [`Summary::changed`] and the others).
+    Changed,
+    Gone,
     Failed(String),
     Cancelled,
 }
@@ -468,6 +577,8 @@ struct Worker {
     policy: Option<bool>,
     /// A folder sync: where each item goes.
     sync: Option<Vec<SyncCopy>>,
+    /// This job undoes the last operation.
+    undo: Option<UndoCheck>,
 }
 
 impl Worker {
@@ -517,11 +628,21 @@ impl Worker {
             }
             let sync = self.sync.as_ref().and_then(|c| c.get(i)).cloned();
             let result = match (self.kind, self.kind.transfer(), sync) {
+                _ if self.undo.is_some() && fs_missing(src) => ItemResult::Gone,
+                _ if self.changed_since(i, src) => ItemResult::Changed,
                 (_, _, Some(c)) => self.sync_copy(&c),
-                (_, Some(t), None) => self.transfer(t, src),
+                (_, Some(t), None) => self.transfer(t, src, &mut s),
                 (JobKind::Trash, _, _) => {
                     self.mon.begin(src);
-                    to_result(ops::move_to_trash(std::slice::from_ref(src)))
+                    let path = undo::trash_path(src);
+                    let id = undo::file_id(src);
+                    let from = undo::unix_now() - 2;
+                    let r = to_result(ops::move_to_trash(std::slice::from_ref(src)));
+                    if matches!(r, ItemResult::Done) && self.undo.is_none() {
+                        let to = undo::unix_now() + 2;
+                        s.trashed.push(Trashed { path, id, from, to });
+                    }
+                    r
                 }
                 _ => match ops::remove_with(src, &mut self.mon) {
                     Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
@@ -530,7 +651,10 @@ impl Worker {
             };
             match result {
                 ItemResult::Done => s.done += 1,
+                ItemResult::Skipped if self.undo.is_some() => s.in_the_way += 1,
                 ItemResult::Skipped => s.skipped += 1,
+                ItemResult::Changed => s.changed += 1,
+                ItemResult::Gone => s.gone += 1,
                 ItemResult::Failed(e) => s.errors.push(format!("{}: {e}", file_name(src))),
                 ItemResult::Cancelled => {
                     s.cancelled = true;
@@ -552,7 +676,18 @@ impl Worker {
         s
     }
 
-    fn transfer(&mut self, kind: Transfer, src: &Path) -> ItemResult {
+    /// Undoing a copy: the copy at `src` is not as it was made.
+    fn changed_since(&self, i: usize, src: &Path) -> bool {
+        match &self.undo {
+            Some(UndoCheck::Copies(fps)) => match fps.get(i) {
+                Some(Some(fp)) => undo::fingerprint(src).as_ref() != Some(fp),
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
+    fn transfer(&mut self, kind: Transfer, src: &Path, s: &mut Summary) -> ItemResult {
         let dest_dir = self.dest_dir.as_deref().unwrap_or(Path::new("."));
         let dst = match ops::destination(src, dest_dir) {
             Ok(dst) => dst,
@@ -566,10 +701,26 @@ impl Worker {
                 Err(r) => return r,
             }
         }
-        match ops::transfer(kind, src, &dst, overwrite, &mut self.mon) {
+        let r = match ops::transfer(kind, src, &dst, overwrite, &mut self.mon) {
             Err(_) if self.mon.cancelled() => ItemResult::Cancelled,
             r => to_result(r),
+        };
+        if matches!(r, ItemResult::Done) && self.undo.is_none() {
+            if overwrite {
+                s.replaced += 1;
+            } else {
+                let fingerprint = match kind {
+                    Transfer::Copy => undo::fingerprint(&dst),
+                    Transfer::Move => None,
+                };
+                s.made.push(Made {
+                    src: src.to_path_buf(),
+                    dst,
+                    fingerprint,
+                });
+            }
         }
+        r
     }
 
     /// Whether `dst`, which exists, may be replaced by `src`: the answer
@@ -659,6 +810,10 @@ impl Worker {
         lock(&self.mon.progress).waiting = false;
         choice
     }
+}
+
+fn fs_missing(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_err()
 }
 
 fn to_result(r: std::io::Result<()>) -> ItemResult {

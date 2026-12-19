@@ -125,7 +125,7 @@ or a big copy never freezes the screen. The UI thread only polls.
 
 | Worker | Module | What it does |
 |---|---|---|
-| Job | [`job.rs`](../crates/wfiler-core/src/job.rs), [`ops.rs`](../crates/wfiler-core/src/ops.rs) | copy, move, delete; publishes `Progress`, can be cancelled, sends "overwrite?" questions back and waits for the answer |
+| Job | [`job.rs`](../crates/wfiler-core/src/job.rs), [`ops.rs`](../crates/wfiler-core/src/ops.rs) | copy, move, delete, and undoing a copy or move; publishes `Progress`, can be cancelled, sends "overwrite?" questions back and waits for the answer |
 | Scanner | [`scan.rs`](../crates/wfiler-core/src/scan.rs) | reads the first bytes of files on screen for the disguise and auto-run checks |
 | Preview | [`preview.rs`](../crates/wfiler-core/src/preview.rs) | reads the start of the file under the cursor and runs the hidden-text check |
 | Grep | [`grep.rs`](../crates/wfiler-core/src/grep.rs) | searches file contents and streams matching lines back |
@@ -230,6 +230,28 @@ sanitized in the core, so a front end only draws rows (`PropLine`) and
 wraps long values. Folder sizes are not counted: that would walk the whole
 tree on the UI thread.
 
+### Undo ([`undo.rs`](../crates/wfiler-core/src/undo.rs))
+
+`Filer` keeps one `Record` of the last copy, move, move to the trash,
+rename or new folder, in memory only. The job reports what it did in its
+`Summary` (each item made, how many replaced an existing item, and for the
+trash the place, the time and on Unix the device and inode of each item);
+`Filer` turns that into the record when the job ends. An operation that
+changed nothing keeps the record before it; deleting permanently and folder
+sync leave a record that says they cannot be undone.
+
+Undo asks first, then does the opposite with the same safe tools: the
+copies go to the trash through a job that first compares each copy with a
+fingerprint taken right after it was made (number of files and folders,
+bytes, newest file time), and a move goes back through a move job whose
+overwrite answer is fixed to "skip". Renames and new folders are undone on
+the UI thread (one rename, a few empty folders). Restoring from the trash
+uses `trash::os_limited` (Windows, freedesktop.org), after checking that
+the entry is the item wfiler sent (place, time window and, on Linux, the
+inode of the stored file), the name is free and the folder is still the
+same real folder. macOS has no such interface, so there undo says to use
+the Finder.
+
 ## Safety policy
 
 ### Principles
@@ -276,6 +298,7 @@ tree on the UI thread.
 | Grep walks onto network shares, other disks or `/proc` | Stays on the starting disk unless asked; kernel file systems never searched | [`volume.rs`](../crates/wfiler-core/src/volume.rs), `grep.rs` |
 | A folder sync overwrites newer files, deletes, or is redirected by a link on the other side | Only selected files are copied, never whole folders, never deletes; newer files on the other side start unselected; a file changed since the comparison is asked about; folders on the way are opened without following links | [`foldersync.rs`](../crates/wfiler-core/src/foldersync.rs), `job.rs`, `ops.rs` |
 | Someone else edits the config to run their program as "the editor" or turn checks off | Config used only if no other user can change it (OpenSSH-style check); the same for `bookmarks.toml`, `recent.txt` and `jump.txt`; settings files over 1 MiB are not read | [`trust.rs`](../crates/wfiler-core/src/trust.rs), `config.rs`, `bookmark.rs`, `recent.rs` |
+| Undo destroys or overwrites something, or "restores" a file someone planted in the trash under the user's path | Copies go to the trash and only if unchanged since; nothing is moved back over an existing name; new folders are removed only while empty; a trash entry is restored only if its place, time and (Linux) inode match the item sent, and only into the same real folder | [`undo.rs`](../crates/wfiler-core/src/undo.rs), `job.rs` |
 | A file name is interpreted by a shell | No shell anywhere; arguments are passed directly | `launch.rs`, `main.rs` |
 | A program planted in the folder wfiler is started from runs as the editor or as the default-app launcher (`xdg-open`) | wfiler drops relative `PATH` entries (`.`, empty) from its own environment at start, so nothing it starts by name, nor their children, is found there; an editor that is not found is an error, not a second search by the OS | `launch.rs`, `main.rs` |
 | A tampered release or dependency | SHA-256 sums and provenance; cargo-deny in CI; Actions pinned to commit SHAs | `.github/workflows/` |
@@ -292,6 +315,9 @@ tree on the UI thread.
   (see the decision record); the list can be replaced in the config.
 - Release binaries are not code-signed (cost); checksums and provenance are
   offered instead, and the README explains the OS warnings.
+- Undo keeps only the last operation, in memory. What a copy or move
+  replaced is not kept, so it cannot be brought back; on macOS items cannot
+  be taken back out of the trash by a program.
 
 ## Decision record
 
@@ -329,6 +355,7 @@ Newest last. "PR" numbers are pull requests in this repository.
 | After 0.1.0 | Checked against known attacks on file managers, archivers and terminals (18 kinds): a disk's trash folder is checked before use, looking never reads through a link nor asks a network link target, copy / move / delete stop at 2048 levels, long names keep their extension in sight, App Installer, theme, Excel web query / SYLK and MHTML files ask first, `trash` 5.4.1 | A stick could make "move to the trash" install a program to run at login (the `trash` crate follows links there); on Windows looking at a link to `\\server` leaks the sign-in hash; a deep folder crashed wfiler; padding hid `.exe`; 5.4.1 no longer deletes for good what the Recycle Bin cannot hold |
 | After 0.1.0 | Each pane remembers the cursor and scroll position of the last 200 folders it left, in memory only, and restores them on any return | Going in and out of folders should not lose your place; writing the list to disk would leave a record of where you looked |
 | After 0.1.0 | Jump to frequent folders on `z` (`Z` in vim): a ranked list like `zoxide`, narrowed in the same picker as the recent folders, saved in its own `jump.txt`. The recent and frequent lists are now read only when no other user can change them, as `bookmarks.toml` already was | Typing a few letters beats scrolling a list of 50; a separate file keeps `recent.txt` a plain list. The specification already said both lists were checked, but `recent.txt` was not |
+| After 0.1.0 | Undo the last operation on `u` (FD also `Ctrl+z`): one level, in memory, no redo; always asks; copies go to the trash and only if unchanged; nothing is overwritten; replaced items and permanent deletes are not undone; trash entries are matched to the item sent | Undo must not become a way to lose data; a history of many steps would mostly hold steps that can no longer be undone safely. Keeping replaced files would change how overwriting works, so it is left for later |
 
 When a new decision changes one of these, add a row rather than editing the
 old one, and say what it replaces.
