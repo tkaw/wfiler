@@ -29,7 +29,8 @@ Rust 製の高速・軽量な二画面 TUI ファイルマネージャです。F
 - [構成](#構成)、[セキュリティ](#セキュリティ)、[ライセンス](#ライセンス)、
   [変更履歴](CHANGELOG.ja.md)
 - 開発する人向け: [設計書](docs/DESIGN.ja.md)（構成、安全方針、決定の記録）と
-  [テスト設計書](docs/TESTING.ja.md)（テストが守るもの、リリース前の手動確認）
+  [テスト設計書](docs/TESTING.ja.md)（テストが守るもの、リリース前の手動確認）、
+  [テストの記録](docs/test-records/)（リリースごとに確かめたこと）
 
 ## 速さと大きさ
 
@@ -712,7 +713,8 @@ crates/
 この分け方の理由、各確認の背後にある安全方針、主な決定は
 [docs/DESIGN.ja.md](docs/DESIGN.ja.md) にあります。どのテストがどの安全対策を
 守るか、リリース前に何を手で確かめるかは [docs/TESTING.ja.md](docs/TESTING.ja.md)
-にあります。wfiler が何をするかは、キーごと・設定ごとに
+にあります。リリースごとに確かめたことは
+[docs/test-records/](docs/test-records/) にあります。wfiler が何をするかは、キーごと・設定ごとに
 [docs/SPEC.ja.md](docs/SPEC.ja.md) にあります。コードと一緒に更新してください。
 
 ### 速度の計測

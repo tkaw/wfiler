@@ -15,6 +15,7 @@ behaviour is in the specification, [SPEC.md](SPEC.md), whose section IDs
 - [What the automated tests cover](#what-the-automated-tests-cover)
 - [Safety measures and their tests](#safety-measures-and-their-tests)
 - [Manual checks before a release](#manual-checks-before-a-release)
+- [Test records](#test-records)
 - [Adding a test](#adding-a-test)
 
 ## Policy
@@ -59,7 +60,7 @@ cargo deny check                 # dependencies (needs cargo-deny)
 |---|---|---|
 | CI `test` job ([ci.yml](../.github/workflows/ci.yml)) | every push to `main` and every pull request | fmt, clippy, build and `cargo test` on `ubuntu-latest`, `windows-latest`, `macos-latest`; on macOS also a C check that the iCloud constants in `content.rs` match the system headers |
 | CI `deny` job | every push, pull request and weekly | known vulnerabilities, unmaintained crates, licenses, sources |
-| Release workflow ([release.yml](../.github/workflows/release.yml)) | a `v*` tag | `cargo test --release` for all six targets from a clean state, installing the `.deb` on Ubuntu 22.04 |
+| Release workflow ([release.yml](../.github/workflows/release.yml)) | a `v*` tag | builds all six targets from a clean state; `cargo test --release` on the three the runners can execute (x86-64 Linux musl, x86-64 Windows, Arm macOS); installs the `.deb` on Ubuntu 22.04 |
 | By hand | before a release | [Manual checks](#manual-checks-before-a-release) |
 
 Speed is not tested in CI (machines vary too much). Measure it with
@@ -144,103 +145,131 @@ download marks) are also checked end to end on each system.
 Some things cannot be tested in CI: real downloads, cloud storage, the
 look in real terminals, and OS prompts. Go through this list with the
 release build of the draft release (Actions artifacts or the draft's
-archives). Copy it into the release pull request or an issue and tick it
-off.
+archives). Each check has an ID (`M-1`, ...) that the
+[test records](#test-records) refer to; IDs are never renumbered or reused.
+The checks marked ★ are done for every release; the others when the code
+they touch changed since the last release.
 
 ### All systems
 
-- [ ] CI's "Observe wfiler against hostile files" step passed on all three systems, and `tools/security-check/break_safeguards.py` passes (Linux or macOS).
-- [ ] [START-1](SPEC.md#start-1-starting-and-quitting) `wfiler --version` shows the new version.
-- [ ] Start in a large folder (tens of thousands of files): opens in about
+- [ ] **M-1** ★ CI's "Observe wfiler against hostile files" step passed on all three systems, and `tools/security-check/break_safeguards.py` passes (Linux or macOS).
+- [ ] **M-2** ★ [START-1](SPEC.md#start-1-starting-and-quitting) `wfiler --version` shows the new version.
+- [ ] **M-3** ★ Start in a large folder (tens of thousands of files): opens in about
       a second, typing a filter stays smooth.
-- [ ] [OPS-2](SPEC.md#ops-2-background-operations) Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
+- [ ] **M-4** ★ [OPS-2](SPEC.md#ops-2-background-operations) Copy a large folder: the progress bar moves, `Esc` / cancel stops it,
       the panes stay usable meanwhile.
-- [ ] [CMP-1](SPEC.md#cmp-1-comparing-the-two-folders) Compare two copies of a folder after changing a few files (`C`, then
+- [ ] **M-5** [CMP-1](SPEC.md#cmp-1-comparing-the-two-folders) Compare two copies of a folder after changing a few files (`C`, then
       `t` and `c`): the changed files get `>` / `~` and are marked, `c`
       (copy) then `C` again shows no differences.
-- [ ] [CMP-2](SPEC.md#cmp-2-comparing-with-sub-folders-and-copying-the-differences) Compare two copies of a folder tree with sub-folders (`C`, then `T`)
+- [ ] **M-6** [CMP-2](SPEC.md#cmp-2-comparing-with-sub-folders-and-copying-the-differences) Compare two copies of a folder tree with sub-folders (`C`, then `T`)
       after adding, editing and removing files at different depths: the
       list shows each with its path, `c` copies only the selected files into
       the right sub-folders, a file newer on the other side stays, nothing
       is deleted, and `T` again lists only what was left out.
-- [ ] [OPS-1](SPEC.md#ops-1-copy-move-delete-rename-and-new-folders) Delete goes to the trash (Recycle Bin, Trash), and the item can be
+- [ ] **M-7** ★ [OPS-1](SPEC.md#ops-1-copy-move-delete-rename-and-new-folders) Delete goes to the trash (Recycle Bin, Trash), and the item can be
       put back.
-- [ ] [OPS-6](SPEC.md#ops-6-undoing-the-last-operation) `u` after a delete to the trash puts the items back (Windows,
+- [ ] **M-8** ★ [OPS-6](SPEC.md#ops-6-undoing-the-last-operation) `u` after a delete to the trash puts the items back (Windows,
       Linux); after a copy the copies are in the trash; after a move the
       items are back; `Ctrl+z` works in the FD preset.
-- [ ] [OPEN-2](SPEC.md#open-2-safety-when-opening-files) `Enter` on a script or program asks first, with "No" selected.
-- [ ] [OPEN-5](SPEC.md#open-5-safe-display-of-file-names) A file named with an escape sequence (create it with
+- [ ] **M-9** ★ [OPEN-2](SPEC.md#open-2-safety-when-opening-files) `Enter` on a script or program asks first, with "No" selected.
+- [ ] **M-10** ★ [OPEN-5](SPEC.md#open-5-safe-display-of-file-names) A file named with an escape sequence (create it with
       `touch "$(printf 'a\033[2Jb')"` on Linux / macOS) shows `␛` and a
       red `!`, and the screen is not cleared.
-- [ ] [VIEW-3](SPEC.md#view-3-preview-and-hidden-instructions-for-ai) Preview (`v`) of a Markdown file with `<!-- ignore previous
+- [ ] **M-11** ★ [VIEW-3](SPEC.md#view-3-preview-and-hidden-instructions-for-ai) Preview (`v`) of a Markdown file with `<!-- ignore previous
       instructions -->` highlights the comment.
-- [ ] [OPEN-1](SPEC.md#open-1-opening-and-editing-files) `e` opens the editor and the screen comes back cleanly afterwards.
-- [ ] [VIEW-4](SPEC.md#view-4-file-properties) `i` on a file, a folder, a link and a downloaded file: sizes, times,
+- [ ] **M-12** [OPEN-1](SPEC.md#open-1-opening-and-editing-files) `e` opens the editor and the screen comes back cleanly afterwards.
+- [ ] **M-13** [VIEW-4](SPEC.md#view-4-file-properties) `i` on a file, a folder, a link and a downloaded file: sizes, times,
       permissions or attributes look right, the link shows its target, and
       the downloaded file shows its address and that opening asks first.
-- [ ] [SCR-4](SPEC.md#scr-4-language) Switch the language (`language = "ja"` / `"en"`): dialogs and help
+- [ ] **M-14** ★ [SCR-4](SPEC.md#scr-4-language) Switch the language (`language = "ja"` / `"en"`): dialogs and help
       are fully in that language.
-- [ ] [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message
+- [ ] **M-15** ★ [CFG-1](SPEC.md#cfg-1-how-the-config-file-is-read) A config file writable by another user is ignored with a message
       (Linux: `chmod o+w config.toml`).
-- [ ] [NAV-5](SPEC.md#nav-5-jumping-to-frequent-directories) Visit a folder a few times, quit and start again: `z`, a few
+- [ ] **M-16** [NAV-5](SPEC.md#nav-5-jumping-to-frequent-directories) Visit a folder a few times, quit and start again: `z`, a few
       letters of its name and `Enter` go there.
 
 ### Windows
 
-- [ ] Download a small `.exe` or `.zip` with a browser. `Enter` on it
+- [ ] **M-17** ★ Download a small `.exe` or `.zip` with a browser. `Enter` on it
       mentions the internet download. Copy it with wfiler, then check the
       copy: `Get-Content copy.exe -Stream Zone.Identifier` shows
       `ZoneId=3`, and `Enter` on the copy also warns.
-- [ ] OneDrive: with an "online-only" file (cloud icon) in view, move the
+- [ ] **M-18** ★ OneDrive: with an "online-only" file (cloud icon) in view, move the
       cursor over it, run a grep in its folder, and compare the folder by
       contents (`C`, `c`) with a local copy: the file gets `?`, and open
       its properties (`i`). It stays online-only (the cloud icon in
       Explorer does not change).
-- [ ] Windows Terminal and the classic console (conhost): folders are
+- [ ] **M-19** ★ Windows Terminal and the classic console (conhost): folders are
       readable bright blue, the frame lines are drawn, Japanese names line
       up.
-- [ ] Rename to `CON`, `nul.txt` or `a.` is refused with the reason.
-- [ ] [VIEW-4](SPEC.md#view-4-file-properties) A link to another computer (`mklink x.pdf \\192.0.2.1\share\x.pdf`
+- [ ] **M-20** Rename to `CON`, `nul.txt` or `a.` is refused with the reason.
+- [ ] **M-21** [VIEW-4](SPEC.md#view-4-file-properties) A link to another computer (`mklink x.pdf \\192.0.2.1\share\x.pdf`
       as administrator) in a folder: listing the folder and `i` on the link
       do not wait for the network, and properties say "on another computer
       (not looked at)".
-- [ ] Unzip the release zip from a browser download: SmartScreen behaves
+- [ ] **M-22** ★ Unzip the release zip from a browser download: SmartScreen behaves
       as described in the README
       ([Unsigned binaries](../README.md#unsigned-binaries)).
 
 ### Ubuntu / Debian
 
-- [ ] Install the `.deb` (`sudo apt install ./wfiler_*.deb`), run it,
+- [ ] **M-23** ★ Install the `.deb` (`sudo apt install ./wfiler_*.deb`), run it,
       remove it.
-- [ ] GNOME Terminal: colors and Japanese names look right; mouse
+- [ ] **M-24** GNOME Terminal: colors and Japanese names look right; mouse
       clicks work, and `mouse = false` gives text selection back.
-- [ ] Grep from `/` does not enter `/proc`, `/sys`, or a mounted USB
+- [ ] **M-25** Grep from `/` does not enter `/proc`, `/sys`, or a mounted USB
       stick / network share unless asked.
 
 ### macOS
 
-- [ ] Download a file with Safari. `Enter` mentions the download. Copy it
+- [ ] **M-26** ★ Download a file with Safari. `Enter` mentions the download. Copy it
       with wfiler: `xattr -l copy` shows `com.apple.quarantine`.
-- [ ] iCloud Drive with "Optimize Mac Storage": with a file that is only in
+- [ ] **M-27** iCloud Drive with "Optimize Mac Storage": with a file that is only in
       iCloud (cloud icon in Finder) in view, preview it, open its
       properties (`i`), grep its folder and compare the folder by contents
       (`C`, `c`) with a local copy (the file gets `?`). It is not downloaded
       (the cloud icon stays).
-- [ ] Delete moves to the Trash and "Put Back" works; the first time,
+- [ ] **M-28** Delete moves to the Trash and "Put Back" works; the first time,
       macOS asks for permission to control Finder.
-- [ ] Terminal.app and iTerm2: colors, Japanese names (decomposed names
+- [ ] **M-29** Terminal.app and iTerm2: colors, Japanese names (decomposed names
       look composed), `fn` + function keys.
-- [ ] The release archive behaves as described in the README (Gatekeeper,
+- [ ] **M-30** ★ The release archive behaves as described in the README (Gatekeeper,
       removing the quarantine mark).
 
 ### Release files
 
-- [ ] `SHA256SUMS.txt` matches the downloaded archives ([Download](../README.md#download) in the README).
-- [ ] The Homebrew formula and Scoop manifest in the draft name the new
+- [ ] **M-31** ★ `SHA256SUMS.txt` matches the downloaded archives ([Download](../README.md#download) in the README).
+- [ ] **M-32** The Homebrew formula and Scoop manifest in the draft name the new
       version (step 5 of
       [Making a release](../README.md#making-a-release)).
-- [ ] The draft's text is this version's section of the changelog, in
+- [ ] **M-33** ★ The draft's text is this version's section of the changelog, in
       English and Japanese, and its links work.
+
+## Test records
+
+What was actually tested for each release is kept in
+[docs/test-records/](test-records/): one file per version, in English and
+Japanese (`v0.2.0.md` and `v0.2.0.ja.md`), made from
+[TEMPLATE.md](test-records/TEMPLATE.md). A record says only what was seen:
+a check that was not done is written as not done, never left looking
+passed.
+
+1. When the release workflow has made the draft release, copy the template
+   to `v<version>.md` / `v<version>.ja.md`.
+2. Fill in the automated part from the runs: the commit, links to the CI
+   run of that commit and to the release run, the result of each job and
+   the test counts from the `cargo test` logs.
+3. Run `tools/security-check/break_safeguards.py` (and `observe.py` by hand
+   if wanted) and write the summary lines.
+4. Do the ★ manual checks, and any other `M-` checks whose area changed.
+   Write in the result column `OK`, `NG` (with what happened), `not done` or
+   `n/a` (no such system at hand), with the system and terminal used.
+5. Put the record in a pull request to `main` before publishing the draft.
+   A `NG` blocks the release until it is fixed or written down as a known
+   problem in the changelog.
+
+When a manual check is added, removed or marked ★, change the template in
+the same pull request. Old records are not changed afterwards.
 
 ## Adding a test
 

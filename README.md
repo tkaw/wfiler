@@ -31,7 +31,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
 - [Project layout](#project-layout), [Security](#security), [License](#license),
   [Changelog](CHANGELOG.md)
 - For contributors: [design](docs/DESIGN.md) (structure, safety policy, decisions)
-  and [test design](docs/TESTING.md) (what the tests guard, manual checks before a release)
+  and [test design](docs/TESTING.md) (what the tests guard, manual checks before a release);
+  [test records](docs/test-records/) (what was tested for each release)
 
 ## Speed and size
 
@@ -719,7 +720,8 @@ closes, and report the rows shown with `Properties::set_view`.
 Why the code is split this way, the safety policy behind each check and
 the main decisions are in [docs/DESIGN.md](docs/DESIGN.md). Which test
 guards which safety measure, and what to check by hand before a release,
-is in [docs/TESTING.md](docs/TESTING.md). What wfiler does, key by key and
+is in [docs/TESTING.md](docs/TESTING.md), and what was tested for each
+release in [docs/test-records/](docs/test-records/). What wfiler does, key by key and
 setting by setting, is in [docs/SPEC.md](docs/SPEC.md). Update them with the
 code.
 
