@@ -32,7 +32,8 @@ Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with
   [Changelog](CHANGELOG.md)
 - For contributors: [design](docs/DESIGN.md) (structure, safety policy, decisions)
   and [test design](docs/TESTING.md) (what the tests guard, manual checks before a release);
-  [test records](docs/test-records/) (what was tested for each release)
+  [test records](docs/test-records/) (what was tested for each release);
+  [how to contribute](CONTRIBUTING.md) (setup, rules for documents and tests, adding a command)
 
 ## Speed and size
 
@@ -690,7 +691,13 @@ crates/
                  for names typed by the user (names.rs), comparing
                  the two panes' folders (compare.rs) and with their
                  sub-folders, to copy the differences (foldersync.rs),
-                 the properties of one entry (properties.rs)
+                 the properties of one entry (properties.rs),
+                 sorting (sort.rs), the size and time columns
+                 (columns.rs), list colors (colors.rs), the help
+                 screen (help.rs), undoing the last operation
+                 (undo.rs), the check that a settings file is safe to
+                 read (trust.rs), folder handles that never follow
+                 links (fsat.rs) and which disk a path is on (volume.rs)
   wfiler-tui/    Terminal front end (ratatui + crossterm), builds the
                  `wfiler` binary
 ```
@@ -723,7 +730,8 @@ guards which safety measure, and what to check by hand before a release,
 is in [docs/TESTING.md](docs/TESTING.md), and what was tested for each
 release in [docs/test-records/](docs/test-records/). What wfiler does, key by key and
 setting by setting, is in [docs/SPEC.md](docs/SPEC.md). Update them with the
-code.
+code; [CONTRIBUTING.md](CONTRIBUTING.md) lists what to update when, and the
+steps for adding a command.
 
 ### Measuring speed
 

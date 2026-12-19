@@ -103,7 +103,21 @@ history.
   them back when it returns there by any route. A name the move asks for
   (the folder come from, a history entry) wins over the note.
 
-### Keys and settings ([`keymap.rs`](../crates/wfiler-core/src/keymap.rs), [`config.rs`](../crates/wfiler-core/src/config.rs), [`action.rs`](../crates/wfiler-core/src/action.rs))
+### Sorting, columns and mouse ([`sort.rs`](../crates/wfiler-core/src/sort.rs), [`columns.rs`](../crates/wfiler-core/src/columns.rs), [`mouse.rs`](../crates/wfiler-core/src/mouse.rs))
+
+- Each pane keeps its own sort key (name, extension, size, time), order
+  and "folders first" choice. Names sort naturally: digits compare as
+  numbers (`file2` before `file10`) and case is ignored.
+- The size and time cells have a fixed width, so a front end only pads the
+  name. When a pane is narrow, `columns::fit` drops the columns listed last
+  first; the name always keeps a minimum width.
+- The core does not know where a click landed. The front end works that out
+  from where it drew things (the `HitMap` that `ui.rs` records) in
+  `wfiler-tui/src/mouse.rs`, and calls `Filer::click`, `Filer::click_mark` or `Filer::scroll`. A double
+  click becomes `Action::Open`, so it asks the same safety questions as the
+  keyboard.
+
+### Keys and settings ([`keymap.rs`](../crates/wfiler-core/src/keymap.rs), [`config.rs`](../crates/wfiler-core/src/config.rs), [`action.rs`](../crates/wfiler-core/src/action.rs), [`help.rs`](../crates/wfiler-core/src/help.rs))
 
 - Every user command is an `Action`. Keys are written as text (`"Ctrl+q"`,
   `"F5"`, `"C"` for Shift+c) and map to actions through a `Keymap`.
@@ -111,7 +125,8 @@ history.
   overrides single keys; binding a key to a new action removes it from the
   old one. Tests check that each preset binds every action and no key twice.
 - The help screen is built from the live keymap, so it always shows the
-  keys in effect.
+  keys in effect. Its groups are listed in `help.rs`, and a test fails if
+  an action is in no group or in two.
 - The config is TOML. `docs/config.example.toml` and its Japanese version are
   parsed by the tests, so the examples cannot drift from the code.
 - The config can name the editor and turn checks off, so it is only read if
@@ -321,7 +336,12 @@ the Finder.
 
 ## Decision record
 
-Newest last. "PR" numbers are pull requests in this repository.
+Newest last. The repository was recreated before the first release
+(December 2026), and its pull requests were numbered again from #1. The
+"PR" numbers in the rows before 0.1.0 are those of the earlier repository;
+those pull requests are gone, and the same numbers in this repository are
+other changes. The commit history kept the work itself. Later rows name no
+pull request; `git log` on the file in question finds it.
 
 | When | Decision | Why |
 |---|---|---|
@@ -376,3 +396,6 @@ request.
 
 Keep the English and Japanese versions in step: the same sections in the
 same order.
+
+All the rules for keeping documents, tests and code together are collected
+in [CONTRIBUTING.md](../CONTRIBUTING.md).

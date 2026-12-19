@@ -100,7 +100,20 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
   移動の方で項目が決まっているとき（上がる前に居たフォルダ、履歴）はそちらを
   優先します。
 
-### キーと設定（[`keymap.rs`](../crates/wfiler-core/src/keymap.rs)、[`config.rs`](../crates/wfiler-core/src/config.rs)、[`action.rs`](../crates/wfiler-core/src/action.rs)）
+### 並べ替え・列・マウス（[`sort.rs`](../crates/wfiler-core/src/sort.rs)、[`columns.rs`](../crates/wfiler-core/src/columns.rs)、[`mouse.rs`](../crates/wfiler-core/src/mouse.rs)）
+
+- 並べ替えの基準（名前・拡張子・サイズ・日時）、向き、「フォルダを先に」は
+  ペインごとに持ちます。名前は自然な順に並べます。数字は数として比べ
+  （`file2` が `file10` より前）、大文字と小文字は区別しません。
+- サイズと日時の欄は幅が決まっているので、フロントエンドは名前だけを
+  埋めれば揃います。ペインが狭いときは `columns::fit` が後ろに並ぶ列から
+  外します。名前には常に最低限の幅を残します。
+- クリックがどこに当たったかをコアは知りません。フロントエンドが描いた
+  場所（`ui.rs` が記録する `HitMap`）から `wfiler-tui/src/mouse.rs` で割り出し、
+  `Filer::click`・`Filer::click_mark`・`Filer::scroll` を呼びます。ダブル
+  クリックは `Action::Open` になるので、キー操作と同じ安全確認を通ります。
+
+### キーと設定（[`keymap.rs`](../crates/wfiler-core/src/keymap.rs)、[`config.rs`](../crates/wfiler-core/src/config.rs)、[`action.rs`](../crates/wfiler-core/src/action.rs)、[`help.rs`](../crates/wfiler-core/src/help.rs)）
 
 - 利用者の操作はすべて `Action` です。キーは文字列で書き（`"Ctrl+q"`、
   `"F5"`、Shift+c は `"C"`）、`Keymap` で操作に結び付けます。
@@ -109,7 +122,8 @@ crossterm のイベント ─► input.rs ─► KeyChord ─► Keymap ─► A
   前の操作からは外れます。各プリセットがすべての操作を割り当て、同じキーを
   二重に使っていないことをテストで確かめます。
 - ヘルプ画面は実際に使われているキーマップから作るので、常に有効なキーを
-  表示します。
+  表示します。見出しごとのまとまりは `help.rs` に並べてあり、どのまとまりにも
+  入っていない操作や、2 か所に入っている操作があるとテストが失敗します。
 - 設定は TOML です。`docs/config.example.toml` とその日本語版はテストで
   読み込まれるので、例とコードがずれることはありません。
 - 設定ファイルはエディタを指定でき、確認を切れるので、他の利用者が変更
@@ -312,7 +326,12 @@ macOS にはこの仕組みがないので、Finder を使うよう表示しま�
 
 ## 決定の記録
 
-古い順です。「PR」はこのリポジトリのプルリクエストの番号です。
+古い順です。リポジトリは最初のリリースの前（2026 年 12 月）に作り直し、
+プルリクエストの番号は #1 から振り直しました。0.1.0 より前の行の「PR」は
+作り直す前のリポジトリの番号です。そのプルリクエストはもう無く、今の
+リポジトリで同じ番号は別の変更を指します。作業の中身はコミットの履歴に
+残っています。それより後の行はプルリクエストを書いていません。該当する
+ファイルの `git log` で探せます。
 
 | 時期 | 決定 | 理由 |
 |---|---|---|
@@ -365,3 +384,6 @@ macOS にはこの仕組みがないので、Finder を使うよう表示しま�
 プルリクエストで [SPEC.ja.md](SPEC.ja.md)（英日とも）を更新します。
 
 英語版と日本語版は、同じ節を同じ順に揃えて保ちます。
+
+文書・テスト・コードを揃えて保つための決まりは、
+[CONTRIBUTING.ja.md](../CONTRIBUTING.ja.md) にまとめてあります。

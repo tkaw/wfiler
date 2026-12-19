@@ -90,6 +90,10 @@ The section for a version is also the text of its GitHub release.
   release runs showed, the security-check results and the manual checks
   done, with their results. The manual checks in `docs/TESTING.md` now have
   IDs (`M-1`, ...), and ★ marks the ones done for every release.
+- `CONTRIBUTING.md`: the working rules in one place: setting up, what to
+  run before a pull request, which documents to update with which change,
+  the steps for adding a command, and a glossary. Pull requests get a
+  template with a checklist of the documents to update.
 
 ## 0.1.0
 

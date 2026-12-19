@@ -82,12 +82,12 @@ Tests sit next to the code in `#[cfg(test)] mod tests` of each module.
 | Folder comparison | `compare.rs` (10) | name, time (2-second slack), size and contents modes; name folding; file against folder not marked; vanished files and swapped-in links not read; swapping panes |
 | Comparison with sub-folders | `foldersync.rs` (7) | walk order and relative paths, what starts selected, direction and select all, contents of same-size files, hidden files, file against folder, links not followed, name folding, swapping panes |
 | Preview and text | `preview.rs` (7), `textcheck.rs` (11), `sanitize.rs` (10) | encodings, binary detection, escaping, findings per kind, ordinary text is clean |
-| Safety checks | `safety.rs` (14), `content.rs` (11), `autorun.rs` (9), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (3), `trust.rs` (5), `volume.rs` (3) | see the next table |
+| Safety checks | `safety.rs` (15), `content.rs` (11), `autorun.rs` (10), `aifiles.rs` (5), `names.rs` (7), `origin.rs` (3), `trust.rs` (5), `volume.rs` (3) | see the next table |
 | Settings and keys | `config.rs` (17), `keymap.rs` (7), `help.rs` (8), `colors.rs` (4), `lang.rs` (2), `action.rs` (1) | every setting parses and reports errors; both example configs parse and match each other; presets complete without duplicates; help follows the keymap |
 | Saved lists | `recent.rs` (7), `jump.rs` (8), `bookmark.rs` (7) | private files, size caps, junk skipped, files others can change left alone, hand edits never overwritten; frequent folders ranked by count and recency, capped and aged |
 | Properties | `properties.rs` (12) | sizes and full times; files, folders, links (target shown, not followed), broken links; Unix permissions and owners; disguised and setuid files flagged; download address; hostile names made safe; keys scroll and close; Japanese labels |
-| Other core | `dialog.rs` (4), `launch.rs` (6), `scan.rs` (3), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
-| Terminal front end | `ui.rs` (17), `input.rs` (8), `mouse.rs` (5) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
+| Other core | `dialog.rs` (5), `launch.rs` (8), `scan.rs` (3), `mouse.rs` (1) | dangerous confirmations default to No; compare menu keys tell upper and lower case apart; editor command lines; background scanning |
+| Terminal front end | `ui.rs` (18), `input.rs` (8), `mouse.rs` (5) in `wfiler-tui` | screens drawn with `TestBackend`: hostile names drawn harmlessly, flags and colors, Japanese screens, help; key and mouse mapping |
 
 The numbers are the test counts when this document was written; `cargo
 test -- --list` gives the current list.
