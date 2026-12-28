@@ -124,7 +124,7 @@ impl Progress {
     /// Average speed so far, once there is enough to measure.
     pub fn bytes_per_sec(&self) -> Option<f64> {
         let secs = self.elapsed().as_secs_f64();
-        (secs >= 1.0 && self.bytes_done > 0).then(|| self.bytes_done as f64 / secs)
+        (secs >= 1.0 && self.bytes_done > 0).then_some(self.bytes_done as f64 / secs)
     }
 }
 
