@@ -4,6 +4,10 @@
 
 Fast, lightweight two-pane TUI file manager written in Rust. Keyboard-first with FD-style one-key commands and fully customizable keybindings. Cross-platform for Windows, Ubuntu and macOS.
 
+The code of this app is generated with Claude Code, Anthropic's generative AI
+coding tool. The maintainer decides the features and the direction, and checks
+that the app works. See [How this project is made](#how-this-project-is-made).
+
 > Status: early development. Browsing, copy / move / delete (to the trash) /
 > rename / make directory work, and the last of them can be undone. Copy, move and delete run in the background
 > with a progress bar and can be cancelled. Files open in their default app
@@ -819,10 +823,11 @@ tag again.
 
 ## How this project is made
 
-wfiler is developed with [Claude Code](https://claude.com/claude-code),
-Anthropic's generative AI coding tool. The maintainer makes the design
-decisions and reviews and merges every change; commits written with Claude
-say so in a `Co-Authored-By` line.
+The code of wfiler is generated with
+[Claude Code](https://claude.com/claude-code), Anthropic's generative AI
+coding tool. The maintainer decides the features and the direction, checks
+that the app works, and merges the changes. Commits written with Claude say
+so in a `Co-Authored-By` line.
 
 ## Security
 
